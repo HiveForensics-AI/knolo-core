@@ -37,10 +37,29 @@ completion, and failure transitions; it can delegate to
 `DurableKnowledgeRunStoreV5` for atomic disk persistence.
 
 Tool calls and results are returned in the execution report for host tracing.
-They are not implicitly placed into the canonical run state because tool
-outputs may contain non-CBOR values or external side effects. Hosts that need
-durable tool evidence should encode a bounded representation into a checkpoint
-state explicitly.
+By default they are not placed into the run because tool outputs may contain
+non-CBOR values or external side effects.
+
+## Recording tool calls
+
+With `recordToolCalls: true`, the runtime adds the KIP-0020 tool events. The
+call event is persisted before the tool runs. If its input has no digest or
+`persist` fails, the tool is not executed and the run fails.
+
+Every tool that ran gets a result event, unless writing that event fails:
+
+| Outcome                                      | `status` | `errorCode`                           |
+| -------------------------------------------- | -------- | ------------------------------------- |
+| result with `ok: true`                       | `ok`     | absent                                |
+| result with `ok: false`                      | `error`  | the tool's own code, or `tool_failed` |
+| the tool throws                              | `error`  | `tool_threw`                          |
+| malformed, mismatched or undigestible result | `error`  | `invalid_result`                      |
+
+The last two rows also fail the run. `onToolEvent` receives the call and the
+result after each is persisted, and gets a failed `ToolResultV1` for those two
+rows. It receives copies, so it cannot change what was recorded or executed.
+It is called only when recording is on, and an error that it throws fails the
+run.
 
 ## Scope boundary
 

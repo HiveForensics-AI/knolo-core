@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,6 +8,7 @@ import {
   completeKnowledgeRunV1,
   createKnowledgeImageV5,
   createKnowledgeRunV1,
+  deserializeKnowledgeRunV1,
   executeKnowledgeAgentRunV1,
   knowledgeRunToolValueDigestV1,
   recordKnowledgeRunToolCallV1,
@@ -15,6 +16,7 @@ import {
   resumeKnowledgeRunV1,
   serializeKnowledgeRunV1,
   startKnowledgeRunV1,
+  verifyKnowledgeRunAuthorityV5,
   verifyKnowledgeRunV1,
 } from '../dist/index.js';
 import { DurableKnowledgeRunStoreV5 } from '../dist/node.js';
@@ -321,4 +323,243 @@ test('manual checkpoint after tool events resumes', () => {
   const resumed = resumeKnowledgeRunV1(paused, 6);
   verifyKnowledgeRunV1(resumed);
   assert.equal(resumed.status, 'running');
+});
+
+const conformance = JSON.parse(
+  readFileSync(
+    new URL(
+      '../../../conformance/v5/run-tool-events-v1.fixture.json',
+      import.meta.url
+    ),
+    'utf8'
+  )
+);
+
+function counter() {
+  let clock = 10;
+  return () => clock++;
+}
+
+function executeOneCall(options) {
+  return executeKnowledgeAgentRunV1({
+    run: initialRun(),
+    input: { task: 'lookup' },
+    now: counter(),
+    recordToolCalls: true,
+    executeStep: ({ lastToolResult }) =>
+      lastToolResult
+        ? { kind: 'complete', result: { answer: 'done' } }
+        : {
+            kind: 'tool',
+            call: {
+              type: 'tool_call',
+              callId: 'call-1',
+              tool: 'search',
+              args: { q: 'knolo' },
+            },
+          },
+    ...options,
+  });
+}
+
+const toolResult = (fields) => ({
+  type: 'tool_result',
+  callId: 'call-1',
+  tool: 'search',
+  ...fields,
+});
+
+for (const mode of ['unrecorded', 'recorded']) {
+  test(`${mode} runs match the frozen conformance bytes and root`, async () => {
+    const expected = conformance[mode];
+    let next = 0;
+    const executed = await executeKnowledgeAgentRunV1({
+      run: createKnowledgeRunV1({
+        agentId: conformance.agentId,
+        imageStateRoot: conformance.imageStateRoot,
+        input: conformance.input,
+        createdAt: conformance.createdAt,
+      }),
+      input: conformance.input,
+      now: counter(),
+      ...(mode === 'recorded' ? { recordToolCalls: true } : {}),
+      executeStep: () =>
+        next < conformance.calls.length
+          ? {
+              kind: 'tool',
+              call: { type: 'tool_call', ...conformance.calls[next++] },
+            }
+          : { kind: 'complete', result: conformance.completion },
+      executeTool: (call) => ({
+        type: 'tool_result',
+        callId: call.callId,
+        tool: call.tool,
+        ...conformance.results[next - 1],
+      }),
+    });
+    assert.deepEqual(
+      executed.run.events.map((event) => event.kind),
+      expected.kinds
+    );
+    assert.equal(executed.run.runRoot, expected.runRoot);
+    const bytes = Buffer.from(serializeKnowledgeRunV1(executed.run));
+    assert.equal(bytes.toString('base64'), expected.bytesBase64);
+    const frozen = new Uint8Array(Buffer.from(expected.bytesBase64, 'base64'));
+    assert.equal(deserializeKnowledgeRunV1(frozen).runRoot, expected.runRoot);
+  });
+}
+
+for (const [name, fields] of [
+  ['a fractional output', { ok: true, output: { score: 0.87 } }],
+  ['an undefined output field', { ok: true, output: { next: undefined } }],
+  ['half an emoji in the output', { ok: true, output: '\ud83c' }],
+  [
+    'fractional error details',
+    { ok: false, error: { message: 'slow', details: { seconds: 1.5 } } },
+  ],
+  [
+    'half an emoji in the error code',
+    { ok: false, error: { message: 'bad', code: '\ud83c' } },
+  ],
+]) {
+  test(`${name} still leaves a recorded failure`, async () => {
+    const phases = [];
+    const executed = await executeOneCall({
+      onToolEvent: (event) => phases.push([event.phase, event.value.ok]),
+      executeTool: () => toolResult(fields),
+    });
+    assert.equal(executed.status, 'failed');
+    assert.deepEqual(
+      executed.run.events.map((event) => event.kind),
+      ['run.started', 'run.tool_called', 'run.tool_completed', 'run.failed']
+    );
+    assert.equal(executed.run.events[2].payload.status, 'error');
+    assert.equal(executed.run.events[2].payload.errorCode, 'invalid_result');
+    assert.match(executed.run.events[3].payload.error, /cannot be recorded/);
+    assert.deepEqual(phases, [
+      ['call', undefined],
+      ['result', false],
+    ]);
+    verifyKnowledgeRunV1(executed.run);
+  });
+}
+
+for (const [name, executeTool, code, message] of [
+  [
+    'a tool that throws',
+    () => {
+      throw new Error('boom');
+    },
+    'tool_threw',
+    /^boom$/,
+  ],
+  ['an invalid result', () => null, 'invalid_result', /invalid or mismatched/],
+]) {
+  test(`onToolEvent receives the failure of ${name}`, async () => {
+    const events = [];
+    const executed = await executeOneCall({
+      onToolEvent: (event) => events.push(event),
+      executeTool,
+    });
+    assert.equal(executed.run.events[2].payload.errorCode, code);
+    assert.match(executed.run.events[3].payload.error, message);
+    assert.deepEqual(
+      events.map((event) => event.phase),
+      ['call', 'result']
+    );
+    assert.equal(events[1].value.ok, false);
+    assert.equal(events[1].value.error.code, code);
+    assert.match(events[1].value.error.message, message);
+  });
+}
+
+test('a thrown error that holds half an emoji still records the result', async () => {
+  const saved = [];
+  await executeOneCall({
+    persist: (run) => saved.push(run.events.at(-1)),
+    executeTool: () => {
+      throw new Error('bad \ud83c');
+    },
+  }).catch(() => {});
+  const result = saved.find((event) => event.kind === 'run.tool_completed');
+  assert.equal(result?.payload.errorCode, 'tool_threw');
+});
+
+test('onToolEvent cannot change what the tool or the next step receives', async () => {
+  let ran;
+  let seen;
+  await executeOneCall({
+    onToolEvent: (event) => {
+      if (event.phase === 'call') event.value.q = '[redacted]';
+      else event.value.output.hit = '[redacted]';
+    },
+    executeTool: (call) => {
+      ran = call.args.q;
+      return toolResult({ ok: true, output: { hit: 'doc-1' } });
+    },
+    executeStep: ({ lastToolResult }) => {
+      if (!lastToolResult)
+        return {
+          kind: 'tool',
+          call: {
+            type: 'tool_call',
+            callId: 'call-1',
+            tool: 'search',
+            args: { q: 'knolo' },
+          },
+        };
+      seen = lastToolResult.output.hit;
+      return { kind: 'complete' };
+    },
+  });
+  assert.equal(ran, 'knolo');
+  assert.equal(seen, 'doc-1');
+});
+
+test('the tool value digest covers an own __proto__ key', () => {
+  assert.notEqual(
+    knowledgeRunToolValueDigestV1(JSON.parse('{"__proto__":5,"q":1}')),
+    knowledgeRunToolValueDigestV1({ q: 1 })
+  );
+});
+
+test('run authority binds the recorded tool events', () => {
+  const run = deserializeKnowledgeRunV1(
+    new Uint8Array(Buffer.from(conformance.recorded.bytesBase64, 'base64'))
+  );
+  const envelope = {
+    version: 1,
+    issuer: 'host',
+    subject: 'tool-agent',
+    runId: run.runId,
+    runRoot: run.runRoot,
+    imageStateRoot: run.imageStateRoot,
+    issuedAt: 1,
+    expiresAt: 100,
+    algorithm: 'test',
+    signature: new Uint8Array([1]),
+  };
+  const options = {
+    now: 50,
+    resolveKey: () => new Uint8Array([1]),
+    verifySignature: () => true,
+  };
+  assert.equal(
+    verifyKnowledgeRunAuthorityV5(run, envelope, options).runRoot,
+    run.runRoot
+  );
+  const changed = structuredClone(run);
+  changed.events[1].payload.tool = 'other';
+  assert.throws(() =>
+    verifyKnowledgeRunAuthorityV5(changed, envelope, options)
+  );
+  assert.throws(
+    () =>
+      verifyKnowledgeRunAuthorityV5(
+        run,
+        { ...envelope, runRoot: conformance.unrecorded.runRoot },
+        options
+      ),
+    /binding mismatch/
+  );
 });

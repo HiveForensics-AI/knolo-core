@@ -261,6 +261,47 @@ export async function executeKnowledgeAgentRunV1(
   const toolCalls: ToolCallV1[] = [];
   const toolResults: ToolResultV1[] = [];
   const callIds = new Set<string>();
+  const recordToolResult = async (
+    result: ToolResultV1,
+    outputDigest: ReturnType<typeof knowledgeRunToolValueDigestV1>,
+    errorCode?: string
+  ): Promise<void> => {
+    run = recordKnowledgeRunToolResultV1(
+      run,
+      {
+        callId: result.callId,
+        outputDigest,
+        status: errorCode === undefined ? 'ok' : 'error',
+        ...(errorCode === undefined ? {} : { errorCode }),
+      },
+      timestamp(now)
+    );
+    run = await save(persist, run);
+    if (onToolEvent)
+      await onToolEvent({
+        phase: 'result',
+        callId: result.callId,
+        tool: result.tool,
+        value: result,
+      });
+  };
+  const recordToolFailure = (
+    call: ToolCallV1,
+    code: string,
+    message: string,
+    digested = code
+  ): Promise<void> =>
+    recordToolResult(
+      {
+        type: 'tool_result',
+        callId: call.callId,
+        tool: call.tool,
+        ok: false,
+        error: { message, code },
+      },
+      toolErrorDigest(digested, code),
+      code
+    );
   let steps = 0;
   while (steps < maxSteps) {
     steps++;
@@ -340,7 +381,7 @@ export async function executeKnowledgeAgentRunV1(
               phase: 'call',
               callId: callSnapshot.callId,
               tool: callSnapshot.tool,
-              value: callSnapshot.args,
+              value: cloneStateValue(callSnapshot.args as unknown as CborValue),
             });
         }
         let rawToolResult: ToolResultV1;
@@ -348,19 +389,13 @@ export async function executeKnowledgeAgentRunV1(
           rawToolResult = await executeTool(callSnapshot);
         } catch (error) {
           if (recordToolCalls) {
-            run = recordKnowledgeRunToolResultV1(
-              run,
-              {
-                callId: callSnapshot.callId,
-                outputDigest: knowledgeRunToolValueDigestV1({
-                  error: formatErrorMessage(error),
-                }),
-                status: 'error',
-                errorCode: 'tool_threw',
-              },
-              timestamp(now)
+            const message = formatErrorMessage(error);
+            await recordToolFailure(
+              callSnapshot,
+              'tool_threw',
+              message,
+              message
             );
-            run = await save(persist, run);
           }
           throw error;
         }
@@ -371,57 +406,34 @@ export async function executeKnowledgeAgentRunV1(
           resultSnapshot.callId !== callSnapshot.callId ||
           resultSnapshot.tool !== callSnapshot.tool
         ) {
-          if (recordToolCalls) {
-            run = recordKnowledgeRunToolResultV1(
-              run,
-              {
-                callId: callSnapshot.callId,
-                outputDigest: knowledgeRunToolValueDigestV1({
-                  error: 'invalid_result',
-                }),
-                status: 'error',
-                errorCode: 'invalid_result',
-              },
-              timestamp(now)
-            );
-            run = await save(persist, run);
-          }
-          throw new Error(
-            `V5 agent execution received an invalid or mismatched tool result. ${toolResultProblem(resultSnapshot, callSnapshot)}`
-          );
+          const message = `V5 agent execution received an invalid or mismatched tool result. ${toolResultProblem(resultSnapshot, callSnapshot)}`;
+          if (recordToolCalls)
+            await recordToolFailure(callSnapshot, 'invalid_result', message);
+          throw new Error(message);
         }
         if (recordToolCalls) {
           const failed = resultSnapshot.ok !== true;
-          run = recordKnowledgeRunToolResultV1(
-            run,
+          const field = failed ? 'error' : 'output';
+          const value = resultSnapshot[field];
+          let outputDigest: ReturnType<typeof knowledgeRunToolValueDigestV1>;
+          try {
+            outputDigest = knowledgeRunToolValueDigestV1(value ?? null);
+          } catch (error) {
+            // The tool already ran, so the call must not stay open.
+            const message = `V5 agent execution tool result cannot be recorded. ${formatErrorMessage(error)}`;
+            await recordToolFailure(callSnapshot, 'invalid_result', message);
+            throw new Error(message);
+          }
+          await recordToolResult(
             {
-              callId: callSnapshot.callId,
-              outputDigest: knowledgeRunToolValueDigestV1(
-                failed
-                  ? (resultSnapshot.error ?? { error: 'tool_failed' })
-                  : (resultSnapshot.output ?? null)
-              ),
-              status: failed ? 'error' : 'ok',
-              ...(failed
-                ? {
-                    errorCode:
-                      typeof resultSnapshot.error?.code === 'string' &&
-                      resultSnapshot.error.code.trim()
-                        ? resultSnapshot.error.code
-                        : 'tool_failed',
-                  }
-                : {}),
+              ...resultSnapshot,
+              ...(value === undefined
+                ? {}
+                : { [field]: cloneStateValue(value as CborValue) }),
             },
-            timestamp(now)
+            outputDigest,
+            failed ? (resultSnapshot.error?.code ?? 'tool_failed') : undefined
           );
-          run = await save(persist, run);
-          if (onToolEvent)
-            await onToolEvent({
-              phase: 'result',
-              callId: callSnapshot.callId,
-              tool: callSnapshot.tool,
-              value: resultSnapshot,
-            });
         }
         toolCalls.push(callSnapshot);
         toolResults.push(resultSnapshot);
@@ -497,6 +509,17 @@ function formatErrorMessage(error: unknown): string {
     return rendered.trim() ? rendered : 'V5 agent execution failed.';
   } catch {
     return 'V5 agent execution failed.';
+  }
+}
+function toolErrorDigest(
+  error: string,
+  code: string
+): ReturnType<typeof knowledgeRunToolValueDigestV1> {
+  try {
+    return knowledgeRunToolValueDigestV1({ error });
+  } catch {
+    // An error text with a lone surrogate has no canonical encoding.
+    return knowledgeRunToolValueDigestV1({ error: code });
   }
 }
 function snapshotOwnRecord(value: unknown): Record<string, unknown> | null {

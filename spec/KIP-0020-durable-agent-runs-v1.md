@@ -32,12 +32,45 @@ running --checkpointed--> paused
 paused --resumed--> running
 running|paused --completed--> completed
 running|paused --failed--> failed
+running --tool_called--> running
+running --tool_completed--> running
 ```
 
 Events are append-only, numbered from one, and must verify against their event
 IDs. Timestamps are non-negative safe integers and cannot move backward.
 Malformed records, invalid transitions, root mismatches, and identity changes
 are rejected fail-closed.
+
+## Tool events
+
+Tool events are optional. A run without them keeps the same bytes and run
+root as before they were added. Their payloads have exactly these fields:
+
+```text
+run.tool_called    { callId, inputDigest, tool }
+run.tool_completed { callId, outputDigest, status, errorCode? }
+```
+
+`status` is `ok` or `error`. `callId`, `tool` and `errorCode` are non-empty
+strings, and `errorCode` is stored as plain text. Inputs and outputs are
+stored only as digests:
+
+```text
+SHA-256("knolo:run-tool-value:v1\0" || canonical_cbor(value))
+```
+
+A digest hides nothing that can be guessed: a short or predictable value can
+be found by hashing candidates. Values follow KIP-0003, so a fractional number
+must be passed as a decimal string.
+
+A call ID is used once per run, including after a resume. Each result must
+match one earlier call that has no result yet. A run cannot checkpoint or
+complete while a call has no result, but it can fail. In a failed run, a call
+without a result means that its outcome is unknown: the tool may or may not
+have run.
+
+[`run-tool-events-v1.fixture.json`](../conformance/v5/run-tool-events-v1.fixture.json)
+freezes the bytes and run root of one run with tool events and one without.
 
 ## Checkpoints and resume
 
