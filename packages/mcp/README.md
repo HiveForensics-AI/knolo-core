@@ -15,10 +15,18 @@ images; an optional local `autoRebuild` hook can rebuild them before search
 or status calls. Install and pin each image before starting it. A hash,
 state-root, or policy-root mismatch exits non-zero before the MCP connection
 starts.
-Optional mount fields `builtAt`, `sourceDigest`, and `sourceRoots`, plus
-`grokHome`, let `knolo_status` and `knolo_verify` report a stale source tree.
-Without those fields the status object stays `imageId`, `stateRoot`, `source`,
-and `status`. A stale source does not make a matching pin invalid.
+
+`knolo_status` and `knolo_verify` report `builtAt` and `stale` only for
+mounts whose ID is a recognized Box scope, such as `files` or `skills`.
+Source tracking also requires `grokHome` in the config and `builtAt`,
+`sourceDigest`, and `sourceRoots` on the mount. A custom alias such as
+`public-notices` omits both result fields even if it points to the same
+image as `files` and has identical tracking metadata.
+
+An absent `stale` field means source freshness is unknown, not `stale: false`.
+A mount can be `ready` and its pin `valid: true` even when sources are stale.
+Without a freshness verdict, the status row still contains only `imageId`,
+`stateRoot`, `source`, and `status`.
 
 Caller identity is `agentId` in the config file, default `mcp`. That id must
 be listed in at least one mount's `agents` array. The CLI exits with

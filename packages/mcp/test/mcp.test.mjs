@@ -2406,6 +2406,50 @@ function canonicalizeValue(value) {
   return value;
 }
 
+for (const [name, rows, pinField, pinValue] of [
+  ['knolo_status', 'mounts', 'status', 'ready'],
+  ['knolo_verify', 'results', 'valid', true],
+]) {
+  test(`${name} explains missing freshness for an alias of a tracked Box scope`, async () => {
+    const { config, root } = await fixture();
+    const sources = path.join(root, 'notices');
+    await mkdir(sources);
+    await writeFile(path.join(sources, 'refunds.md'), 'Updated refund terms.');
+    config.grokHome = root;
+    const tracked = {
+      ...config.mounts[0],
+      id: 'files',
+      builtAt: '2026-11-09T00:00:00.000Z',
+      sourceDigest: 'ab'.repeat(32),
+      sourceRoots: [sources],
+    };
+    config.mounts = [tracked, { ...tracked, id: 'public-notices' }];
+    const { client } = await connected(config);
+    try {
+      const result = await call(client, name);
+      assert.notEqual(result.isError, true, textOf(result));
+      assert.deepEqual(JSON.parse(textOf(result)), result.structuredContent);
+      const [files, alias] = result.structuredContent[rows];
+      assert.equal(files.imageId, 'files');
+      assert.equal(files.builtAt, tracked.builtAt);
+      assert.equal(files.stale, true);
+      assert.equal(alias.imageId, 'public-notices');
+      assert.equal(alias.stateRoot, files.stateRoot);
+      assert.equal(alias[pinField], pinValue);
+      assert.equal(Object.hasOwn(alias, 'builtAt'), false);
+      assert.equal(Object.hasOwn(alias, 'stale'), false);
+
+      const { tools } = await client.listTools();
+      const { description } = tools.find((tool) => tool.name === name);
+      assert.match(description, /Box scope/i);
+      assert.match(description, /unknown|not checked|not assessed/i);
+    } finally {
+      await client.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
 test('a reloaded config uses the new grokHome for freshness', async () => {
   const box = await import('../../box/dist/index.js');
   const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-home-'));
