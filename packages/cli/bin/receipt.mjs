@@ -642,14 +642,21 @@ async function cortexAnswerRootFromFile(filePath, answerText) {
   if (typeof cortex.cortexAnswerRoot !== 'function') {
     throw new Error('Could not load cortexAnswerRoot.');
   }
-  const answer = await readJson(filePath, 'Cortex answer');
-  if (
-    typeof answer?.text === 'string' &&
-    normalizeAnswerText(answer.text) !== normalizeAnswerText(answerText)
-  ) {
+  const input = await readJson(filePath, 'Cortex answer');
+  // cortex ask writes a full trace. Its validator recomputes the roots
+  // before returning the answer, so we never use an unchecked saved root.
+  const trace =
+    input?.format === cortex.CORTEX_TRACE_FORMAT
+      ? cortex.validateCortexTrace(input)
+      : null;
+  const answer = trace?.answer ?? input;
+  if (typeof answer?.text !== 'string') {
+    throw new Error('Expected a Cortex answer or the trace from cortex ask.');
+  }
+  if (normalizeAnswerText(answer.text) !== normalizeAnswerText(answerText)) {
     throw new Error('Cortex answer text does not match --answer.');
   }
-  return cortex.cortexAnswerRoot(answer);
+  return trace ? trace.receipt.answerRoot : cortex.cortexAnswerRoot(answer);
 }
 
 async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
