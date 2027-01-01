@@ -73,6 +73,10 @@ const session = await openReflexSessionV1(packBytes, {
 });
 ```
 
+Only projections applicable to the runtime locale, product version and
+available inputs count towards the retrieval `topK` limit. When no applicable
+projection matches, selection returns `no_applicable_bundle`.
+
 The selection result can be checked with
 `verifyReflexSelectionReceiptV1`. Model output can be checked with
 `validateReflexOutputV1` and the selected bundle's `outputSchema` before it is
