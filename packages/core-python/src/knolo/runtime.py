@@ -181,16 +181,32 @@ def _validate_query_options(options: QueryOptions) -> None:
         raise ValueError("query(...): min_score must be a finite number >= 0")
 
 
+def _postings_form(postings: tuple[int, ...], uses_offset_block_ids: bool) -> tuple[bool, bool]:
+    """Tell whether block ids and positions are stored as they are, not plus one.
+
+    Versions before 3.2.4 stored positions as they are, and versions before
+    0.3.0 also stored block ids as they are. Term 1 is the first word of the
+    first block that has words, so its first position is 0: stored as 1 today
+    and as 0 by the old versions.
+    """
+    first = next((index for index, value in enumerate(postings) if value != 0), 0)
+    head = postings[first : first + 3]
+    raw_block_ids = not uses_offset_block_ids or head[1:2] == (0,)
+    return raw_block_ids, head[2:3] == (0,)
+
+
 def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, int]], dict[int, int]]:
     candidates: dict[int, dict[int, int]] = {}
     dfs: dict[int, int] = {}
     uses_offset_block_ids = pack.meta.version >= 3
     postings = pack.postings
+    raw_block_ids, raw_positions = _postings_form(postings, uses_offset_block_ids)
     cursor = 0
 
     while cursor < len(postings):
         term_id = postings[cursor]
         cursor += 1
+        list_start = cursor
         if term_id == 0:
             continue
 
@@ -203,10 +219,11 @@ def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, 
 
             encoded_block_id = postings[cursor]
             cursor += 1
-            if encoded_block_id == 0:
+            # Ids and positions only go up, so a stored 0 value comes first.
+            if encoded_block_id == 0 and not (raw_block_ids and cursor == list_start + 1):
                 break
 
-            block_id = encoded_block_id - 1 if uses_offset_block_ids else encoded_block_id
+            block_id = encoded_block_id if raw_block_ids else encoded_block_id - 1
             tf = 0
 
             while True:
@@ -215,7 +232,7 @@ def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, 
 
                 position = postings[cursor]
                 cursor += 1
-                if position == 0:
+                if position == 0 and not (raw_positions and tf == 0):
                     break
                 tf += 1
 
