@@ -21,7 +21,10 @@
         "version": { "const": "knolo-receipt-journal-v1" },
         "seq": { "type": "integer", "minimum": 0 },
         "kind": { "const": "receipt" },
-        "receiptId": { "type": "string", "pattern": "^(?:qr|er)_[a-f0-9]{24}$" },
+        "receiptId": {
+          "type": "string",
+          "pattern": "^(?:qr|er)_[a-f0-9]{24}$"
+        },
         "receiptSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "prevEntrySha256": {
           "type": ["string", "null"],
@@ -61,6 +64,41 @@
               },
               "receiptSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
             }
+          }
+        },
+        "prevEntrySha256": {
+          "type": ["string", "null"],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "recordedAt": { "type": "string", "minLength": 1 },
+        "entrySha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "seq",
+        "kind",
+        "runId",
+        "runRoot",
+        "receiptIds",
+        "prevEntrySha256",
+        "recordedAt",
+        "entrySha256"
+      ],
+      "properties": {
+        "version": { "const": "knolo-receipt-journal-v1" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "kind": { "const": "run" },
+        "runId": { "type": "string", "pattern": "^run_[a-f0-9]{24}$" },
+        "runRoot": { "type": "string", "pattern": "^sha256-[a-f0-9]{64}$" },
+        "receiptIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:qr|er)_[a-f0-9]{24}$"
           }
         },
         "prevEntrySha256": {

@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -14,13 +21,19 @@ import {
   migrateReceiptJournal,
   pruneArchivedReceipts,
   verifyReceiptJournal,
+  appendRunJournalEntry,
 } from '../dist/index.js';
 
 const policy = {
   version: 1,
   default: 'deny',
   rules: [
-    { effect: 'allow', action: 'query', principal: 'box:reader', kind: 'chunk' },
+    {
+      effect: 'allow',
+      action: 'query',
+      principal: 'box:reader',
+      kind: 'chunk',
+    },
     { effect: 'allow', action: 'read', principal: 'box:reader', kind: 'chunk' },
   ],
 };
@@ -55,7 +68,10 @@ async function setup(t, extra = {}) {
         id: 'skills',
         path: imagePath,
         sha256: Buffer.from(image.bytes).length
-          ? (await import('node:crypto')).createHash('sha256').update(image.bytes).digest('hex')
+          ? (await import('node:crypto'))
+              .createHash('sha256')
+              .update(image.bytes)
+              .digest('hex')
           : '',
         stateRoot: image.stateRoot,
         policyPath,
@@ -90,7 +106,10 @@ test('journal verify names the first edited or missing receipt', async (t) => {
   const { auditDir, service, caller } = await setup(t);
   const first = await service.search({ query: 'billing' }, caller);
   await service.search({ query: 'billing' }, caller);
-  const receiptPath = path.join(auditDir, `${first.receipts[0].receiptId}.json`);
+  const receiptPath = path.join(
+    auditDir,
+    `${first.receipts[0].receiptId}.json`
+  );
   const original = await readFile(receiptPath);
   await writeFile(receiptPath, Buffer.concat([original, Buffer.from(' ')]));
   const edited = await verifyReceiptJournal(auditDir);
@@ -107,7 +126,9 @@ test('maxAuditRecords archives receipts and verification still passes', async (t
   const { auditDir, service, caller } = await setup(t, { maxAuditRecords: 1 });
   const first = await service.search({ query: 'billing' }, caller);
   await service.search({ query: 'billing' }, caller);
-  const live = (await readdir(auditDir)).filter((name) => name.endsWith('.json'));
+  const live = (await readdir(auditDir)).filter((name) =>
+    name.endsWith('.json')
+  );
   assert.equal(live.length, 1);
   const archived = await readdir(path.join(auditDir, 'archive'));
   assert.equal(archived.includes(`${first.receipts[0].receiptId}.json`), true);
@@ -136,7 +157,9 @@ test('signed checkpoints verify and fail after the journal changes', async (t) =
   await writeFile(
     keyPath,
     JSON.stringify({
-      privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+      privateKey: privateKey
+        .export({ format: 'der', type: 'pkcs8' })
+        .toString('base64'),
     })
   );
   await checkpointReceiptJournal(auditDir, keyPath);
@@ -144,7 +167,10 @@ test('signed checkpoints verify and fail after the journal changes', async (t) =
   assert.equal(ok.ok, true);
   assert.equal(ok.checkpoints, 1);
   const journal = path.join(auditDir, 'journal.jsonl');
-  await writeFile(journal, `${await readFile(journal, 'utf8')}{"tamper":true}\n`);
+  await writeFile(
+    journal,
+    `${await readFile(journal, 'utf8')}{"tamper":true}\n`
+  );
   const failed = await verifyReceiptJournal(auditDir);
   assert.equal(failed.ok, false);
 });
@@ -181,7 +207,10 @@ const service = await KnoloOpenClawService.create(${JSON.stringify({
   const policyPath = path.join(root, 'policy.json');
   await writeFile(imagePath, image.bytes);
   await writeFile(policyPath, JSON.stringify(policy));
-  const sha256 = (await import('node:crypto')).createHash('sha256').update(image.bytes).digest('hex');
+  const sha256 = (await import('node:crypto'))
+    .createHash('sha256')
+    .update(image.bytes)
+    .digest('hex');
   const config = {
     auditDir,
     mounts: [
@@ -217,4 +246,38 @@ await service.search({ query: 'billing' }, { agentId: 'mcp' });
   const report = await verifyReceiptJournal(auditDir);
   assert.equal(report.ok, true, report.firstFailure);
   assert.equal(report.entries, 2);
+});
+
+test('journal records a completed run and refuses to prune a referenced receipt', async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'knolo-journal-run-'));
+  try {
+    const auditDir = path.join(cwd, 'audit');
+    await mkdir(auditDir);
+    const receiptId = 'qr_0123456789abcdef01234567';
+    await writeFile(
+      path.join(auditDir, `${receiptId}.json`),
+      `${JSON.stringify({ receiptId, createdAt: '2026-12-01T00:00:00.000Z' })}\n`
+    );
+    await migrateReceiptJournal(auditDir);
+    await appendRunJournalEntry(auditDir, {
+      runId: 'run_0123456789abcdef01234567',
+      runRoot: `sha256-${'ab'.repeat(32)}`,
+      receiptIds: [receiptId],
+      recordedAt: '2026-12-01T00:00:01.000Z',
+    });
+    const report = await verifyReceiptJournal(auditDir);
+    assert.equal(report.ok, true, report.firstFailure);
+    await mkdir(path.join(auditDir, 'archive'));
+    await writeFile(
+      path.join(auditDir, 'archive', `${receiptId}.json`),
+      await readFile(path.join(auditDir, `${receiptId}.json`))
+    );
+    await rm(path.join(auditDir, `${receiptId}.json`));
+    await assert.rejects(
+      () => pruneArchivedReceipts(auditDir, [receiptId]),
+      /referenced by a retained run/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 });

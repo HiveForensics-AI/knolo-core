@@ -456,6 +456,9 @@ export {
   startKnowledgeRunV1,
   verifyKnowledgeRunV1,
   knowledgeRunInputRootV1,
+  knowledgeRunToolValueDigestV1,
+  recordKnowledgeRunToolCallV1,
+  recordKnowledgeRunToolResultV1,
 } from './knowledge_run_v5.js';
 export { executeKnowledgeAgentRunV1 } from './knowledge_agent_runtime_v5.js';
 export type {

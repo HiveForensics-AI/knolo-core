@@ -2174,6 +2174,7 @@ export {
   KNOLO_RECEIPT_JOURNAL_VERSION,
   KNOLO_RECEIPT_JOURNAL_CHECKPOINT_VERSION,
   appendReceiptJournalEntry,
+  appendRunJournalEntry,
   checkpointReceiptJournal,
   migrateReceiptJournal,
   pruneArchivedReceipts,
@@ -2183,5 +2184,6 @@ export {
 export type {
   ReceiptJournalCheckpoint,
   ReceiptJournalEntry,
+  ReceiptJournalRunEntry,
   ReceiptJournalVerifyReport,
 } from './receipt_journal.js';

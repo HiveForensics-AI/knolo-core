@@ -252,7 +252,7 @@ Commands:
   migrate <pack>          Migrate a legacy pack to v4
   verify <pack>           Verify pack structure and cryptographic digests
   verify-run <run-log>    Verify a run log offline
-  run                     Redact a run log
+  run                     Redact, seal, export, report, journal, or verify a run tree
   explain <receipt>       Verify and explain a query receipt
   receipt                 Export, verify, cite, journal, or report a portable receipt
   lock                    Show current and previous knolo.lock.json pins
@@ -318,8 +318,8 @@ ${describeRegistryListPages('packs')}
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
     verify: 'Usage: knolo verify <pack.knolo>',
     'verify-run':
-      'Usage: knolo verify-run <run-log> [--packs <dir>] [--receipts <dir>] [--lock <knolo.lock.json>] [--answer <file>] [--expect-root <digest>] [--allow-incomplete] [--json]\n\nChecks a knolo-runlog-v1 chain offline. It does not contact a registry. A missing receipt or pack, a digest mismatch, or an incomplete run exits non-zero. --allow-incomplete accepts a run that has no terminal entry. --expect-root compares the final entry digest. A run log is an integrity check. It does not mean a claim is proven.',
-    run: 'Usage: knolo run redact <run-log> --seq <n> --field <name> --out <dir> [--remove-local]\n\nWrites a new redacted export and refuses to overwrite the source. Redacting an export does not erase the original local file. --remove-local removes the disclosed content from local storage. Tool names, model ids, and timestamps stay visible.',
+      'Usage: knolo verify-run <run-log> [--packs <dir>] [--receipts <dir>] [--lock <knolo.lock.json>] [--answer <file>] [--expect-root <digest>] [--allow-incomplete] [--json] [--keys <file>] [--timestamp-roots <file>] [--journal <dir>] [--require-signature] [--require-anchor]\n\nChecks a knolo-runlog-v1 chain offline. It does not contact a registry. A missing receipt or pack, a digest mismatch, or an incomplete run exits non-zero. --allow-incomplete accepts a run that has no terminal entry. --expect-root compares the final entry digest. Unsigned logs still verify and are reported as unsigned. --require-signature and --require-anchor fail closed. A run log is an integrity check. It does not mean a claim is proven.',
+    run: 'Usage: knolo run redact <run-log> --seq <n> --field <name> --out <dir> [--remove-local]\n       knolo run seal <run-log> --key <path> [--key-id <id>] [--anchor rfc3161 --tsa <url>]\n       knolo run export <run-log> --out <dir> [--packs <dir>] [--receipts <dir>] [--derived otel|in-toto]\n       knolo run report <export-dir> --out <report.html> [--format html|markdown]\n       knolo run report verify --report <report.html> --from <export-dir>\n       knolo run journal <run-log> --audit-dir <dir>\n       knolo run tree <run-log> --runs <dir>\n\nWrites a new redacted export and refuses to overwrite the source. Redacting an export does not erase the original local file. --remove-local removes the disclosed content from local storage. Tool names, model ids, and timestamps stay visible. Seal writes an Ed25519 checkpoint beside the log. Creating an RFC 3161 anchor is the only networked run-log operation and must be explicit. recordedAt remains local-clock time. An anchor only proves existence by the anchored time.',
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]

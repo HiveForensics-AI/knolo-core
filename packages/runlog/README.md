@@ -27,6 +27,8 @@ await run.complete({
 ```
 
 Verify a written log with `verifyRunLog` or `knolo verify-run`. Redact
-sensitive fields with `redactRunLog` or `knolo run redact`. A run log is
-an integrity check. It does not mean a claim is proven. See
-[Run log](../../docs/guides/runlog.md).
+sensitive fields with `redactRunLog` or `knolo run redact`. Seal a run
+with `signRunCheckpoint` or `knolo run seal`. Export and report with
+`exportRunLog`, `renderRunReport`, `knolo run export`, and `knolo run
+report`. A run log is an integrity check. It does not mean a claim is
+proven. See [Run log](../../docs/guides/runlog.md).

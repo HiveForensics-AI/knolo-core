@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { canonicalJson } from './encode.js';
 import { verifyRunLog } from './verify.js';
 import {
+  RUNLOG_CHECKPOINTS_FILE,
   RUNLOG_FILE,
   RUNLOG_SECRETS_FILE,
   type RunLogSecretV1,
@@ -77,6 +78,15 @@ export async function redactRunLog(input: {
       (nextSecrets.length ? '\n' : ''),
     { mode: 0o600 }
   );
+  try {
+    await writeFile(
+      path.join(out, RUNLOG_CHECKPOINTS_FILE),
+      await readFile(path.join(source, RUNLOG_CHECKPOINTS_FILE)),
+      { mode: 0o600 }
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
   await writeFile(
     path.join(out, RUNLOG_REDACTIONS_FILE),
     nextRedactions
