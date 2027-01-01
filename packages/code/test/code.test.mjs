@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -168,6 +168,199 @@ test('a symlink outside the root is refused', async () => {
     assert.equal(error.code, 'CODE_PATH_ESCAPE');
     return true;
   });
+});
+
+test('CUDA kernels can be found by symbol and expanded from the source', async (t) => {
+  const dir = await mkdirTemp();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const signature = [
+    'template <class T, int N>',
+    '__global__ void __launch_bounds__(N, 2)',
+    'tileSum(const T *src, T *dst, int count)',
+  ].join('\r\n');
+  const kernel = [
+    signature + ' {',
+    '  int i = blockIdx.x * N + threadIdx.x;',
+    '  if (i < count) { dst[i] = src[i] + src[i + count]; }',
+    '}',
+  ].join('\r\n');
+  await writeFile(
+    path.join(dir, 'tiles.cu'),
+    ['#include "tiles.cuh"', 'namespace math {', kernel, '}', ''].join('\r\n')
+  );
+  const pin = await code.buildCodeImage(dir);
+  assert.ok(pin.chunkers.includes('cuda-kernel-v1'));
+  assert.deepEqual(await code.buildCodeImage(dir), pin);
+
+  const structure = await code.codeImageStructure('tileSum', dir);
+  assert.equal(structure.ok, true);
+  assert.equal(structure.chunks[0].text, 'file tiles.cu\n' + signature + '\n');
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'tileSum',
+    path: 'tiles.cu',
+    type: 'function',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  assert.deepEqual(
+    result.chunks.map((c) => c.id),
+    ['chunk/tiles.cu#L3-L8/function/tileSum']
+  );
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: result.chunks[0].id,
+  });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, kernel);
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+});
+
+test('CUDA headers distinguish definitions from declarations, launches and literals', async (t) => {
+  const dir = await mkdirTemp();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'model.py'), 'def train(): pass\n');
+  const pin = await code.buildCodeImage(dir);
+  assert.deepEqual(pin.chunkers, [
+    code.PYTHON_CHUNKER,
+    code.typescriptChunkerId(),
+  ]);
+  const kernel = [
+    'extern "C" __global__ void apply(int *a) {',
+    '  const char *s = R"tag(" } ")tag";',
+    "  char open = '{'; /* } */",
+    '  if (threadIdx.x == 0) { *a = 42; } // }',
+    '}',
+  ].join('\n');
+  await writeFile(
+    path.join(dir, 'model.cuh'),
+    [
+      '#define MAKE(name) \\',
+      '  __global__ void name() {}',
+      '// __global__ void comment() {}',
+      '#define COUNT /*',
+      '__global__ void blocked() {}',
+      '*/ 1',
+      'const char *sample = "__global__ void quoted() {}";',
+      '__global__ void apply(int *a);',
+      'void run(int *a) { apply<<<1, 32>>>(a); }',
+      kernel,
+      'template<class T> __global__ void clear(T *a) { *a = T{}; }',
+      'template<> __global__ void clear<int>(int *a) { *a = 0; }',
+      '__global__ void unfinished() {',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const kernels = chunks.filter(
+    (c) => c.kind === 'function' && c.path === 'model.cuh'
+  );
+  assert.deepEqual(
+    kernels.map((c) => c.id),
+    [
+      'chunk/model.cuh#L10-L14/function/apply',
+      'chunk/model.cuh#L15-L15/function/clear',
+      'chunk/model.cuh#L16-L16/function/clear',
+    ]
+  );
+  assert.equal(kernels[0].text, kernel);
+});
+
+test('CUDA cites the kernel after a declaration macro or launch qualifier', async (t) => {
+  const dir = await mkdirTemp();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const add = '__global__ void BOUNDS(128) add(int *x)';
+  const clear = '__global__ void clear(int *x)';
+  await writeFile(
+    path.join(dir, 'ops.cu'),
+    [
+      '#define BOUNDS(n) __launch_bounds__(n)',
+      '#define DECLARE(x) void x();',
+      add + ' { *x += 1; }',
+      'DECLARE(host)',
+      clear + ' { *x = 0; }',
+    ].join('\n')
+  );
+  await code.buildCodeImage(dir);
+  const structure = await code.codeImageStructure('ops.cu', dir);
+  assert.equal(
+    structure.chunks[0].text,
+    'file ops.cu\n' + add + '\n' + clear + '\n'
+  );
+  for (const [id, text] of [
+    ['chunk/ops.cu#L3-L3/function/add', add + ' { *x += 1; }'],
+    ['chunk/ops.cu#L5-L5/function/clear', clear + ' { *x = 0; }'],
+  ]) {
+    const expanded = await code.codeImageExpand({ root: dir, chunkId: id });
+    assert.equal(expanded.ok, true);
+    assert.equal(expanded.chunks[0].text, text);
+  }
+});
+
+test('CUDA overloads retain their ranges with qualifiers from a shared header', async (t) => {
+  const dir = await mkdirTemp();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(
+    path.join(dir, 'qualifiers.cuh'),
+    [
+      '#define BOUNDS(n) __launch_bounds__(n)',
+      '#define DECLARE(x) void x();',
+      '#define left(x)',
+      'using U = int;',
+    ].join('\n')
+  );
+  const first = '__global__ void BOUNDS(128) add(int *x)';
+  const second = 'template<class T>\n__global__ void BOUNDS(64) add(T *x)';
+  const a = first + ' { *x += 1; }';
+  const b = second + ' { *x += T{2}; }';
+  await writeFile(
+    path.join(dir, 'ops.cu'),
+    [
+      '#include "qualifiers.cuh"',
+      'DECLARE(host)',
+      a,
+      b,
+      // Without expanding the include, either name could be the function.
+      '__global__ void left(T) right(U) {}',
+    ].join('\n')
+  );
+  const ids = [
+    'chunk/ops.cu#L3-L3/function/add',
+    'chunk/ops.cu#L4-L5/function/add',
+  ];
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind === 'function').map((c) => c.id),
+    ids
+  );
+  await code.buildCodeImage(dir);
+  const structure = await code.codeImageStructure('add', dir);
+  assert.equal(
+    structure.chunks[0].text,
+    'file ops.cu\n' + first + '\n' + second + '\n'
+  );
+  for (const [i, chunkId] of ids.entries()) {
+    const expanded = await code.codeImageExpand({ root: dir, chunkId });
+    assert.equal(expanded.ok, true);
+    assert.equal(expanded.chunks[0].text, [a, b][i]);
+  }
+});
+
+test('qualified bounds cannot steal a CUDA vector kernel citation', async (t) => {
+  const dir = await mkdirTemp();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(
+    path.join(dir, 'common.cuh'),
+    '#define BOUNDS(n) __launch_bounds__(n)\nnamespace Config { constexpr int threads = 64; }\n'
+  );
+  const source = '__global__ void BOUNDS(Config::threads) scatter(float4) {}';
+  await writeFile(path.join(dir, 'vec.cu'), '#include "common.cuh"\n' + source);
+  const kernels = (await code.scanWorkspace(dir)).filter(
+    (chunk) => chunk.kind === 'function'
+  );
+  assert.deepEqual(
+    kernels.map(({ id, text }) => [id, text]),
+    [['chunk/vec.cu#L2-L2/function/scatter', source]]
+  );
 });
 
 test('oversized files and chunk caps fail closed', async () => {

@@ -1,6 +1,7 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
+import { cudaKernels, isCudaSource } from './cuda.js';
 import { CodeImageError } from './errors.js';
 
 export const MAX_FILE_BYTES = 256 * 1024;
@@ -57,7 +58,7 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   if (files.length === 0) {
     throw new CodeImageError(
       'CODE_NO_SOURCES',
-      'No TypeScript, JavaScript, or Python files were found.'
+      'No TypeScript, JavaScript, Python, or CUDA files were found.'
     );
   }
   const chunks: CodeChunk[] = [];
@@ -87,10 +88,7 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is not valid UTF-8.`
       );
     }
-    const extracted =
-      path.extname(file) === '.py'
-        ? scanPython(relative, text)
-        : scanTypeScript(relative, text);
+    const extracted = scanFile(relative, text);
     if (extracted.length > MAX_CHUNKS_PER_FILE) {
       throw new CodeImageError(
         'CODE_TOO_MANY_CHUNKS',
@@ -179,7 +177,23 @@ function escapesRoot(relative: string): boolean {
 
 function isSourceFile(name: string): boolean {
   if (name.endsWith('.d.ts') || name.endsWith('.min.js')) return false;
-  return SOURCE_EXTENSIONS.has(path.extname(name));
+  return SOURCE_EXTENSIONS.has(path.extname(name)) || isCudaSource(name);
+}
+
+function scanFile(filePath: string, text: string): CodeChunk[] {
+  if (filePath.endsWith('.py')) return scanPython(filePath, text);
+  if (!isCudaSource(filePath)) return scanTypeScript(filePath, text);
+  return Array.from(cudaKernels(text), (kernel) => {
+    const { start, end } = kernel;
+    const name = sanitizeName(kernel.name);
+    return {
+      ...kernel,
+      id: chunkId(filePath, start, end, 'function', name),
+      path: filePath,
+      kind: 'function',
+      name,
+    };
+  });
 }
 
 function scanTypeScript(filePath: string, text: string): CodeChunk[] {

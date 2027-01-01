@@ -65,7 +65,29 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 
 Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
 
+## Find a CUDA kernel
+
+If the workspace includes CUDA source, the pin also lists `cuda-kernel-v1`.
+The scanner reads `.cu` and `.cuh` alongside JavaScript, TypeScript and Python
+files. Build the workspace, then look up a kernel such as `tileSum` in
+`tiles.cu`.
+
+```sh
+npx knolo-code build --root .
+npx knolo-code structure --root . tiles.cu
+npx knolo-code query --root . --path tiles.cu --type function tileSum
+```
+
+Pass a returned chunk ID to `expand` to read the definition at its source lines.
+The scanner recognizes directly written, named `__global__ void` definitions in
+`.cu` and `.cuh` files without a CUDA installation. It skips declarations and
+launches. It does not follow includes, expand macros, or evaluate conditional
+compilation. Inactive branches can appear in results, and macro-heavy
+signatures can be ambiguous or omitted.
+
 ## Fixture savings
+
+The following fixture has no CUDA files, so its pin contains the two original chunkers.
 
 `examples/sample` is four TypeScript files: `types.ts`, `store.ts`, `routes.ts`, and `handler.ts`. The package test builds that tree, reads the structure of `routes.ts`, and queries `addRouteHandler`.
 
