@@ -350,6 +350,12 @@ default is 60000 and the maximum is 600000. The hook is omitted by default.
 `knolo_get` and `knolo_verify` refresh installed files without running it.
 The in-memory `createKnoloMcp()` API does not run this hook.
 
+For `knolo_status`, `tools/list` reports `readOnlyHint: false` and
+`idempotentHint: false` when the server has a `beforeRead` callback. This
+includes all file-backed servers: a config reload can enable `autoRebuild`
+after discovery, and each status call can then write files. Both hints stay
+`true` for `knolo_status` on an in-memory `createKnoloMcp()` server.
+
 The server runs the command, then refreshes the installed image and config
 using the same pin checks described above. The command must update the image
 and its matching pins in the MCP config. Its stdout and stderr are discarded.

@@ -200,7 +200,9 @@ export function registerKnoloTools(
       description:
         'Show the caller-visible, verified Knolo Knowledge Image mounts. When a mount records source roots, the result includes builtAt and whether those sources are stale.',
       inputSchema: z.object({}),
-      annotations: readOnly,
+      annotations: beforeRead
+        ? { ...readOnly, readOnlyHint: false, idempotentHint: false }
+        : readOnly,
     },
     async () => {
       try {

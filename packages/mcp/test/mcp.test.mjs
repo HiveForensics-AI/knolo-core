@@ -213,6 +213,9 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
     );
     for (const tool of listed.tools) {
       assert.equal(tool.annotations.readOnlyHint, true);
+      if (tool.name === 'knolo_status') {
+        assert.equal(tool.annotations.idempotentHint, true);
+      }
       assert.equal(tool.inputSchema.properties?.agentId, undefined);
       assert.equal(tool.inputSchema.properties?.sessionId, undefined);
     }
@@ -2553,6 +2556,50 @@ test('an absent sibling root stays fresh until a real source changes', async () 
     await rm(home, { recursive: true, force: true });
   }
 });
+
+for (const [name, readOnly] of [
+  ['knolo_verify', true],
+  ['knolo_status', false],
+]) {
+  test(`${name} hints account for a rebuild hook enabled after tools/list`, async () => {
+    const { config, root, image } = await fixture();
+    const { client, configPath } = await serveFile(config, root);
+    try {
+      const { tools } = await client.listTools();
+      const { annotations } = tools.find((tool) => tool.name === name);
+      const marker = path.join(root, 'runs.txt');
+      await writeFile(marker, '');
+      config.autoRebuild = {
+        command: process.execPath,
+        args: [
+          '-e',
+          "require('node:fs').appendFileSync(process.argv[1], 'ran\\n')",
+          marker,
+        ],
+      };
+      await writeFile(configPath, `${JSON.stringify(config)}\n`);
+      for (let i = 0; i < 2; i++) {
+        const reply = await call(client, name);
+        assert.notEqual(reply.isError, true, textOf(reply));
+        assert.deepEqual(JSON.parse(textOf(reply)), reply.structuredContent);
+        const { mounts, results } = reply.structuredContent;
+        assert.equal((mounts ?? results)[0].stateRoot, image.stateRoot);
+      }
+      assert.equal(
+        await readFile(marker, 'utf8'),
+        readOnly ? '' : 'ran\nran\n'
+      );
+      const { readOnlyHint, idempotentHint } = annotations;
+      assert.deepEqual(
+        { readOnlyHint, idempotentHint },
+        { readOnlyHint: readOnly, idempotentHint: readOnly }
+      );
+    } finally {
+      await client.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test('concurrent calls share one running rebuild hook', async () => {
   const { config, root } = await fixture();
