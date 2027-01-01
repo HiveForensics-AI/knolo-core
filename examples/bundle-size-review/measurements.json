@@ -1,0 +1,115 @@
+{
+  "entry": "@base-ui/react",
+  "base": {
+    "@base-ui/react": {
+      "parsed": 531715,
+      "gzip": 174197
+    },
+    "@base-ui/react/drawer": {
+      "parsed": 103990,
+      "gzip": 35605
+    },
+    "@base-ui/react/menu": {
+      "parsed": 171744,
+      "gzip": 57563
+    },
+    "@base-ui/react/scroll-area": {
+      "parsed": 19812,
+      "gzip": 7478
+    },
+    "@base-ui/react/select": {
+      "parsed": 146435,
+      "gzip": 50743
+    }
+  },
+  "isolated": [
+    {
+      "@base-ui/react": {
+        "parsed": 531492,
+        "gzip": 174147
+      },
+      "@base-ui/react/drawer": {
+        "parsed": 103990,
+        "gzip": 35605
+      },
+      "@base-ui/react/menu": {
+        "parsed": 171619,
+        "gzip": 57540
+      },
+      "@base-ui/react/scroll-area": {
+        "parsed": 19812,
+        "gzip": 7478
+      },
+      "@base-ui/react/select": {
+        "parsed": 146408,
+        "gzip": 50738
+      }
+    },
+    {
+      "@base-ui/react": {
+        "parsed": 531545,
+        "gzip": 174173
+      },
+      "@base-ui/react/drawer": {
+        "parsed": 103990,
+        "gzip": 35605
+      },
+      "@base-ui/react/menu": {
+        "parsed": 171744,
+        "gzip": 57563
+      },
+      "@base-ui/react/scroll-area": {
+        "parsed": 19641,
+        "gzip": 7426
+      },
+      "@base-ui/react/select": {
+        "parsed": 146435,
+        "gzip": 50743
+      }
+    },
+    {
+      "@base-ui/react": {
+        "parsed": 531592,
+        "gzip": 174169
+      },
+      "@base-ui/react/drawer": {
+        "parsed": 103867,
+        "gzip": 35580
+      },
+      "@base-ui/react/menu": {
+        "parsed": 171744,
+        "gzip": 57563
+      },
+      "@base-ui/react/scroll-area": {
+        "parsed": 19812,
+        "gzip": 7478
+      },
+      "@base-ui/react/select": {
+        "parsed": 146435,
+        "gzip": 50743
+      }
+    }
+  ],
+  "combined": {
+    "@base-ui/react": {
+      "parsed": 531199,
+      "gzip": 174093
+    },
+    "@base-ui/react/drawer": {
+      "parsed": 103867,
+      "gzip": 35580
+    },
+    "@base-ui/react/menu": {
+      "parsed": 171619,
+      "gzip": 57540
+    },
+    "@base-ui/react/scroll-area": {
+      "parsed": 19641,
+      "gzip": 7426
+    },
+    "@base-ui/react/select": {
+      "parsed": 146408,
+      "gzip": 50738
+    }
+  }
+}
