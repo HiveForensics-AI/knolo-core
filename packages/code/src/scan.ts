@@ -192,6 +192,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
   );
   const chunks: CodeChunk[] = [];
   const handledClasses = new Set<ts.Node>();
+  const isTestFile = /\.(?:test|spec)\.[^.]+$/u.test(filePath);
   const visit = (node: ts.Node, insideClass: boolean) => {
     if (ts.isClassDeclaration(node)) {
       const name = nodeName(node.name, 'default');
@@ -282,11 +283,43 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
       );
     } else if (ts.isExportDeclaration(node)) {
       chunks.push(nodeChunk(source, filePath, node, 'export', 'exports'));
+    } else if (isTestFile && ts.isExpressionStatement(node)) {
+      const title = testCaseTitle(node.expression);
+      if (title) {
+        chunks.push(nodeChunk(source, filePath, node, 'function', title));
+      }
     }
     ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
   return chunks;
+}
+
+// Cite the registration as a whole so a query can match both the test's
+// name and its implementation. Never evaluate a title or expand a table.
+function testCaseTitle(call: ts.Expression): string | undefined {
+  if (!ts.isCallExpression(call)) return;
+  let runner = call.expression;
+  if (ts.isPropertyAccessExpression(runner)) {
+    if (runner.name.text !== 'only' && runner.name.text !== 'skip') return;
+    runner = runner.expression;
+  }
+  if (!ts.isIdentifier(runner)) return;
+  if (runner.text !== 'test' && runner.text !== 'it') return;
+
+  const [title, second] = call.arguments;
+  if (!title || !ts.isStringLiteralLike(title) || !title.text.trim()) return;
+  // node:test also accepts an options object before the callback.
+  if (
+    call.arguments.length !== 2 &&
+    !(call.arguments.length === 3 && ts.isObjectLiteralExpression(second))
+  ) {
+    return;
+  }
+  const callback = call.arguments[call.arguments.length - 1];
+  if (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) {
+    return title.text;
+  }
 }
 
 function isExpressionWrapper(
