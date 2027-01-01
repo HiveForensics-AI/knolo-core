@@ -10,12 +10,12 @@ import {
 } from './diagnostics.js';
 import { cegNodeId } from './ids.js';
 import { compareText, type CegSourceV1 } from './model.js';
+import { hasBuiltInSlot } from '../../../utils/builtin_slots.js';
 
 const MAX_PLAN_DEPTH = 32;
 
 const OBJECT_PROTO = Object.prototype;
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
-const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
 const OBJ_HAS_OWN = OBJECT_PROTO.hasOwnProperty;
 const OBJ_TO_STRING = OBJECT_PROTO.toString;
 const ARRAY_IS_ARRAY = Array.isArray;
@@ -30,39 +30,6 @@ const ERROR_IS_ERROR =
   typeof ERROR_IS_ERROR_CANDIDATE === 'function'
     ? ERROR_IS_ERROR_CANDIDATE
     : undefined;
-const DATE_GET_TIME = Date.prototype.getTime;
-const MAP_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  Map.prototype,
-  'size'
-)?.get;
-const SET_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  Set.prototype,
-  'size'
-)?.get;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
-const REGEXP_SOURCE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  RegExp.prototype,
-  'source'
-)?.get;
-const ARRAY_BUFFER_BYTE_LENGTH_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
-  typeof SharedArrayBuffer === 'function'
-    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get
-    : undefined;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const WEAK_PROBE: object = {};
-const NOOP = (): void => {};
 
 const BUILTIN_PROTOTYPES = new Set<object>([
   Error.prototype,
@@ -84,22 +51,6 @@ const BUILTIN_PROTOTYPES = new Set<object>([
   Symbol.prototype,
 ]);
 
-const INTERNAL_SLOT_PROBES: ReadonlyArray<
-  ((...args: never[]) => unknown) | undefined
-> = [
-  DATE_GET_TIME,
-  MAP_SIZE_GETTER,
-  SET_SIZE_GETTER,
-  REGEXP_SOURCE_GETTER,
-  ARRAY_BUFFER_BYTE_LENGTH_GETTER,
-  SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER,
-  BOOLEAN_VALUE_OF,
-  NUMBER_VALUE_OF,
-  STRING_VALUE_OF,
-  BIGINT_VALUE_OF,
-  SYMBOL_VALUE_OF,
-];
-
 function hasOwn(record: object, key: PropertyKey): boolean {
   return REFLECT_APPLY(OBJ_HAS_OWN, record, [key]);
 }
@@ -111,37 +62,6 @@ function defineOwn<T>(target: Record<string, T>, key: string, value: T): void {
     writable: true,
     configurable: true,
   });
-}
-
-function hasBuiltinBrand(value: object): boolean {
-  for (const probe of INTERNAL_SLOT_PROBES) {
-    if (!probe) continue;
-    try {
-      REFLECT_APPLY(probe, value, []);
-      return true;
-    } catch {
-      // not this built-in slot
-    }
-  }
-  try {
-    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    // not a WeakMap
-  }
-  try {
-    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    // not a WeakSet
-  }
-  try {
-    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
-    return true;
-  } catch {
-    // not a Promise
-  }
-  return false;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -164,7 +84,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
       return false;
     }
-    return !hasBuiltinBrand(value);
+    return !hasBuiltInSlot(value);
   } catch {
     return false;
   }
