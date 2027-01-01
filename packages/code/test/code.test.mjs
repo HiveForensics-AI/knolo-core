@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -170,6 +170,52 @@ test('a symlink outside the root is refused', async () => {
   });
 });
 
+test('excluded dependency and build directories may be symlinks', async (t) => {
+  const dir = await mkdirTemp();
+  const outside = await mkdirTemp();
+  t.after(() =>
+    Promise.all(
+      [dir, outside].map((entry) => rm(entry, { recursive: true, force: true }))
+    )
+  );
+  await mkdir(path.join(dir, 'src'));
+  await writeFile(path.join(dir, 'src', 'app.ts'), 'export const local = 1;\n');
+  // A build output or shared dependency store may live outside this workspace.
+  await writeFile(
+    path.join(outside, 'generated.ts'),
+    'export const excluded = 1;\n'
+  );
+  const baseline = await code.buildCodeImage(dir);
+  const type = process.platform === 'win32' ? 'junction' : 'dir';
+  try {
+    await symlink(outside, path.join(dir, 'node_modules'), type);
+    await symlink(outside, path.join(dir, 'src', 'dist'), type);
+  } catch (error) {
+    if (error && (error.code === 'EPERM' || error.code === 'EACCES')) {
+      t.skip('directory symlink permission unavailable');
+      return;
+    }
+    throw error;
+  }
+  const rebuilt = await code.buildCodeImage(dir);
+  assert.equal(rebuilt.packDigest, baseline.packDigest);
+  assert.equal(rebuilt.fileSha256, baseline.fileSha256);
+  assert.deepEqual(
+    [...new Set((await code.loadCodeImage(dir)).pack.docIds)],
+    ['src/app.ts']
+  );
+
+  // A .knolo output redirect must still be rejected; it is a write target.
+  const redirected = await mkdirTemp();
+  t.after(() => rm(redirected, { recursive: true, force: true }));
+  await writeFile(path.join(redirected, 'app.ts'), 'export const local = 1;\n');
+  await symlink(outside, path.join(redirected, '.knolo'), type);
+  await assert.rejects(code.buildCodeImage(redirected), (error) => {
+    assert.equal(error.code, 'CODE_PATH_ESCAPE');
+    return true;
+  });
+});
+
 test('oversized files and chunk caps fail closed', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
@@ -271,7 +317,10 @@ test('unfinished Python export lists preserve later functions', async () => {
   const lines = ['__all__ = [', '    "lost",', 'def saved():', '    pass'];
   await writeFile(path.join(dir, 'partial.py'), lines.join('\n'));
   const chunks = await code.scanWorkspace(dir);
-  assert.equal(chunks.some((chunk) => chunk.kind === 'export'), false);
+  assert.equal(
+    chunks.some((chunk) => chunk.kind === 'export'),
+    false
+  );
   assert.equal(chunks.find((chunk) => chunk.name === 'saved').start, 3);
 });
 

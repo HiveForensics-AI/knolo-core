@@ -131,6 +131,11 @@ async function walk(
   for (const entry of entries) {
     const full = path.join(directory, entry.name);
     if (entry.isSymbolicLink()) {
+      // Generated dependency and build directories stay excluded even when
+      // linked to a shared store. Never skip a .knolo link: build writes there.
+      if (entry.name !== '.knolo' && SKIP_DIRECTORIES.has(entry.name)) {
+        continue;
+      }
       let target: string;
       try {
         target = await realpath(full);
@@ -493,7 +498,10 @@ function pythonExports(
       end: i + 1,
       kind: 'export',
       name: 'exports',
-      text: lines.slice(index, i + 1).join('\n').trim(),
+      text: lines
+        .slice(index, i + 1)
+        .join('\n')
+        .trim(),
       signature: `__all__ = ${open}${names.join(', ')}${comma}${close}`,
     };
   }
