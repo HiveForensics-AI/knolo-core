@@ -254,7 +254,7 @@ function memberPage(
 ): CodeToolResult {
   const members: CodeToolChunk[] = [];
   for (let i = 0; i < pack.blocks.length; i++) {
-    const entry = parseHeading(pack.headings?.[i] ?? '');
+    const entry = parseHeading(pack, i);
     if (entry && entry.kind !== 'structure' && entry.path === file) {
       members.push({ ...entry, text: '' });
     }
@@ -425,8 +425,7 @@ function findChunk(pack: Pack, id: string): CodeToolChunk {
 }
 
 function chunkFromBlock(pack: Pack, blockId: number): CodeToolChunk {
-  const heading = pack.headings?.[blockId] ?? '';
-  const parsed = parseHeading(heading);
+  const parsed = parseHeading(pack, blockId);
   if (!parsed) {
     throw new CodeImageError(
       'CODE_RECEIPT',
@@ -437,8 +436,10 @@ function chunkFromBlock(pack: Pack, blockId: number): CodeToolChunk {
 }
 
 function parseHeading(
-  heading: string
+  pack: Pack,
+  blockId: number
 ): Omit<CodeToolChunk, 'text'> | undefined {
+  const heading = pack.headings?.[blockId] ?? '';
   const match =
     /^\[(structure\/[^\]]+|chunk\/[^\]]+)\] (structure|class|method|function|export) ([A-Za-z0-9_$]+) L(\d+)-L(\d+)$/u.exec(
       heading
@@ -446,9 +447,13 @@ function parseHeading(
   if (!match) return undefined;
   const id = match[1] ?? '';
   const kind = match[2] as CodeKind;
-  const path = id.startsWith('structure/')
-    ? id.slice('structure/'.length)
-    : id.slice('chunk/'.length, id.indexOf('#'));
+  // Duplicate IDs can be shortened before the path separator. Prefer the
+  // stored document path and only fall back to the heading for older packs.
+  const path =
+    pack.docIds?.[blockId] ??
+    (id.startsWith('structure/')
+      ? id.slice('structure/'.length)
+      : id.slice('chunk/'.length, id.indexOf('#')));
   return {
     id,
     path,

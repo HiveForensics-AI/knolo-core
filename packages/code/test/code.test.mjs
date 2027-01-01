@@ -122,23 +122,34 @@ test('structure member IDs expand from the pin, even for repeated names', async 
 });
 
 test('member pages retain distinct IDs for two accessors on one line', async () => {
+  await checkAccessors('meter.ts');
+});
+
+test('a shortened duplicate ID keeps the full path on listing and expansion', async () => {
+  await checkAccessors('m'.repeat(205) + '.ts');
+});
+
+async function checkAccessors(file) {
   const dir = await mkdirTemp();
   await writeFile(
-    path.join(dir, 'meter.ts'),
+    path.join(dir, file),
     'class Meter { get watts() { return 42; } set watts(n: number) { void n; } }'
   );
   await code.buildCodeImage(dir);
   const page = await code.codeImageStructure('Meter', dir, 0);
+  assert.equal(page.chunks.length, 3);
+  assert.ok(page.chunks.every((c) => c.path === file));
   const ids = page.chunks.filter((c) => c.kind === 'method').map((c) => c.id);
   assert.equal(new Set(ids).size, 2);
   const bodies = [];
   for (const chunkId of ids) {
     const expanded = await code.codeImageExpand({ root: dir, chunkId });
     assert.equal(expanded.receipt.id, chunkId);
+    assert.equal(expanded.chunks[0].path, file);
     bodies.push(expanded.chunks[0].text.slice(0, 9));
   }
   assert.deepEqual(bodies.sort(), ['get watts', 'set watts']);
-});
+}
 
 test('structure pages fit the byte budget and enumerate all members', async () => {
   const dir = await mkdirTemp();
