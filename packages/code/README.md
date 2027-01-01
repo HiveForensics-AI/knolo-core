@@ -65,6 +65,40 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 
 Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
 
+## Find an implementation through a TypeScript overload
+
+From a checkout with dependencies installed, save this example as
+`demo/parser.ts` under the repository root. Only the second signature
+mentions `Uint8Array`.
+
+```ts
+export function sizeOf(x: string): number;
+export function sizeOf(x: Uint8Array): number;
+export function sizeOf(x: { length: number }) {
+  return x.length;
+}
+```
+
+Run the local CLI from the repository root to search by the parameter type.
+
+```bash
+npm run build --workspace @knolo/code
+node packages/code/bin/knolo-code.mjs build --root demo
+node packages/code/bin/knolo-code.mjs query --root demo --path parser.ts --type function Uint8Array
+```
+
+The hit at `chunk/parser.ts#L1-L5/function/sizeOf` includes both signatures
+and the implementation. Rebuild existing images to get the new chunk IDs.
+
+Adjacent overloads and their implementation share one chunk up to 12 KiB
+of JSON-encoded source. Larger groups stay separate.
+
+If a query exceeds 16 KiB, the tool prioritizes
+a matching declaration that fits among the retrieved hits. For example,
+`_read` and `read` share a display name, so the tool checks their pinned
+declarations. The hit order and receipt stay the same. Look for
+`truncated: true` and expand a hit with empty text by its ID.
+
 ## Fixture savings
 
 `examples/sample` is four TypeScript files: `types.ts`, `store.ts`, `routes.ts`, and `handler.ts`. The package test builds that tree, reads the structure of `routes.ts`, and queries `addRouteHandler`.
@@ -74,21 +108,3 @@ On the checked fixture, `code-image-tokens-v1` counts 31 tokens for the `routes.
 The published tarball `code-0.1.0.tgz` (shasum `1d567732217cc871381156f786a3755a3d63e005`) produced the same two ratios on 2026-11-02: 31 of 275 tokens, and 1,166 returned bytes against 8,612 source bytes. That run is recorded in [the code image doc](../../docs/code/README.md).
 
 The chunkers are `typescript-sourcefile/<typescript version>` and `python-scan-v1`. The scanner reads `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.py`. JavaScript and TypeScript use the TypeScript parser. Structure signatures keep class headers, member signatures, and function signatures, and they drop implementation bodies. Python keeps `class` and `def` blocks, including decorator lines directly above the header. A blank line inside a class does not end the class. Files over 256 KiB, files with more than 200 chunks, and workspaces with more than 10,000 documents fail the build instead of dropping text.
-
-## Find an implementation through a TypeScript overload
-
-If only an overload signature mentions `Uint8Array`, search for that type to
-retrieve the implementation together with its signatures.
-
-```bash
-npx knolo-code build --root .
-npx knolo-code query --root . --path parser.ts --type function Uint8Array
-```
-
-Rebuild existing images to get the new chunk IDs. Adjacent overloads and
-their implementation share one chunk up to 12 KiB of JSON-encoded source.
-Larger groups stay separate. If a query exceeds 16 KiB, the tool prioritizes
-a matching declaration that fits among the retrieved hits. For example,
-`_read` and `read` share a display name, so the tool checks their pinned
-declarations. The hit order and receipt stay the same. Look for
-`truncated: true` and expand a hit with empty text by its ID.
