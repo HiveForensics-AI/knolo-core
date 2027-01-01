@@ -1,4 +1,6 @@
 import type { QueryReceipt } from '../receipt.js';
+import { createRetrievalPlan } from '../retrieval_plan.js';
+import { normalize, parsePhrases } from '../tokenize.js';
 import { sha256Hex } from '../utils/sha256.js';
 import { getTextEncoder } from '../utils/utf8.js';
 
@@ -48,6 +50,51 @@ const PLAN_FIELDS_6_2_6: FieldOrder = {
     },
   },
 };
+
+/**
+ * True when an earlier core wrote this replay hash for the same retrieval.
+ * `receipt` must come from a fresh query, see `replayHashBeforeSortedPlans`.
+ */
+export function isReplayHashOfEarlierCore(
+  replayHash: string,
+  receipt: QueryReceipt,
+  query: string
+): boolean {
+  if (replayHashBeforeSortedPlans(receipt) === replayHash) return true;
+  const earlier = receiptWithWholeQuotedWords(receipt, query);
+  return (
+    earlier !== undefined &&
+    (earlier.replayHash === replayHash ||
+      replayHashBeforeSortedPlans(earlier) === replayHash)
+  );
+}
+
+/**
+ * Core 6.2.7 and earlier wrote a quoted word such as "node.js" into the plan as
+ * one entry, "node js". The plan now lists "node" and "js", as the query always
+ * searched them. So the hits are the same, and only the plan and the hashes
+ * over it differ. Returns undefined when no quoted word is split.
+ */
+function receiptWithWholeQuotedWords(
+  receipt: QueryReceipt,
+  query: string
+): QueryReceipt | undefined {
+  const requiredPhrases = parsePhrases(query).map((words) =>
+    words.map(normalize)
+  );
+  if (requiredPhrases.flat().every((word) => word && !/\s/.test(word))) {
+    return undefined;
+  }
+  const { planHash: _planHash, ...fields } = receipt.plan;
+  const plan = createRetrievalPlan({
+    ...fields,
+    scope: { ...fields.scope, requiredPhrases },
+    options: { ...fields.options, requiredPhrases },
+  });
+  const { replayHash: _replayHash, verified, ...rest } = receipt;
+  const partial = { ...rest, plan };
+  return { ...partial, replayHash: hashJson(partial), verified };
+}
 
 /**
  * Return the replay hash that core 6.2.6 and earlier wrote for this receipt.
