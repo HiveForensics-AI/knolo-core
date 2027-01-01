@@ -740,6 +740,9 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     prelim = semanticResult.hits;
     semanticScores = semanticResult.semanticScores;
     blendedScores = semanticResult.blendedScores;
+    if (blendedScores && !(opts as QueryOptions & { __rawTailScores?: boolean }).__rawTailScores) {
+      prelim = rankTailLast(prelim, blendedScores);
+    }
   }
 
   const retrievalMode = semanticScores ? "hybrid" : "lexical";
@@ -896,6 +899,30 @@ function rerankLexicalHitsWithSemantic(
   reranked.sort((a, b) => b.score - a.score || a.blockId - b.blockId);
 
   return { hits: [...reranked, ...tail], semanticScores, blendedScores };
+}
+
+/**
+ * Reranked scores are at most 1, but hits past semantic.topN still have their
+ * lexical scores, which are often larger. The de-dupe/MMR step and every
+ * caller compare `score`, so move those hits, in their order, below the
+ * reranked ones. `evidence.lexicalScore` keeps the original value.
+ */
+function rankTailLast(
+  hits: Array<{ blockId: number; score: number }>,
+  reranked: ReadonlyMap<number, number>
+): Array<{ blockId: number; score: number }> {
+  let lowestReranked = Infinity;
+  let highestTail = -Infinity;
+  for (const { blockId, score } of hits) {
+    if (!Number.isFinite(score)) continue;
+    if (reranked.has(blockId)) lowestReranked = Math.min(lowestReranked, score);
+    else highestTail = Math.max(highestTail, score);
+  }
+  if (lowestReranked === Infinity || highestTail === -Infinity) return hits;
+  const shift = highestTail - lowestReranked + 1;
+  return hits.map((hit) =>
+    reranked.has(hit.blockId) ? hit : { blockId: hit.blockId, score: hit.score - shift }
+  );
 }
 
 function scoreSemanticInt8(

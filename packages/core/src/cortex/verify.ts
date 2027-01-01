@@ -85,17 +85,23 @@ export async function verifyCortexAnswer(input: {
       return { ok: false, code: 'CORTEX_KAR_UNBOUND', message: 'KAR references require the graph.' };
     }
     const selected = new Map<string, { score: number; excerpt: string; sourceDigest: string; source?: string }>();
+    const previous: Array<[CortexRetrieval, CortexTraceV1['rounds'][number]]> = [];
+    let earlierCore = false;
     for (const round of trace.rounds) {
       const retrieved = await retrieveHits(session.mounted, trace.policy, round.query, retriever, queryEmbedding);
       const ids = retrieved.hits.map((hit) => hit.id);
-      if (ids.join('\u0001') !== round.lexicalHitIds.join('\u0001') || !sameReceipt(retrieved, round.queryReceipt)) {
+      let replay = !earlierCore && replays(ids, retrieved, round) ? retrieved : undefined;
+      if (!replay) {
+        // One core wrote the whole trace, so the rounds before this one need the earlier order too.
+        earlierCore ||= previous.every((item) => replayOfEarlierCore(...item) !== undefined);
+        if (earlierCore) replay = replayOfEarlierCore(retrieved, round);
+      }
+      previous.push([retrieved, round]);
+      if (!replay) {
         return { ok: false, code: 'CORTEX_RECEIPT_MISMATCH', message: `Retrieval round ${round.round} does not replay.` };
       }
-      const hits = new Map(retrieved.hits.map((hit) => [hit.id, hit]));
+      const hits = new Map(replay.hits.map((hit) => [hit.id, hit]));
       for (const id of round.selectedIds) {
-        if (!sameStringList(ids, round.lexicalHitIds)) {
-          return { ok: false, code: 'CORTEX_RECEIPT_MISMATCH', message: `Retrieval round ${round.round} does not replay.` };
-        }
         const hit = hits.get(id);
         if (!hit) {
           return { ok: false, code: 'CORTEX_EVIDENCE_UNBOUND', message: `Selected id ${id} was not retrieved in round ${round.round}.` };
@@ -140,6 +146,22 @@ function sameImage(actual: CortexTraceV1['image'], expected: CortexTraceV1['imag
     && actual.stateRoot === expected.stateRoot
     && actual.commitDigest === expected.commitDigest
     && actual.knowledgeRoot === expected.knowledgeRoot;
+}
+
+function replays(
+  ids: readonly string[],
+  retrieved: CortexRetrieval,
+  round: CortexTraceV1['rounds'][number]
+): boolean {
+  return sameStringList(ids, round.lexicalHitIds) && sameReceipt(retrieved, round.queryReceipt);
+}
+
+function replayOfEarlierCore(
+  retrieved: CortexRetrieval,
+  round: CortexTraceV1['rounds'][number]
+): CortexRetrieval | undefined {
+  const earlier = retrieved.earlier ? retrieved.earlier() : retrieved;
+  return replays(earlier.hits.map((hit) => hit.id), earlier, round) ? earlier : undefined;
 }
 
 function sameReceipt(

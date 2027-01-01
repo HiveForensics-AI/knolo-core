@@ -1,3 +1,4 @@
+import type { ReceiptOptions } from '../receipt.js';
 import { digest } from '../experimental/kar/canonicalize.js';
 import { isKnowledgeImageV5, mountKnowledgeImageV5, type KnowledgeImageV5, type KnowledgeObjectV1 } from '../knowledge_image_v5.js';
 import { queryKnowledgeImageV5 } from '../knowledge_query_v5.js';
@@ -30,6 +31,8 @@ export type CortexRetrieval = {
   normalizedQuery: string;
   /** Full V4 receipt behind `receipt.replayHash`. Verification reads it for older traces. */
   v4Receipt?: QueryReceipt;
+  /** Set after a semantic rerank: the round as core 6.2.7 and earlier ranked it, with its V4 receipt. */
+  earlier?: () => CortexRetrieval;
 };
 
 export type CortexMounted = {
@@ -173,7 +176,39 @@ function retrieveV4(
       packDigest: receiptHit.packDigest,
       normalizedQuery,
     },
-    v4Receipt: receiptHit,
+    ...(result.hits.some((hit) => hit.evidence?.blendedScore !== undefined)
+      ? { earlier: () => retrieveV4WithRawTail(pack, maxCandidates, query, normalizedQuery, semantic) }
+      : { v4Receipt: receiptHit }),
+  };
+}
+
+/**
+ * Core 6.2.7 and earlier put hits that a semantic rerank did not look at
+ * before the reranked ones. Stored traces of such a round must still verify.
+ */
+function retrieveV4WithRawTail(
+  pack: Pack,
+  maxCandidates: number,
+  query: string,
+  normalizedQuery: string,
+  semantic: ReceiptOptions['semantic'],
+): CortexRetrieval {
+  const { hits, receipt } = queryWithReceipt(pack, query, {
+    topK: maxCandidates,
+    queryExpansion: { enabled: false },
+    semantic,
+    __rawTailScores: true,
+  } as ReceiptOptions);
+  return {
+    hits: hits.map((hit) => hitFromBlock(pack, hit.blockId, hit.score)),
+    normalizedQuery,
+    receipt: {
+      kind: 'v4-receipt',
+      replayHash: receipt.replayHash,
+      packDigest: receipt.packDigest,
+      normalizedQuery,
+    },
+    v4Receipt: receipt,
   };
 }
 
