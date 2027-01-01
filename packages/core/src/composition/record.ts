@@ -1246,9 +1246,9 @@ function walk(
       const material = getMemberMaterial(context, member.alias, suppliedEntry.value);
       checkMemberMaterial(member, material, record, context, next, seen);
       statuses.push({ alias: member.alias, status: 'material' });
-    } else if (requireMaterial || (member.kind === 'excerpt' && member.inclusion === 'included')) {
-      throw new CompositionError('COMPOSITION_MEMBER_MISSING', `Missing material for ${member.alias}.`, member.alias);
-    } else if (member.kind === 'composition' && context.nested) {
+      continue;
+    }
+    if (member.kind === 'composition' && context.nested) {
       const nestedEntry = readCachedEntry(context.nested, member.compositionRoot);
       if (nestedEntry.present && nestedEntry.value !== undefined) {
         if (!isPlainObject(nestedEntry.value)) {
@@ -1287,12 +1287,13 @@ function walk(
           seen,
         );
         statuses.push({ alias: member.alias, status: 'material' });
-      } else {
-        statuses.push({ alias: member.alias, status: 'digest-bound' });
+        continue;
       }
-    } else {
-      statuses.push({ alias: member.alias, status: 'digest-bound' });
     }
+    if (requireMaterial || (member.kind === 'excerpt' && member.inclusion === 'included')) {
+      throw new CompositionError('COMPOSITION_MEMBER_MISSING', `Missing material for ${member.alias}.`, member.alias);
+    }
+    statuses.push({ alias: member.alias, status: 'digest-bound' });
   }
   seen.delete(record);
   return statuses;
