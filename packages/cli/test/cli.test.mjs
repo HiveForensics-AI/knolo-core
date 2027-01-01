@@ -3004,6 +3004,66 @@ test('icp build-pack produces a pack from a docs directory', () => {
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
 });
 
+test('icp build-pack --format 4 writes the V4 pack the canister tests load', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-format-'));
+  mkdirSync(path.join(cwd, 'knowledge'));
+  writeFileSync(
+    path.join(cwd, 'knowledge', 'billing.md'),
+    'Alpha beta gamma. Refunds take 30 days.\n'
+  );
+  writeFileSync(
+    path.join(cwd, 'knowledge', 'support.md'),
+    'Beta delta. Support answers within one day.\n'
+  );
+  const build = (out, ...flags) => {
+    const report = runCli(
+      ['icp', 'build-pack', './knowledge', '--out', out, ...flags],
+      cwd
+    );
+    return { report, bytes: readFileSync(path.join(cwd, out)) };
+  };
+
+  const v4 = build('v4.knolo', '--format', '4');
+  assert.match(v4.report, /V4 pack/);
+  // The canister tests load this file. Replace it with the new bytes if the V4
+  // writer changes, and copy it to the bundled template.
+  const fixture = path.resolve(
+    process.cwd(),
+    '../icp-canister/tests/fixtures/v4.knolo'
+  );
+  assert.deepEqual(v4.bytes, readFileSync(fixture));
+
+  const v3 = build('v3.knolo', '--format', '3');
+  assert.match(v3.report, /V3 pack/);
+  assert.notEqual(v3.bytes.subarray(0, 6).toString('latin1'), 'KNLOV4');
+  assert.deepEqual(build('default.knolo').bytes, v3.bytes);
+});
+
+test('icp build-pack rejects a format the canister does not read', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-bad-format-'));
+  mkdirSync(path.join(cwd, 'knowledge'));
+  writeFileSync(path.join(cwd, 'knowledge', 'intro.md'), 'alpha beta');
+  for (const format of ['5', '2', 'latest', '']) {
+    assert.throws(
+      () =>
+        runCli(
+          [
+            'icp',
+            'build-pack',
+            './knowledge',
+            '--out',
+            './out.knolo',
+            '--format',
+            format,
+          ],
+          cwd
+        ),
+      /--format must be 3 or 4/
+    );
+    assert.equal(existsSync(path.join(cwd, 'out.knolo')), false);
+  }
+});
+
 test('icp upload shells out through dfx with an argument file', { skip: dfxShimSkip }, () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-upload-'));
   const packPath = path.join(cwd, 'knowledge.knolo');

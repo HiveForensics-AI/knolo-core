@@ -2,7 +2,7 @@
 
 Minimal local `dfx` example for deploying a Knolo ICP canister without any middleware server.
 
-This scaffold remains on the legacy ICP V3 profile. The V5 foundation is
+The canister loads V3 and V4 packs, not V5 images. The V5 foundation is
 available in the TypeScript/Rust runtimes and through the root CLI’s read-only
 Knowledge Image commands; see the repository `docs/ROADMAP.md` for the staged
 ICP upgrade path.
@@ -70,7 +70,9 @@ bash scripts/query.sh "alpha beta"
 ## Sample Content
 
 The pack is built from the checked-in files under `knowledge/`, so the example stays deterministic and easy to rerun locally.
+
 # Knolo v4 compatibility
 
-This template uses the ICP legacy v3 pack profile. The TypeScript CLI’s
-`icp build-pack` command opts into v3 until the canister supports v4.
+The canister loads V3 and V4 packs. `knolo icp build-pack` writes V3 by default.
+Add `--format 4` for a pack whose SHA-256 digests the canister checks when it
+loads it. Deploy this canister version first: older ones refuse V4.
