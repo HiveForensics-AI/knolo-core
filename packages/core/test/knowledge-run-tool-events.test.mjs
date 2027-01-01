@@ -10,6 +10,7 @@ import {
   createKnowledgeRunV1,
   deserializeKnowledgeRunV1,
   executeKnowledgeAgentRunV1,
+  isToolResultV1,
   knowledgeRunToolValueDigestV1,
   recordKnowledgeRunToolCallV1,
   recordKnowledgeRunToolResultV1,
@@ -680,4 +681,29 @@ test('a tool result with a throwing getter is a recorded failure', async () => {
   assert.equal(executed.run.events[2]?.kind, 'run.tool_completed');
   assert.equal(executed.run.events[2].payload.errorCode, 'invalid_result');
   assert.match(executed.run.events[3].payload.error, /getter/);
+});
+
+test('a non-enumerable error message and code are recorded and reported', async () => {
+  const error = Object.defineProperties(
+    {},
+    { message: { value: 'not permitted' }, code: { value: 'denied' } }
+  );
+  let reported;
+  const executed = await executeOneCall({
+    onToolEvent: (event) => {
+      if (event.phase === 'result') reported = event.value;
+    },
+    executeTool: () => toolResult({ ok: false, error }),
+  });
+  assert.equal(executed.status, 'completed');
+  assert.equal(isToolResultV1(reported), true);
+  assert.deepEqual(reported.error, {
+    message: 'not permitted',
+    code: 'denied',
+  });
+  assert.equal(executed.run.events[2].payload.errorCode, 'denied');
+  assert.equal(
+    executed.run.events[2].payload.outputDigest,
+    knowledgeRunToolValueDigestV1(reported.error)
+  );
 });

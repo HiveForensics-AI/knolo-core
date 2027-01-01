@@ -446,7 +446,9 @@ export async function executeKnowledgeAgentRunV1(
           let outputDigest: ReturnType<typeof knowledgeRunToolValueDigestV1>;
           try {
             const snapshot = snapshotKnowledgeRunToolValueV1(
-              resultSnapshot[field] ?? null
+              failed
+                ? copyToolError(resultSnapshot.error)
+                : (resultSnapshot.output ?? null)
             );
             outputDigest = snapshot.digest;
             if (resultSnapshot[field] !== undefined)
@@ -549,6 +551,14 @@ function formatErrorMessage(error: unknown): string {
   } catch {
     return 'V5 agent execution failed.';
   }
+}
+/** `isToolResultV1` accepts error fields that are not enumerable, so a copy must keep them. */
+function copyToolError(error: unknown): Record<string, unknown> {
+  const source = error as Record<string, unknown>;
+  const copy = { ...source };
+  for (const key of ['message', 'code', 'details'])
+    if (hasOwn(source, key) && !hasOwn(copy, key)) copy[key] = source[key];
+  return copy;
 }
 function toolErrorDigest(
   error: string,
