@@ -775,6 +775,71 @@ export function compressKnowledgeImageV5(
   return mountKnowledgeImageV5(output);
 }
 
+export type KnowledgeChunkPathDiffV5 = {
+  beforeStateRoot: Digest;
+  afterStateRoot: Digest;
+  changes: Array<{
+    path: string | null;
+    added: Digest[];
+    removed: Digest[];
+    retained: number;
+  }>;
+};
+
+export function diffKnowledgeChunkPathsV5(
+  before: ArrayBufferLike | Uint8Array,
+  after: ArrayBufferLike | Uint8Array
+): KnowledgeChunkPathDiffV5 {
+  const paths = new Map<
+    string | null,
+    { before: Set<Digest>; after: Set<Digest> }
+  >();
+  function collect(
+    input: ArrayBufferLike | Uint8Array,
+    side: 'before' | 'after'
+  ) {
+    const image = parseKnowledgeImage(asBytes(input));
+    for (const { kind, meta, id } of image.objects) {
+      if (kind !== 'chunk') continue;
+      const path =
+        Object.prototype.hasOwnProperty.call(meta, 'path') &&
+        typeof meta.path === 'string' &&
+        meta.path !== ''
+          ? meta.path
+          : null;
+      let group = paths.get(path);
+      if (!group) {
+        group = { before: new Set(), after: new Set() };
+        paths.set(path, group);
+      }
+      group[side].add(id);
+    }
+    return image.stateRoot;
+  }
+
+  const beforeStateRoot = collect(before, 'before');
+  const afterStateRoot = collect(after, 'after');
+  const changes: KnowledgeChunkPathDiffV5['changes'] = [];
+  for (const [path, group] of paths) {
+    const removed = [...group.before].filter((id) => !group.after.has(id));
+    const added = [...group.after].filter((id) => !group.before.has(id));
+    if (!removed.length && !added.length) continue;
+    changes.push({
+      path,
+      added: added.sort(),
+      removed: removed.sort(),
+      retained: group.before.size - removed.length,
+    });
+  }
+  changes.sort((a, b) => {
+    if (a.path === b.path) return 0;
+    if (a.path === null) return 1;
+    if (b.path === null) return -1;
+    return compareUtf8(a.path, b.path);
+  });
+  return { beforeStateRoot, afterStateRoot, changes };
+}
+
 export function inspectKnowledgeImageV5(
   input: ArrayBufferLike | Uint8Array
 ): KnowledgeImageVerification {
