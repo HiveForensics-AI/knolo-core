@@ -1802,7 +1802,7 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
       if (text) tokens.push({ text, phrase: true });
       continue;
     }
-    if (/\s/u.test(char)) {
+    if (char === '\u2014' || /\s/u.test(char)) {
       pushWord();
       cursor += 1;
       continue;

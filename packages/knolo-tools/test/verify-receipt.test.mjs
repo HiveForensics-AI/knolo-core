@@ -80,8 +80,102 @@ async function searchAndRead(root, service, query) {
   const receiptId = result.receipts[0].receiptId;
   const receiptPath = path.join(root, 'audit', `${receiptId}.json`);
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
-  return { receiptId, receiptPath, receipt };
+  return { result, receiptId, receiptPath, receipt };
 }
+
+for (const [spacing, query] of [
+  ['a spaced', 'Refunds — or payroll?'],
+  ['an unspaced', 'Refunds—or payroll?'],
+]) {
+  test(`search recognizes OR after ${spacing} em dash`, async () => {
+    const { root, service } = await fixture();
+    try {
+      const { result, receipt, receiptId } = await searchAndRead(
+        root,
+        service,
+        query
+      );
+      await service.verifyReceipt(receiptId);
+      assert.equal(receipt.query, query);
+      assert.deepEqual(
+        {
+          excerpts: result.hits.map((hit) => hit.excerpt).sort(),
+          match: result.receipts[0].match,
+          terms: receipt.queryResult.plan.textQuery.terms,
+        },
+        {
+          excerpts: [
+            'Annual enterprise refunds are available within 30 days.',
+            'Payroll exports are restricted to finance admins.',
+          ],
+          match: 'any',
+          terms: [
+            { text: 'refunds', phrase: false },
+            { text: 'payroll', phrase: false },
+          ],
+        }
+      );
+      assert.ok(result.hits.every((hit) => hit.match === 'any'));
+      assert.equal(receipt.match, 'any');
+      assert.equal(receipt.hitCount, 2);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('search splits ordinary terms at an unquoted em dash', async () => {
+  const { root, service } = await fixture();
+  try {
+    const query = 'Annual—refunds';
+    const { result, receipt, receiptId } = await searchAndRead(
+      root,
+      service,
+      query
+    );
+    assert.deepEqual(
+      result.hits.map((hit) => hit.excerpt),
+      ['Annual enterprise refunds are available within 30 days.']
+    );
+    assert.equal(result.hits[0].match, 'all');
+    assert.equal(receipt.query, query);
+    assert.equal(receipt.match, 'all');
+    assert.deepEqual(receipt.queryResult.plan.textQuery.terms, [
+      { text: 'annual', phrase: false },
+      { text: 'refunds', phrase: false },
+    ]);
+    await service.verifyReceipt(receiptId);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('search keeps quoted em dashes, hyphens, en dashes and dots literal', async () => {
+  const { root, service } = await fixture();
+  try {
+    for (const [query, text, phrase] of [
+      ['"Annual—refunds"', 'annual—refunds', true],
+      ['Annual-refunds', 'annual-refunds', false],
+      ['Annual–refunds', 'annual–refunds', false],
+      ['Annual.refunds', 'annual.refunds', false],
+    ]) {
+      const { result, receipt, receiptId } = await searchAndRead(
+        root,
+        service,
+        query
+      );
+      assert.deepEqual(result.hits, [], query);
+      assert.equal(receipt.query, query);
+      assert.equal(receipt.match, 'none');
+      assert.deepEqual(receipt.queryResult.plan.textQuery.terms, [
+        { text, phrase },
+      ]);
+      await service.verifyReceipt(receiptId);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('verifyReceipt accepts receipts written for every search shape', async () => {
   const { root, service } = await fixture();
