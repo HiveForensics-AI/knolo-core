@@ -186,6 +186,62 @@ test('Markdown citations keep shell comments with their fenced example', async (
   );
 });
 
+test('Markdown citations split blockquote-contained ATX headings', async () => {
+  await assertMarkdownCitations(
+    ['> # Alpha', '> alpha-only', '', '> # Beta', '> beta-only'],
+    [
+      [1, 3],
+      [4, 5],
+    ]
+  );
+  await assertMarkdownCitations(
+    [
+      '> > # Nested Alpha',
+      '> > alpha-only',
+      '> > # Nested Beta',
+      '> > beta-only',
+    ],
+    [
+      [1, 2],
+      [3, 4],
+    ]
+  );
+});
+
+test('Markdown citations end a blockquote fence when its container ends', async () => {
+  await assertMarkdownCitations(
+    [
+      '> # Examples',
+      '> ```md',
+      '> # not a citation boundary',
+      'plain after the blockquote',
+      '# Live heading',
+      'live body',
+    ],
+    [
+      [1, 4],
+      [5, 6],
+    ]
+  );
+});
+
+test('Markdown citations ignore headings inside blockquote fences', async () => {
+  await assertMarkdownCitations(
+    [
+      '> # Examples',
+      '> ```md',
+      '> # not a citation boundary',
+      '> ```',
+      '> # Live heading',
+      '> live body',
+    ],
+    [
+      [1, 4],
+      [5, 6],
+    ]
+  );
+});
+
 function markdownRanges(lines) {
   return sliceText(lines.join('\n'), true).map(({ startLine, endLine }) => [
     startLine,

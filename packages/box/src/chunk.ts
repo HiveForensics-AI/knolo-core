@@ -29,22 +29,32 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
     const bodyStart = frontMatterEnd(lines);
     // Shell comments and example headings inside a fence belong to the code.
     let fence: string | undefined;
+    let fenceQuoteDepth = 0;
     for (const [index, line] of lines.entries()) {
       if (index < bodyStart) continue;
-      const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
+      const { content, quoteDepth } = stripBlockquotes(line);
+      // A quoted fence ends when its blockquote container ends. This also
+      // lets a following top-level heading start a new citation slice.
+      if (fence && quoteDepth < fenceQuoteDepth) {
+        fence = undefined;
+        fenceQuoteDepth = 0;
+      }
+      const match = /^ {0,3}(`{3,}|~{3,})/u.exec(content);
       if (match?.[1]) {
         const marker = match[1];
-        const tail = line.slice(match[0].length);
+        const tail = content.slice(match[0].length);
         if (fence) {
           if (marker.startsWith(fence) && /^[ \t]*$/u.test(tail)) {
             fence = undefined;
+            fenceQuoteDepth = 0;
           }
         } else if (marker[0] === '~' || !tail.includes('`')) {
           fence = marker;
+          fenceQuoteDepth = quoteDepth;
         }
         continue;
       }
-      if (!fence && index > 0 && /^ {0,3}#{1,6}\s+\S/u.test(line))
+      if (!fence && index > 0 && /^ {0,3}#{1,6}\s+\S/u.test(content))
         breaks.push(index);
     }
   }
@@ -64,6 +74,21 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
     }
   }
   return slices;
+}
+
+function stripBlockquotes(line: string): {
+  content: string;
+  quoteDepth: number;
+} {
+  let content = line;
+  let quoteDepth = 0;
+  while (true) {
+    const marker = /^ {0,3}>[ \t]?/u.exec(content);
+    if (!marker) break;
+    content = content.slice(marker[0].length);
+    quoteDepth += 1;
+  }
+  return { content, quoteDepth };
 }
 
 export function citationHeader(input: {
