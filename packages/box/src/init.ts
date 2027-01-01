@@ -543,8 +543,10 @@ async function pathsForCandidate(
   } catch {
     return paths;
   }
-  const base = path.basename(real);
-  if (base !== 'agent-data' && base !== 'sand-data') return paths;
+  const base = [path.basename(real), path.basename(resolved)].find(
+    (name) => name === 'agent-data' || name === 'sand-data'
+  );
+  if (!base) return paths;
   const prefix = `${base}/`;
   if (!relative.startsWith(prefix)) return paths;
   const rest = relative.slice(prefix.length);
