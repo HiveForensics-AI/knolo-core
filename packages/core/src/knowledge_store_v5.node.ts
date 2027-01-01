@@ -24,6 +24,7 @@ import {
   DurableKnowledgeWriterLeaseV5,
   type DurableKnowledgeWriterLeaseOptionsV1,
 } from './knowledge_lease_v5.node.js';
+import { bindFilePath } from './store_path.node.js';
 
 export type DurableKnowledgeImageStoreOptionsV5 = {
   lease?: DurableKnowledgeWriterLeaseOptionsV1;
@@ -76,6 +77,7 @@ export class DurableKnowledgeImageStoreV5 {
     const leaseOption = ownField(options, 'lease') as
       DurableKnowledgeWriterLeaseOptionsV1 | undefined;
     const useLease = leaseOption !== undefined;
+    filePath = bindFilePath(filePath);
     const lockPath = `${filePath}.lock`;
     mkdirSync(dirname(filePath), { recursive: true });
     const lease = useLease

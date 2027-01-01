@@ -30,6 +30,7 @@ import {
   type KnowledgeQueryHistoryV1,
 } from './knowledge_query_history_v5.js';
 import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
+import { bindFilePath } from './store_path.node.js';
 
 export class DurableKnowledgeQueryIndexStoreV5 {
   private closed = false;
@@ -44,6 +45,7 @@ export class DurableKnowledgeQueryIndexStoreV5 {
     initial?: KnowledgeQueryIndexV1
   ): DurableKnowledgeQueryIndexStoreV5 {
     validateStoreFilePath(filePath, 'V5 durable query index store');
+    filePath = bindFilePath(filePath);
     const image = resolveKnowledgeImage(imageInput);
     const lockPath = acquireLock(filePath);
     try {
@@ -120,6 +122,7 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
     initial?: KnowledgeQueryHistoryV1
   ): DurableKnowledgeQueryHistoryStoreV5 {
     validateStoreFilePath(filePath, 'V5 durable query history store');
+    filePath = bindFilePath(filePath);
     const lockPath = acquireLock(filePath);
     try {
       const bytes = readRegularFileSync(
