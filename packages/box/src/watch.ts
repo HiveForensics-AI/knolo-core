@@ -2,6 +2,7 @@ import { watch, type FSWatcher } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { SCOPE_NAMES, type BoxConfig } from './config.js';
+import { storedBoxPath } from './paths.js';
 import { rebuildChanged, type BoxRebuild } from './build.js';
 import { BoxError } from './errors.js';
 
@@ -266,7 +267,7 @@ export function watchRoots(config: BoxConfig): string[] {
   const roots = new Set<string>();
   for (const name of SCOPE_NAMES) {
     for (const root of config.scopes[name].roots) {
-      roots.add(path.resolve(root));
+      roots.add(storedBoxPath(root));
     }
   }
   return [...roots].sort();

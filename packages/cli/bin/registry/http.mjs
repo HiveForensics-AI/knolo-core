@@ -3,6 +3,7 @@ import {
   RegistryNetworkError,
   registryErrorMessage,
 } from './errors.mjs';
+import { resolveRegistryFetch } from './url-safety.mjs';
 
 function safeUrlString(url) {
   if (typeof url === 'string') return url;
@@ -125,7 +126,7 @@ export async function putBytes(url, bytes, options = {}) {
 
   let response;
   try {
-    response = await fetchImpl(url, {
+    response = await resolveRegistryFetch(fetchImpl)(url, {
       method: 'PUT',
       redirect: 'follow',
       headers: mergedHeaders,
@@ -214,7 +215,7 @@ async function requestJson(
 
   let response;
   try {
-    response = await fetchImpl(url, {
+    response = await resolveRegistryFetch(fetchImpl)(url, {
       method,
       redirect: 'follow',
       headers: mergedHeaders,

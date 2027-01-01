@@ -31,6 +31,7 @@ import {
 } from './registry/config.mjs';
 import { loadCredentials } from './registry/credentials.mjs';
 import { getJson, postJson, putBytes } from './registry/http.mjs';
+import { resolveRegistryFetch } from './registry/url-safety.mjs';
 import {
   collectRegistryList,
   describeRegistryListPages,
@@ -122,7 +123,8 @@ export async function runSkillCli(argv) {
   if (sub === 'pack') return packSkill(positionals[1], flags);
   if (sub === 'publish') return publishSkill(positionals[1], flags);
   if (sub === 'install') return installSkill(positionals[1], flags);
-  if (sub === 'search') return searchSkills(positionals.slice(1).join(' '), flags);
+  if (sub === 'search')
+    return searchSkills(positionals.slice(1).join(' '), flags);
   if (sub === 'info') return infoSkill(positionals[1], flags);
   return listSkills(flags);
 }
@@ -157,7 +159,9 @@ export function guidanceError(body) {
     for (const match of body.matchAll(pattern)) {
       const start = Math.max(0, match.index - 20);
       const prefix = body.slice(start, match.index).toLowerCase();
-      const negated = /(?:\b(?:not|never|cannot)|[a-z]n['\u2019]t)\s*$/u.test(prefix);
+      const negated = /(?:\b(?:not|never|cannot)|[a-z]n['\u2019]t)\s*$/u.test(
+        prefix
+      );
       const tellsYouToDropTheReceipt = /\b(?:cite|include|return)\b/iu.test(
         match[0]
       );
@@ -441,7 +445,9 @@ async function indexInstalledSkill(destRoot, flags) {
     printError('knolo-box is not on PATH. The install was not indexed.');
     return;
   }
-  const status = await spawnBox(box, ['build', '--config', configPath], { env });
+  const status = await spawnBox(box, ['build', '--config', configPath], {
+    env,
+  });
   if (status !== 0) {
     printError(
       `knolo-box build exited with status ${status}. The install was not indexed.`
@@ -459,11 +465,15 @@ async function ensureHubSkillsRoot(configPath, config, dest, entry, env, home) {
   }
   const next = { ...config };
   const scopes =
-    next.scopes && typeof next.scopes === 'object' && !Array.isArray(next.scopes)
+    next.scopes &&
+    typeof next.scopes === 'object' &&
+    !Array.isArray(next.scopes)
       ? { ...next.scopes }
       : {};
   const skills =
-    scopes.skills && typeof scopes.skills === 'object' && !Array.isArray(scopes.skills)
+    scopes.skills &&
+    typeof scopes.skills === 'object' &&
+    !Array.isArray(scopes.skills)
       ? { ...scopes.skills }
       : {};
   const hadRoots = Array.isArray(skills.roots);
@@ -474,7 +484,9 @@ async function ensureHubSkillsRoot(configPath, config, dest, entry, env, home) {
   scopes.skills = skills;
   next.scopes = scopes;
   await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
-  await writeFile(configPath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  await writeFile(configPath, `${JSON.stringify(next, null, 2)}\n`, {
+    mode: 0o600,
+  });
   await chmod(configPath, 0o600);
   return true;
 }
@@ -939,9 +951,9 @@ function coreLoadDetail(error) {
 function coreModuleReady(loaded) {
   return Boolean(
     loaded?.createKnowledgeImageV5 &&
-      loaded.queryKnowledgeImageV5 &&
-      loaded.mountKnowledgeImageV5 &&
-      loaded.knowledgePolicyRootV5
+    loaded.queryKnowledgeImageV5 &&
+    loaded.mountKnowledgeImageV5 &&
+    loaded.knowledgePolicyRootV5
   );
 }
 
@@ -961,7 +973,12 @@ function loadCore() {
 }
 
 const SKILL_ARCHIVE_FORMAT = 'knolo-skill-archive-v1';
-const ARCHIVE_SECTIONS = ['manifest.json', 'SKILL.md', 'policy.json', 'knowledge.v5'];
+const ARCHIVE_SECTIONS = [
+  'manifest.json',
+  'SKILL.md',
+  'policy.json',
+  'knowledge.v5',
+];
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 function resolveSkillRegistry(requested, stored) {
@@ -997,7 +1014,9 @@ export function decodeSkillArchive(bytes) {
   const header = readArchiveLine(buffer, offset);
   offset = header.next;
   if (header.line !== SKILL_ARCHIVE_FORMAT) {
-    throw new Error('SKILL_PIN: skill archive format is not a Knolo skill pack.');
+    throw new Error(
+      'SKILL_PIN: skill archive format is not a Knolo skill pack.'
+    );
   }
   const files = {};
   for (const name of ARCHIVE_SECTIONS) {
@@ -1059,7 +1078,12 @@ export async function publishSkillToRegistry(
   try {
     listed = await postJson(
       registryApiUrl(registry, ['skills']),
-      { archiveSha256, url: blobUrl, sizeBytes: archive.length, categories: shelf },
+      {
+        archiveSha256,
+        url: blobUrl,
+        sizeBytes: archive.length,
+        categories: shelf,
+      },
       { fetchImpl, headers: auth }
     );
   } catch (error) {
@@ -1100,7 +1124,10 @@ export async function installSkillFromRegistry(
   if (typeof fetchImpl !== 'function') {
     throw new Error('This Node runtime does not provide fetch.');
   }
-  const response = await fetchImpl(url, { method: 'GET', redirect: 'follow' });
+  const response = await resolveRegistryFetch(fetchImpl)(url, {
+    method: 'GET',
+    redirect: 'follow',
+  });
   if (!response?.ok) {
     throw new Error(
       `SKILL_HUB: skill pack download failed with HTTP ${response?.status ?? 'error'}.`
@@ -1179,20 +1206,28 @@ function assertSkillBlobUrl(value, digest) {
     url.pathname.includes('..') ||
     url.pathname.includes('\\')
   ) {
-    throw new Error('SKILL_HUB: skill pack URL must be a public HTTPS Blob URL.');
+    throw new Error(
+      'SKILL_HUB: skill pack URL must be a public HTTPS Blob URL.'
+    );
   }
   const host = url.hostname.toLowerCase();
   const blobHost =
-    host === 'blob.vercel-storage.com' || host.endsWith('.blob.vercel-storage.com');
+    host === 'blob.vercel-storage.com' ||
+    host.endsWith('.blob.vercel-storage.com');
   const privateHost =
     host === 'private.blob.vercel-storage.com' ||
     host.endsWith('.private.blob.vercel-storage.com') ||
     host.includes('.private.');
   if (!blobHost || privateHost) {
-    throw new Error('SKILL_HUB: skill pack URL must be a public Vercel Blob URL.');
+    throw new Error(
+      'SKILL_HUB: skill pack URL must be a public Vercel Blob URL.'
+    );
   }
   const pathname = `sha256/${digest}.knolo-skill`;
-  if (url.pathname !== `/${pathname}` && !url.pathname.endsWith(`/${pathname}`)) {
+  if (
+    url.pathname !== `/${pathname}` &&
+    !url.pathname.endsWith(`/${pathname}`)
+  ) {
     throw new Error(`SKILL_HUB: skill pack URL is not locked to ${pathname}.`);
   }
   return url.toString();
@@ -1455,7 +1490,12 @@ export async function infoSkill(id, flags = {}) {
 }
 
 function skillMatches(skill, terms) {
-  const haystack = [skill?.name, skill?.slug, skill?.publisher, skill?.description]
+  const haystack = [
+    skill?.name,
+    skill?.slug,
+    skill?.publisher,
+    skill?.description,
+  ]
     .filter((value) => typeof value === 'string')
     .join('\n')
     .toLowerCase();

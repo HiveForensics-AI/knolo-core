@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
+import { storedBoxPath } from './paths.js';
 import { withBuildLock } from './build-lock.js';
 import {
   collectCorpora,
@@ -383,7 +384,7 @@ export function mcpConfig(
         builtAt: pin.builtAt,
         sourceDigest: pin.sourceDigest,
         sourceRoots: config.scopes[name].roots.map((root) =>
-          path.resolve(root)
+          storedBoxPath(root)
         ),
       },
     ];

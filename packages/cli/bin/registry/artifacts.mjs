@@ -1,47 +1,72 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { chmod, copyFile, mkdir, readFile, rename, unlink } from 'node:fs/promises';
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  readFile,
+  rename,
+  unlink,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { resolveRegistryFetch } from './url-safety.mjs';
 
 export const MAX_ARTIFACT_BYTES = 250 * 1024 * 1024;
 
-export async function downloadBlobToTemp(url, {
-  tempDir,
-  expectedSize = 0,
-  fetchImpl = globalThis.fetch,
-} = {}) {
+export async function downloadBlobToTemp(
+  url,
+  { tempDir, expectedSize = 0, fetchImpl = globalThis.fetch } = {}
+) {
   const blobUrl = new URL(url);
-  if (blobUrl.protocol !== 'https:') throw new Error('Blob URL must use HTTPS.');
-  if (typeof fetchImpl !== 'function') throw new Error('This Node runtime does not provide fetch.');
-  if (!Number.isSafeInteger(expectedSize) || expectedSize < 0) throw new Error('Manifest sizeBytes is invalid.');
-  if (expectedSize > MAX_ARTIFACT_BYTES) throw new Error('Artifact exceeds Hub’s 250 MB limit.');
+  if (blobUrl.protocol !== 'https:')
+    throw new Error('Blob URL must use HTTPS.');
+  if (typeof fetchImpl !== 'function')
+    throw new Error('This Node runtime does not provide fetch.');
+  if (!Number.isSafeInteger(expectedSize) || expectedSize < 0)
+    throw new Error('Manifest sizeBytes is invalid.');
+  if (expectedSize > MAX_ARTIFACT_BYTES)
+    throw new Error('Artifact exceeds Hub’s 250 MB limit.');
 
   let response;
   try {
-    response = await fetchImpl(blobUrl, { method: 'GET', redirect: 'follow' });
+    response = await resolveRegistryFetch(fetchImpl)(blobUrl, {
+      method: 'GET',
+      redirect: 'follow',
+    });
   } catch (error) {
-    throw new Error(`Could not download artifact from ${blobUrl.origin}.`, { cause: error });
+    throw new Error(`Could not download artifact from ${blobUrl.origin}.`, {
+      cause: error,
+    });
   }
 
   let contentLength;
   try {
     if (!response.ok) {
       const detail = await safeResponseText(response);
-      throw new Error(`Artifact download failed with HTTP ${response.status}${detail ? `: ${detail}` : '.'}`);
+      throw new Error(
+        `Artifact download failed with HTTP ${response.status}${detail ? `: ${detail}` : '.'}`
+      );
     }
     if (response.url) {
       const finalUrl = new URL(response.url);
-      if (finalUrl.protocol !== 'https:') throw new Error('Blob redirect must remain HTTPS.');
+      if (finalUrl.protocol !== 'https:')
+        throw new Error('Blob redirect must remain HTTPS.');
     }
 
     contentLength = readContentLength(response);
     if (contentLength !== undefined && contentLength > MAX_ARTIFACT_BYTES) {
       throw new Error('Artifact exceeds Hub’s 250 MB limit.');
     }
-    if (expectedSize > 0 && contentLength !== undefined && contentLength !== expectedSize) {
-      throw new Error(`Artifact Content-Length ${contentLength} does not match manifest sizeBytes ${expectedSize}.`);
+    if (
+      expectedSize > 0 &&
+      contentLength !== undefined &&
+      contentLength !== expectedSize
+    ) {
+      throw new Error(
+        `Artifact Content-Length ${contentLength} does not match manifest sizeBytes ${expectedSize}.`
+      );
     }
 
     await mkdir(tempDir, { recursive: true });
@@ -96,7 +121,9 @@ export async function downloadBlobToTemp(url, {
 
   if (expectedSize > 0 && sizeBytes !== expectedSize) {
     await unlink(tempPath).catch(() => {});
-    throw new Error(`Artifact body length ${sizeBytes} does not match manifest sizeBytes ${expectedSize}.`);
+    throw new Error(
+      `Artifact body length ${sizeBytes} does not match manifest sizeBytes ${expectedSize}.`
+    );
   }
 
   await chmod(tempPath, 0o600);
@@ -132,10 +159,14 @@ export async function stageCachedArtifact(sourcePath, cachePath) {
 }
 
 function readContentLength(response) {
-  const raw = response.headers?.get?.('content-length') ?? response.headers?.['content-length'] ?? response.headers?.['Content-Length'];
+  const raw =
+    response.headers?.get?.('content-length') ??
+    response.headers?.['content-length'] ??
+    response.headers?.['Content-Length'];
   if (raw === undefined || raw === null || raw === '') return undefined;
   const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error('Artifact Content-Length is invalid.');
+  if (!Number.isSafeInteger(value) || value < 0)
+    throw new Error('Artifact Content-Length is invalid.');
   return value;
 }
 
