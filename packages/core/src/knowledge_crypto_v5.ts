@@ -301,7 +301,9 @@ function snapshotAuthorityKeyring(keyring: unknown): SnappedAuthorityKeyring {
     }
     const entry = rawKeys[i];
     if (!isRecordObject(entry)) {
-      continue;
+      // Fail closed like a sparse hole does. Skipping the entry would let the
+      // keyring verify as if a key it was given did not exist.
+      return { keyringRoot, keys: null };
     }
     const rawPublicKey = ownField(entry, 'publicKey');
     const snappedKey = snapshotUint8Array(rawPublicKey);
