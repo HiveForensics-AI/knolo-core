@@ -1,0 +1,9 @@
+{
+  "lockfileVersion": 3,
+  "packages": {
+    "node_modules/@knolo/box": {
+      "version": "0.1.2",
+      "integrity": "sha512-rXuWMH9frc/Lqj37xQDV3iV1J+ZXGPmPsDz3yeX2r0zY4v4nszrs0CQwLMou4RErT3XSvfRKnEs2CDhuYY2Q/w=="
+    }
+  }
+}
