@@ -244,7 +244,10 @@ function finishSession(
 }
 
 const MAX_PLAN_DEPTH = 32;
-const MAX_PLAN_NODES = 25_000;
+// The same cap as for a closure. A valid plan can list every evidence id.
+const MAX_PLAN_NODES = 500_000;
+// Each object costs about 15 built-in slot checks, so objects keep a lower cap.
+const MAX_PLAN_OBJECTS = 25_000;
 const UNSERIALIZABLE_PLAN = new Error('Invalid KAR plan input.');
 
 const HAS_OWN = Object.prototype.hasOwnProperty;
@@ -451,6 +454,7 @@ function readOwnField(
 
 interface PlanSnapshotBudget {
   visited: number;
+  objects: number;
   slotSafe: WeakSet<object>;
 }
 
@@ -527,6 +531,8 @@ function snapshotPlanInput(
       active.delete(array);
     }
   }
+  budget.objects += 1;
+  if (budget.objects > MAX_PLAN_OBJECTS) return { ok: false };
   if (!isPlainPlanObject(value, budget.slotSafe)) {
     return { ok: false };
   }
@@ -564,6 +570,7 @@ function snapshotPlanInput(
 function snapshotPlanForEvaluate(rawPlan: unknown): unknown {
   const snap = snapshotPlanInput(rawPlan, new Set(), 0, {
     visited: 0,
+    objects: 0,
     slotSafe: new WeakSet<object>(),
   });
   if (snap.ok) return snap.value;
