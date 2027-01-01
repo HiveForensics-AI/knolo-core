@@ -192,6 +192,8 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
   );
   const chunks: CodeChunk[] = [];
   const handledClasses = new Set<ts.Node>();
+  const exportLists = new Map<CodeChunk, ts.NamedExports>();
+  let extraExports = 0;
   const visit = (node: ts.Node, insideClass: boolean) => {
     if (ts.isClassDeclaration(node)) {
       const name = nodeName(node.name, 'default');
@@ -281,12 +283,45 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
         nodeChunk(source, filePath, node, exportKind(expression), name)
       );
     } else if (ts.isExportDeclaration(node)) {
-      chunks.push(nodeChunk(source, filePath, node, 'export', 'exports'));
+      const clause = node.exportClause;
+      let name = 'exports';
+      if (clause && ts.isNamespaceExport(clause)) {
+        name = clause.name.text;
+      } else if (clause?.elements.length === 1) {
+        name = nodeName(clause.elements[0]?.name, name);
+      }
+      const chunk = nodeChunk(source, filePath, node, 'export', name);
+      chunks.push(chunk);
+      if (clause && ts.isNamedExports(clause) && clause.elements.length > 1) {
+        exportLists.set(chunk, clause);
+        extraExports += clause.elements.length - 1;
+      }
     }
     ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
-  return chunks;
+  // Keep whole statements when splitting would push a previously valid
+  // barrel file over the per-file limit.
+  if (!extraExports || chunks.length + extraExports > MAX_CHUNKS_PER_FILE) {
+    return chunks;
+  }
+  return chunks.flatMap((chunk) => {
+    const list = exportLists.get(chunk);
+    if (!list) return chunk;
+    return list.elements.map((element, index) => {
+      const part = nodeChunk(
+        source,
+        filePath,
+        element,
+        'export',
+        element.name.text
+      );
+      // Cite the exact specifier, but keep the original statement (including
+      // the module path and type modifiers) exactly once in the outline.
+      part.signature = index === 0 ? chunk.signature : '';
+      return part;
+    });
+  });
 }
 
 function isExpressionWrapper(
@@ -514,7 +549,7 @@ function structureChunk(
   chunks: CodeChunk[]
 ): CodeChunk {
   const lines = text.split(/\r?\n/u);
-  const signatures = chunks.map((chunk) => chunk.signature);
+  const signatures = chunks.map((chunk) => chunk.signature).filter(Boolean);
   const body = [`file ${filePath}`, ...signatures].join('\n');
   return {
     id: `structure/${filePath}`,
