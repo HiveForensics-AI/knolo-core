@@ -130,6 +130,26 @@ test('phrase factoring reconstructs exact positions, tf and df', () => {
   }
 });
 
+test('phrase frequencies follow term ids when stream and directory order differ', () => {
+  const [alpha, beta, gamma] = repeatedTriples();
+  beta.documents.push({ blockId: 30, positions: [0] });
+  const streams = [
+    { termId: 71, term: 'delta', documents: [{ blockId: 31, positions: [0] }] },
+    gamma,
+    alpha,
+    beta,
+  ];
+  const encoded = encodeVqfLexicalIndex(streams, { phraseFactoring: LOW_COST });
+  assert.ok(encoded.statistics.phraseCount > 0);
+  const decoded = decodeVqfLexicalIndex(encoded.bytes);
+  assert.deepEqual(decoded.streams, streams);
+  const reader = createVqfLexicalPostingsReader(encoded.bytes);
+  for (const { termId, documents } of streams) {
+    assert.equal(reader.documentFrequency(termId), documents.length);
+    assert.equal([...reader.read(termId)].length, documents.length);
+  }
+});
+
 test('repeated-term offsets, overlaps, punctuation and block boundaries stay exact', () => {
   const repeated = [
     {
