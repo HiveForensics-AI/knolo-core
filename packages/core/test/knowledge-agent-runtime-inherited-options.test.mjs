@@ -128,3 +128,23 @@ test('an inherited maxSteps limits the run', async () => {
   const result = await executeKnowledgeAgentRunV1(options);
   assert.match(result.run.events.at(-1).payload.error, /exceeded maxSteps=1/);
 });
+
+test('inherited tool recording options are used', async () => {
+  const { required, optional } = setup();
+  const phases = [];
+  class Recorder {
+    recordToolCalls = true;
+    phases = phases;
+  }
+  Recorder.prototype.onToolEvent = function ({ phase }) {
+    this.phases.push(phase);
+  };
+  const defaults = Object.assign(new Recorder(), optional);
+  const options = Object.assign(Object.create(defaults), required);
+  const result = await executeKnowledgeAgentRunV1(options);
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(phases, ['call', 'result']);
+  const kinds = result.run.events.map(({ kind }) => kind);
+  assert.ok(kinds.includes('run.tool_called'));
+  assert.ok(kinds.includes('run.tool_completed'));
+});

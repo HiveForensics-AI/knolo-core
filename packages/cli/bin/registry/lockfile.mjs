@@ -55,6 +55,26 @@ export async function validateLockfileUpdate({
       : {}),
     ...(manifest.license !== undefined ? { license: manifest.license } : {}),
   };
+  const previousHistory = Array.isArray(existing?.history) ? existing.history : [];
+  const pinChanged =
+    existing &&
+    (existing.sha256 !== manifest.sha256 ||
+      String(existing.version) !== String(manifest.version));
+  if (pinChanged) {
+    entry.history = [
+      ...previousHistory,
+      {
+        version: existing.version,
+        sha256: existing.sha256,
+        ...(typeof existing.stateRoot === 'string'
+          ? { stateRoot: existing.stateRoot }
+          : {}),
+        replacedAt: new Date().toISOString(),
+      },
+    ];
+  } else if (previousHistory.length) {
+    entry.history = previousHistory;
+  }
   return { targetPath, current, entry, packs };
 }
 

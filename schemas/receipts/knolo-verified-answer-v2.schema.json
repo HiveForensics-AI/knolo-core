@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/knolo-verified-answer-v2.schema.json",
+  "title": "Verified Knolo answer binding",
+  "description": "Binds an answer digest to the receipt bundles behind it. It shows which evidence was used. It does not decide whether the answer is correct.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "bundleSha256",
+    "pack",
+    "answerSha256",
+    "receipts"
+  ],
+  "properties": {
+    "version": { "const": "knolo-verified-answer-v2" },
+    "bundleSha256": {
+      "type": "string",
+      "pattern": "^sha256-[a-f0-9]{64}$"
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["byteSha256", "stateRoot"],
+      "properties": {
+        "byteSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "stateRoot": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+        "reference": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+/[a-z0-9-]+@[^@\\s]+$"
+        }
+      }
+    },
+    "bundles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bundleSha256", "pack"],
+        "properties": {
+          "bundleSha256": {
+            "type": "string",
+            "pattern": "^sha256-[a-f0-9]{64}$"
+          },
+          "pack": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["byteSha256", "stateRoot"],
+            "properties": {
+              "byteSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+              "stateRoot": {
+                "type": "string",
+                "pattern": "^sha256-[0-9a-f]{64}$"
+              },
+              "reference": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+/[a-z0-9-]+@[^@\\s]+$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "answerSha256": {
+      "type": "string",
+      "pattern": "^sha256-[a-f0-9]{64}$"
+    },
+    "receipts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["receiptId", "receiptSha256"],
+        "properties": {
+          "receiptId": { "type": "string", "minLength": 1 },
+          "receiptSha256": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "answerRoot": { "type": "string", "minLength": 1 },
+    "journalSeq": { "type": "integer", "minimum": 0 }
+  }
+}

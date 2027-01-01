@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://knolo.dev/schemas/receipts/knolo-receipt-bundle-v1.schema.json",
   "title": "Portable Knolo receipt bundle",
-  "description": "One envelope for a query receipt or an evidence receipt. redacted.caller true means the caller and the record digest were omitted. The query text stays in the receipt.",
+  "description": "One envelope for a query receipt or an evidence receipt. redacted.caller true means the caller was omitted. New redacted receipts keep the record digest and a salted caller commitment. Legacy redacted receipts omit the record digest. The query text stays in the receipt.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -122,6 +122,11 @@
         "imageId": { "type": "string", "minLength": 1 },
         "byteSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "stateRoot": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+        "recordDigest": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+        "callerCommitment": {
+          "type": "string",
+          "pattern": "^sha256-[0-9a-f]{64}$"
+        },
         "query": { "type": "string", "minLength": 1 },
         "match": { "enum": ["all", "any", "partial", "none"] },
         "hitCount": { "type": "integer", "minimum": 0 },
@@ -152,6 +157,11 @@
         "imageId": { "type": "string", "minLength": 1 },
         "byteSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "stateRoot": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+        "recordDigest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "callerCommitment": {
+          "type": "string",
+          "pattern": "^sha256-[a-f0-9]{64}$"
+        },
         "tool": { "type": "string" },
         "graphSha256": {
           "oneOf": [

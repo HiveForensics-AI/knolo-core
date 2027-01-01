@@ -277,10 +277,13 @@ export {
   KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
   KNOLO_RECEIPT_BUNDLE_VERSION,
   OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
+  commitReceiptCallerField,
+  redactKnoloReceiptBundleV1,
   verifyKnoloReceiptBundleV1,
 } from './receipt_bundle.js';
 export type {
   KnoloReceiptBundleReportV1,
+  KnoloReceiptBundleVerifyOptionsV1,
   KnoloReceiptBundleV1,
 } from './receipt_bundle.js';
 export { makeContextPatch } from './patch.js';
@@ -453,6 +456,9 @@ export {
   startKnowledgeRunV1,
   verifyKnowledgeRunV1,
   knowledgeRunInputRootV1,
+  knowledgeRunToolValueDigestV1,
+  recordKnowledgeRunToolCallV1,
+  recordKnowledgeRunToolResultV1,
 } from './knowledge_run_v5.js';
 export { executeKnowledgeAgentRunV1 } from './knowledge_agent_runtime_v5.js';
 export type {

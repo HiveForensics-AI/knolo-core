@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/runlog/knolo-runlog-checkpoint-v1.schema.json",
+  "title": "Knolo run log checkpoint",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "runId", "seq", "entryCount", "head"],
+  "properties": {
+    "version": { "const": "knolo-runlog-checkpoint-v1" },
+    "runId": { "type": "string", "pattern": "^run_[a-f0-9]{24}$" },
+    "seq": { "type": "integer", "minimum": 0 },
+    "entryCount": { "type": "integer", "minimum": 1 },
+    "head": { "type": "string", "pattern": "^sha256-[a-f0-9]{64}$" },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "keyId", "value"],
+      "properties": {
+        "algorithm": { "const": "Ed25519" },
+        "keyId": { "type": "string", "minLength": 1 },
+        "value": { "type": "string", "minLength": 1 }
+      }
+    },
+    "anchors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "token"],
+        "properties": {
+          "type": { "const": "rfc3161" },
+          "token": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

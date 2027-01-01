@@ -205,6 +205,7 @@ export type BoxVerifyReport = {
   ok: boolean;
   strict: boolean;
   scopes: BoxVerifyScope[];
+  staleScopes?: BoxScopeName[];
   reason?: string;
 };
 
@@ -279,10 +280,11 @@ export async function verifyBox(
       ok: false,
       strict,
       scopes,
+      staleScopes: stale,
       reason: `Sources changed since the last build: ${stale.join(', ')}.`,
     };
   }
-  return { ok: true, strict, scopes };
+  return { ok: true, strict, scopes, staleScopes: stale };
 }
 
 export async function ensureFresh(

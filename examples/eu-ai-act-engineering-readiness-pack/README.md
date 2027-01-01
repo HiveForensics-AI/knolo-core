@@ -13,6 +13,14 @@ No secrets, private data, hosted vector database, model calls, or remote query s
 
 The same pin is recorded in `verification/pins.json`; the packed bytes are `verification/skills.v5`. After editing any skill, rebuild the image and update these two values from `pins.json`; `verify.mjs` checks that README and image pins agree.
 
+## Install from Hub
+
+The published Hub pack is `hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0`. The published sha256 is `3a34ccf4cc28329f1db4a902ce94e688771facea2864751a4e07af963b5d15ba`.
+
+```bash
+knolo add hiveforensicsai/eu-ai-act-engineering-readiness@1.0.0
+```
+
 ## Rebuild and verify
 
 From repository root, with Node.js 20+ and npm workspace dependencies installed:

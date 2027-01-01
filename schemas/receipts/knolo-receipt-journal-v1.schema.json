@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/knolo-receipt-journal-v1.schema.json",
+  "title": "Knolo receipt journal entry",
+  "description": "One append-only journal line. The journal proves receipt history integrity. It does not prove that a receipt is true. recordedAt is local-clock time.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "seq",
+        "kind",
+        "receiptId",
+        "receiptSha256",
+        "prevEntrySha256",
+        "recordedAt",
+        "entrySha256"
+      ],
+      "properties": {
+        "version": { "const": "knolo-receipt-journal-v1" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "kind": { "const": "receipt" },
+        "receiptId": {
+          "type": "string",
+          "pattern": "^(?:qr|er)_[a-f0-9]{24}$"
+        },
+        "receiptSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "prevEntrySha256": {
+          "type": ["string", "null"],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "recordedAt": { "type": "string", "minLength": 1 },
+        "entrySha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "seq",
+        "kind",
+        "pruned",
+        "prevEntrySha256",
+        "recordedAt",
+        "entrySha256"
+      ],
+      "properties": {
+        "version": { "const": "knolo-receipt-journal-v1" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "kind": { "const": "prune" },
+        "pruned": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["receiptId", "receiptSha256"],
+            "properties": {
+              "receiptId": {
+                "type": "string",
+                "pattern": "^(?:qr|er)_[a-f0-9]{24}$"
+              },
+              "receiptSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+            }
+          }
+        },
+        "prevEntrySha256": {
+          "type": ["string", "null"],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "recordedAt": { "type": "string", "minLength": 1 },
+        "entrySha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "seq",
+        "kind",
+        "runId",
+        "runRoot",
+        "receiptIds",
+        "prevEntrySha256",
+        "recordedAt",
+        "entrySha256"
+      ],
+      "properties": {
+        "version": { "const": "knolo-receipt-journal-v1" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "kind": { "const": "run" },
+        "runId": { "type": "string", "pattern": "^run_[a-f0-9]{24}$" },
+        "runRoot": { "type": "string", "pattern": "^sha256-[a-f0-9]{64}$" },
+        "receiptIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:qr|er)_[a-f0-9]{24}$"
+          }
+        },
+        "prevEntrySha256": {
+          "type": ["string", "null"],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "recordedAt": { "type": "string", "minLength": 1 },
+        "entrySha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    }
+  ]
+}

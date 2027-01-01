@@ -136,8 +136,11 @@ for (const kind of ['query', 'evidence']) {
       const caller = { agentId: 'mcp' };
       const first = await service.search({ query: 'billing' }, caller);
       const originalFiles = await readdir(auditDir);
+      const originalReceipt = originalFiles.find((file) =>
+        /^(?:qr|er)_[a-f0-9]{24}\.json$/u.test(file)
+      );
       const originalBytes = await readFile(
-        path.join(auditDir, originalFiles[0])
+        path.join(auditDir, originalReceipt)
       );
       let sawStaging = false;
       let blocker;
@@ -181,11 +184,20 @@ for (const kind of ['query', 'evidence']) {
         [...originalFiles, ...(blocker ? [blocker] : [])].sort()
       );
       assert.deepEqual(
-        await readFile(path.join(auditDir, originalFiles[0])),
+        await readFile(path.join(auditDir, originalReceipt)),
         originalBytes
       );
       const recovered = await service.search({ query: 'billing' }, caller);
-      assert.equal((await readdir(auditDir)).length, 2 + (blocker ? 1 : 0));
+      const recoveredFiles = await readdir(auditDir);
+      assert.equal(
+        recoveredFiles.filter(
+          (file) =>
+            file !== blocker && /^(?:qr|er)_[a-f0-9]{24}\.json$/u.test(file)
+        ).length,
+        2
+      );
+      assert.equal(recoveredFiles.includes('journal.jsonl'), true);
+      if (blocker) assert.equal(recoveredFiles.includes(blocker), true);
       await service.verifyReceipt(first.receipts[0].receiptId);
       await service.verifyReceipt(recovered.receipts[0].receiptId);
     });

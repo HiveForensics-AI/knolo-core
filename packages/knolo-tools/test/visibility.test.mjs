@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { createKnowledgeImageV5 } from '@knolo/core';
+import { createKnowledgeImageV5, knowledgePolicyRootV5 } from '@knolo/core';
 
 import { KnoloOpenClawService, KnoloPluginError } from '../dist/index.js';
 
@@ -199,6 +199,33 @@ test('omitted imageIds scopes status, verify, and search to caller-visible mount
       (error) =>
         error instanceof KnoloPluginError && error.code === 'ACCESS_DENIED'
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('verify reports the checked policy root and rejects a changed policy file', async () => {
+  const { root, service } = await mixedAudienceFixture();
+  try {
+    const helper = { agentId: 'helper' };
+    const expected = knowledgePolicyRootV5(policy);
+    for (const imageId of [undefined, 'shared-skills']) {
+      const rows = await service.verify(imageId, helper);
+      assert.deepEqual(
+        rows.map((row) => [row.imageId, row.policyRoot]),
+        [['shared-skills', expected]]
+      );
+      assert.doesNotMatch(JSON.stringify(rows), /box:reader|policy\.json/);
+    }
+
+    await writeFile(
+      path.join(root, 'policy.json'),
+      JSON.stringify({ ...policy, rules: [] })
+    );
+    await assert.rejects(service.verify('shared-skills', helper), {
+      code: 'IMAGE_INVALID',
+      message: /policy root does not match/,
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

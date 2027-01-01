@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/drift/knolo-drift-report-v1.schema.json",
+  "title": "Knolo monthly drift report",
+  "type": "object",
+  "required": [
+    "version",
+    "month",
+    "asOf",
+    "baseline",
+    "sources",
+    "claims",
+    "packs",
+    "findings"
+  ],
+  "properties": {
+    "version": { "const": "knolo-drift-report-v1" },
+    "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+    "asOf": { "type": "string" },
+    "generatedAt": { "type": "string" },
+    "baseline": { "type": "boolean" },
+    "sources": { "type": "object" },
+    "claims": { "type": "object" },
+    "packs": { "type": "object" },
+    "receipts": { "type": "object" },
+    "journal": { "type": "object" },
+    "findings": { "type": "array" },
+    "note": { "type": "string" }
+  }
+}

@@ -62,8 +62,9 @@ A config file that cannot be read fails that call. `agentId`, `sessionId`, and
 that same startup `agentId`.
 
 An optional top-level `autoRebuild` object, `{ "command", "args" }`, runs a
-local command without a shell before `knolo_search` and `knolo_status`. A run
-is killed after `timeoutMs`, default 60000 and at most 600000, together with
+local command without a shell before `knolo_search` and `knolo_status`.
+A whitespace-only search returns `QUERY_INVALID` before the command runs.
+A run is killed after `timeoutMs`, default 60000 and at most 600000, together with
 the processes it started. A spawn error, a nonzero exit, or a timeout does not
 fail the call. The installed files are then checked against their pins as
 above.

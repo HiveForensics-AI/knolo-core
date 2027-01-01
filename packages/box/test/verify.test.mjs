@@ -111,6 +111,9 @@ test('verify fails and names the scope when an image is changed', async () => {
     assert.equal(report.ok, false);
     assert.equal(report.scopes[0].pinMatches, false);
     assert.match(report.reason, /memory/);
+    const strict = await verifyBox(config, { strict: true });
+    assert.equal(strict.ok, false);
+    assert.equal(Object.hasOwn(strict, 'staleScopes'), false);
 
     const cli = await quietMain(['verify', '--config', configPath]);
     assert.equal(cli.code, 1);
@@ -169,6 +172,7 @@ test('stale sources pass by default and fail with --strict', async () => {
     const strict = await verifyBox(config, { strict: true });
     assert.equal(strict.ok, false);
     assert.equal(strict.strict, true);
+    assert.deepEqual(strict.staleScopes, ['memory']);
     assert.match(strict.reason, /memory/);
 
     assert.equal((await quietMain(['verify', '--config', configPath])).code, 0);
@@ -216,6 +220,7 @@ test('--strict fails when a scope with no image gains text after the build', asy
 
     const fresh = await verifyBox(withEmptyScopes, { strict: true });
     assert.equal(fresh.ok, true);
+    assert.deepEqual(fresh.staleScopes, []);
     assert.deepEqual(
       fresh.scopes.map((scope) => scope.id),
       ['memory']
@@ -238,10 +243,13 @@ test('--strict fails when a scope with no image gains text after the build', asy
     assert.match(strict.reason, /files/);
     assert.match(strict.reason, /transcripts/);
     assert.doesNotMatch(strict.reason, /memory/);
-    assert.equal(
-      (await quietMain(['verify', '--strict', '--config', configPath])).code,
-      1
-    );
+    assert.deepEqual(strict.staleScopes, ['files', 'transcripts']);
+    assert.ok(strict.scopes.every((scope) => !scope.stale));
+    assert.equal(Object.hasOwn(relaxed, 'staleScopes'), false);
+
+    const cli = await quietMain(['verify', '--strict', '--config', configPath]);
+    assert.equal(cli.code, 1);
+    assert.deepEqual(cli.report.staleScopes, strict.staleScopes);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
