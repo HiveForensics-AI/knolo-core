@@ -49,6 +49,18 @@ npx knolo-code query --root . --top-k 5 addRouteHandler
 npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler'
 ```
 
+## TypeScript outlines
+
+The outline can show local type aliases and interfaces used in
+the parameter and return types of exported functions. For example, the
+outline of [tools.ts](src/tools.ts) shows the fields of `QueryInput` and
+`ExpandInput`. These definitions stay in the outline and do not create
+export chunks. Symbol lookup checks the original signatures first. It searches
+the local types only if no signature matches.
+
+The scanner skips definitions that would push the encoded outline over 8 KiB.
+It does not follow imports or nested function signatures.
+
 ## Function-calling sketch
 
 ```json

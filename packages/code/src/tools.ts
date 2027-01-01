@@ -8,7 +8,7 @@ import {
 } from '@knolo/core';
 import { buildCodeImage, loadCodeImage, type CodePin } from './build.js';
 import { asCodeImageError, CodeImageError } from './errors.js';
-import type { CodeKind } from './scan.js';
+import { LOCAL_TYPES_HEADING, type CodeKind } from './scan.js';
 
 export const TOKEN_ESTIMATOR = 'code-image-tokens-v1';
 export const MAX_RESPONSE_BYTES = 16 * 1024;
@@ -201,11 +201,7 @@ export async function codeImageStructure(
     if (cached) return JSON.parse(cached) as CodeToolResult;
     const structures = blocksOfKind(loaded.pack, 'structure');
     const exact = structures.find((chunk) => chunk.path === pathOrSymbol);
-    const selected =
-      exact ??
-      structures
-        .filter((chunk) => containsSymbol(chunk.text, pathOrSymbol))
-        .sort((left, right) => compareText(left.path, right.path))[0];
+    const selected = exact ?? structureBySymbol(structures, pathOrSymbol);
     if (!selected) {
       throw new CodeImageError(
         'CODE_NOT_FOUND',
@@ -453,6 +449,17 @@ function sliceUtf8(text: string, start: number, end: number): string {
     );
   }
   return decoded;
+}
+
+function structureBySymbol(structures: CodeToolChunk[], symbol: string) {
+  // A name in a supporting type must not displace an existing signature hit.
+  let fallback: CodeToolChunk | undefined;
+  for (const chunk of structures.sort((a, b) => compareText(a.path, b.path))) {
+    const [signatures, local] = chunk.text.split(LOCAL_TYPES_HEADING, 2);
+    if (containsSymbol(signatures, symbol)) return chunk;
+    if (!fallback && local && containsSymbol(local, symbol)) fallback = chunk;
+  }
+  return fallback;
 }
 
 function containsSymbol(text: string, symbol: string): boolean {
