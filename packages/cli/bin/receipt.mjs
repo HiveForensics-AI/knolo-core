@@ -36,12 +36,13 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--locate <objectId>]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+--locate adds matching returnedSpans (index and byte offsets) to a verified query report, or [] if absent.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -348,7 +349,7 @@ async function assertDirectoryTarget(outDir) {
 }
 
 async function verifyBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, { allowLocate: true });
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
@@ -368,6 +369,17 @@ async function verifyBundle(args, options) {
     core,
   });
   const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  if (flags.locate) {
+    if (report.type !== QUERY_VERSION) {
+      throw new Error('--locate requires a query receipt.');
+    }
+    report.returnedSpans = [];
+    for (const [index, span] of bundle.receipt.returned.entries()) {
+      if (span.objectId !== flags.locate) continue;
+      const { objectId, start, end } = span;
+      report.returnedSpans.push({ index, objectId, start, end });
+    }
+  }
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
 }
@@ -709,7 +721,7 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, { allowLocate = false } = {}) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
@@ -730,11 +742,18 @@ function parseFlags(args) {
       arg === '--out-dir' ||
       arg === '--pack-ref' ||
       arg === '--principal' ||
-      arg === '--pack'
+      arg === '--pack' ||
+      (allowLocate && arg === '--locate')
     ) {
       const value = args[index + 1];
       if (!value || value.startsWith('--'))
         throw new Error(`${arg} requires a value.`);
+      if (arg === '--locate') {
+        if (flags.locate) throw new Error('Use --locate only once.');
+        if (!/^sha256-[a-f0-9]{64}$/.test(value)) {
+          throw new Error('--locate requires a full sha256- object ID.');
+        }
+      }
       index += 1;
       if (arg === '--audit-dir') flags.auditDir = value;
       else if (arg === '--out-dir') flags.outDir = value;

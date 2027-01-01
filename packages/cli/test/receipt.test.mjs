@@ -75,7 +75,7 @@ function imageWith(text = 'billing note') {
   });
 }
 
-function queryReceipt(image) {
+function queryReceipt(image, returned) {
   const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
   const queryResult = core.queryKnowledgeImageV5(image, expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
@@ -85,7 +85,6 @@ function queryReceipt(image) {
     'box:reader',
     'query'
   );
-  const hit = authorization.allowedHits[0];
   const body = {
     version: 'openclaw-knolo-query-v1',
     receiptId: 'qr_0123456789abcdef01234567',
@@ -100,7 +99,13 @@ function queryReceipt(image) {
     durationMs: 4,
     queryResult,
     authorization,
-    returned: hit ? [{ objectId: hit.objectId, start: 0, end: 7 }] : [],
+    returned:
+      returned ??
+      authorization.allowedHits.map(({ objectId }) => ({
+        objectId,
+        start: 0,
+        end: 7,
+      })),
   };
   return {
     ...body,
@@ -138,10 +143,9 @@ async function layout() {
   return { cwd, home };
 }
 
-async function outputFixture() {
+async function outputFixture(image = imageWith(), returned) {
   const { cwd, home } = await layout();
-  const image = imageWith();
-  const receipt = queryReceipt(image);
+  const receipt = queryReceipt(image, returned);
   await mkdir(path.join(cwd, 'audit'));
   await writeFile(
     path.join(cwd, 'audit', `${receipt.receiptId}.json`),
@@ -352,6 +356,136 @@ test('export writes a bundle that verifies against the image file', async () => 
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+function imageWithTwoBillingChunks() {
+  return core.createKnowledgeImageV5({
+    actor: 'receipt-test',
+    policy,
+    objects: ['billing refunds', 'billing invoices'].map((text) => ({
+      kind: 'chunk',
+      bytes: Buffer.from(text),
+      meta: {},
+    })),
+  });
+}
+
+test('verify --locate keeps original span indices in a caller-redacted bundle', async (t) => {
+  const image = imageWithTwoBillingChunks();
+  const [a, b] = image.objects;
+  assert.notEqual(a.id, b.id);
+  const { cwd, home, exportArgs, run } = await outputFixture(image, [
+    { objectId: a.id, start: 0, end: 7 },
+    { objectId: b.id, start: 0, end: 7 },
+    { objectId: a.id, start: 8, end: 12 },
+  ]);
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { receipt } = await run([
+    ...exportArgs,
+    '--redact',
+    '--out',
+    'bundle.json',
+  ]);
+  assert.equal(receipt.caller, undefined);
+  assert.equal(receipt.recordDigest, undefined);
+  const report = await run([
+    'verify',
+    'bundle.json',
+    '--pack',
+    'skills.v5',
+    '--locate',
+    a.id,
+  ]);
+  assert.equal(report.ok, true);
+  assert.equal(report.redactedCaller, true);
+  assert.deepEqual(report.returnedSpans, [
+    { index: 0, objectId: a.id, start: 0, end: 7 },
+    { index: 2, objectId: a.id, start: 8, end: 12 },
+  ]);
+});
+
+test('verify --locate identifies the second chunk when both excerpts say billing', async () => {
+  const image = imageWithTwoBillingChunks();
+  const { cwd, home, exportArgs, run } = await outputFixture(image);
+  try {
+    const { receipt } = await run([...exportArgs, '--out', 'bundle.json']);
+    assert.equal(receipt.returned.length, 2);
+    const [first, second] = receipt.returned;
+    assert.notEqual(first.objectId, second.objectId);
+    const command = [
+      cliPath,
+      'receipt',
+      'verify',
+      'bundle.json',
+      '--pack',
+      'skills.v5',
+    ];
+    const verify = (...args) =>
+      spawnSync(process.execPath, [...command, ...args], {
+        cwd,
+        encoding: 'utf8',
+      });
+    const plain = verify();
+    assert.equal(plain.status, 0, plain.stderr);
+    const report = JSON.parse(plain.stdout);
+    assert.equal(report.integrity, 'record-and-replay');
+    assert.equal(Object.hasOwn(report, 'returnedSpans'), false);
+
+    const located = verify('--locate', second.objectId);
+    assert.equal(located.status, 0, located.stderr);
+    assert.deepEqual(JSON.parse(located.stdout), {
+      ...report,
+      returnedSpans: [
+        { index: 1, objectId: second.objectId, start: 0, end: 7 },
+      ],
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('verify --locate distinguishes a missing object from a failed verification', async (t) => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bundle = await run([...exportArgs, '--out', 'bundle.json']);
+  const args = ['verify', 'bundle.json', '--pack', 'skills.v5', '--locate'];
+  const absent = await run([...args, `sha256-${'0'.repeat(64)}`]);
+  assert.equal(absent.ok, true);
+  assert.deepEqual(absent.returnedSpans, []);
+  const [span] = bundle.receipt.returned;
+  span.end--;
+  await writeFile(path.join(cwd, 'bundle.json'), JSON.stringify(bundle));
+  const result = spawnSync(
+    process.execPath,
+    [cliPath, 'receipt', ...args, span.objectId],
+    {
+      cwd,
+      encoding: 'utf8',
+    }
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /record digest mismatch/);
+  assert.equal(result.stdout, '');
+});
+
+test('--locate requires one complete object ID and only applies to verify', async () => {
+  const id = `sha256-${'1'.repeat(64)}`;
+  const run = (...args) => runReceiptCli(args, { core });
+  await assert.rejects(run('verify', '--locate'), /requires a value/);
+  await assert.rejects(run('verify', '--locate', 'sha256-123'), /object ID/);
+  await assert.rejects(
+    run('verify', '--locate', id, '--locate', id),
+    /only once/
+  );
+  for (const action of ['export', 'cite']) {
+    await assert.rejects(
+      run(action, '--locate', id),
+      /Unknown option --locate/
+    );
   }
 });
 
@@ -585,6 +719,20 @@ test('config mismatch and a missing evidence principal write nothing', async () 
       { core, cwd, homeDir: home, print: () => {} }
     );
     assert.equal(verified.toolReplayed, false);
+    await assert.rejects(
+      runReceiptCli(
+        [
+          'verify',
+          'evidence.receipt.json',
+          '--pack',
+          'skills.v5',
+          '--locate',
+          image.objects[0].id,
+        ],
+        { core, cwd, homeDir: home, print: () => {} }
+      ),
+      /--locate requires a query receipt/
+    );
 
     const badPolicy = { version: 1, default: 'allow', rules: [] };
     await writeFile(
@@ -670,20 +818,28 @@ test('verify and cite each read the lockfile cache once', async (t) => {
     const reader = t.mock.method(fs, 'readFile');
     syncBuiltinESMExports();
     try {
-      const reads = [];
       const ref = 'hiveforensicsai/refund-notes@1.0.0';
-      for (const action of ['verify', 'cite']) {
+      const run = async (action, ...args) => {
         reader.mock.resetCalls();
         const report = await runReceiptCli(
-          [action, 'refund.receipt.json', '--pack', ref],
+          [action, 'refund.receipt.json', '--pack', ref, ...args],
           { core, cwd, homeDir: home, print: () => {} }
         );
         assert.equal((report.pack ?? report).byteSha256, digest);
-        reads.push(
-          reader.mock.calls.filter((call) => call.arguments[0] === cached).length
+        const reads = reader.mock.calls.filter(
+          (call) => call.arguments[0] === cached
         );
-      }
-      assert.deepEqual(reads, [1, 1]);
+        assert.equal(reads.length, 1, [action, ...args].join(' '));
+        return report;
+      };
+      const verified = await run('verify');
+      await run('cite');
+      const [span] = receipt.returned;
+      const located = await run('verify', '--locate', span.objectId);
+      assert.deepEqual(located, {
+        ...verified,
+        returnedSpans: [{ index: 0, ...span }],
+      });
     } finally {
       reader.mock.restore();
       syncBuiltinESMExports();
@@ -727,6 +883,7 @@ test('receipt help says a receipt is an integrity check', () => {
   assert.match(result.stdout, /does not replay the tool/);
   assert.match(result.stdout, /knolo-verified-answer-v1/);
   assert.match(result.stdout, /does not cover an answer sentence/);
+  assert.match(result.stdout, /--locate <objectId>/);
 });
 
 async function exportQuery(cwd, home, { packRef = true } = {}) {

@@ -295,6 +295,22 @@ be combined.
 
 ## 🚀 Commands
 
+### Find a chunk in a verified query receipt
+
+When two excerpts have the same text, use the full `objectId` from the search
+hit to look up the recorded byte ranges offline:
+
+```sh
+knolo receipt verify bundle.json --pack skills.v5 --locate "$objectId"
+```
+
+After verification, `returnedSpans` lists each match in receipt order with its
+original zero-based `index`, `objectId`, and byte offsets `start` (inclusive)
+and `end` (exclusive). No excerpt text is added. An empty array means the
+receipt verified but did not return that object. This is not a search of the
+whole image. Evidence receipts have no returned passages and reject `--locate`.
+Omit the option for the usual verification report.
+
 ### Build a Knowledge Pack
 
 ```bash
