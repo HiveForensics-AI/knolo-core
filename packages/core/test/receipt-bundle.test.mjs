@@ -326,6 +326,38 @@ test('a changed chunk, plan, or stateRoot fails', () => {
   );
 });
 
+test('each successful verification replays the query once, even on repeat calls', (t) => {
+  const text = 'billing orchard marker';
+  const image = imageWith(text);
+  const bundle = queryBundle(image, text);
+  // The simple SEARCH plan decodes this single chunk once per replay.
+  const decode = t.mock.method(TextDecoder.prototype, 'decode');
+  for (const item of [bundle, redact(bundle), bundle]) {
+    decode.mock.resetCalls();
+    assert.equal(verifyKnoloReceiptBundleV1(item, image.bytes).ok, true);
+    const body = decode.mock.calls.filter(({ result }) => result === text);
+    assert.equal(body.length, 1);
+  }
+});
+
+test('a query mismatch takes precedence over an authorization mismatch', () => {
+  const image = imageWith('billing note');
+  for (const item of [queryBundle(image), redact(queryBundle(image))]) {
+    item.receipt.authorization.decision = 'deny';
+    if (!item.redacted) item.receipt = withDigest(item.receipt);
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1(item, image.bytes),
+      /Receipt bundle authorization mismatch\./
+    );
+    item.receipt.queryResult.hits = [];
+    if (!item.redacted) item.receipt = withDigest(item.receipt);
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1(item, image.bytes),
+      /Receipt bundle query result mismatch: V5 query result root mismatch/
+    );
+  }
+});
+
 test('evidence verify checks the digest and pins and does not replay the tool', () => {
   const image = imageWith('billing note');
   const bundle = evidenceBundle(image);

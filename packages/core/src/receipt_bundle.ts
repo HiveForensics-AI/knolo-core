@@ -169,15 +169,9 @@ function verifyQuery(
   const query = stringField(receipt, 'query', 'Query receipt');
   if (!query) throw new Error('Query receipt is missing the query text.');
   const queryResult = receipt.queryResult as KnowledgeQueryResultV1;
-  try {
-    verifyKnowledgeQueryResultV5(image, queryResult);
-  } catch (error) {
-    throw new Error(
-      `Receipt bundle query result mismatch: ${messageOf(error)}`
-    );
-  }
   let expected: KnowledgeAuthorizationResultV1;
   try {
+    // Policy evaluation already verifies the complete query result.
     expected = evaluateKnowledgeQueryPolicyV5(
       image,
       queryResult,
@@ -186,6 +180,15 @@ function verifyQuery(
       'query'
     );
   } catch (error) {
+    // Only on failure, replay separately to preserve the original error
+    // and its precedence when both the result and the policy are invalid.
+    try {
+      verifyKnowledgeQueryResultV5(image, queryResult);
+    } catch (replayError) {
+      throw new Error(
+        `Receipt bundle query result mismatch: ${messageOf(replayError)}`
+      );
+    }
     throw new Error(
       `Receipt bundle authorization mismatch: ${messageOf(error)}`
     );
