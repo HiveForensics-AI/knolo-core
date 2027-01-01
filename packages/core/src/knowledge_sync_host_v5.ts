@@ -225,7 +225,8 @@ export async function executeKnowledgeSyncHostDeploymentV5(
         options.request,
         {
           ...options.verification,
-          now: typeof options.now === 'function' ? options.now() : options.now,
+          now: () =>
+            typeof options.now === 'function' ? options.now() : options.now,
           transport: {
             requestImage: (requestBytes) =>
               options.transport.requestImage(peer, requestBytes, checkpoint),
