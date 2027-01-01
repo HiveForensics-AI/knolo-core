@@ -116,6 +116,8 @@ export async function createCortexSession(input: {
       throw new CortexError('CORTEX_KAR_UNBOUND', message, 'plan', error);
     }
   }
+  const model = input.model;
+  assertModelHooks(model);
   return {
     image,
     policy,
@@ -124,9 +126,52 @@ export async function createCortexSession(input: {
     ...(plan !== undefined && planDigest !== undefined
       ? { plan, planDigest }
       : {}),
-    model: input.model,
+    model,
     retriever: input.retriever,
   };
+}
+
+const MODEL_HOOKS = [
+  'planQuestion',
+  'selectEvidence',
+  'refineQuery',
+  'synthesizeAnswer',
+] as const;
+
+/**
+ * Every hook is optional, so a misspelled one would go unnoticed: the answer
+ * would only say that a model is required. `false` counts as left out, because
+ * `enabled && hook` gives it.
+ */
+function assertModelHooks(model: unknown): void {
+  if (!model) return;
+  let path = 'model';
+  let problem: string | undefined;
+  let cause: unknown;
+  try {
+    let named = isEmptyObject(model);
+    if (typeof model === 'object' || typeof model === 'function') {
+      for (const name of MODEL_HOOKS) {
+        const hook = (model as Record<string, unknown>)[name];
+        if (hook !== undefined || name in model) named = true;
+        if (hook && typeof hook !== 'function') {
+          path = `model.${name}`;
+          problem = `${name} must be a function.`;
+        }
+      }
+    }
+    if (!named)
+      problem = `Model must be an object with at least one of these functions: ${MODEL_HOOKS.join(', ')}.`;
+  } catch (error) {
+    problem = 'Model could not be read.';
+    cause = error;
+  }
+  if (problem)
+    throw new CortexError('CORTEX_POLICY_INVALID', problem, path, cause);
+}
+
+function isEmptyObject(value: unknown): boolean {
+  return isPlainPlanObject(value) && Object.keys(value).length === 0;
 }
 
 function isPlainPlanObject(value: unknown): value is Record<string, unknown> {
