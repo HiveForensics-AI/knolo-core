@@ -157,6 +157,28 @@ EQL `SEARCH` matches every space-separated term as a substring and orders hits
 by object id. An optional `textQuery` on the plan is a separate whole-word
 mode. Old plans omit it and keep the substring matcher.
 
+To check whether a later search actually returned an earlier excerpt after a
+V5 rebuild, pass both query receipt bundles and their respective image bytes:
+
+```ts
+import { relocateKnoloReceiptSpanV1 } from '@knolo/core';
+
+const result = relocateKnoloReceiptSpanV1(
+  { bundle: previousBundle, image: previousBytes },
+  0, // index in previousBundle.receipt.returned
+  { bundle: currentBundle, image: currentBytes }
+);
+if (result.status === 'found') console.log(result.objectId, result.start, result.end);
+```
+
+Both receipts must verify against their own images. The earlier span must be
+nonempty and have a nonblank `meta.path`. The exact bytes must fit inside one
+later returned range with the same object kind, path and optional string scope.
+`found` gives half-open byte offsets in the later object. Repeated coverage of
+one location counts once; distinct locations give `ambiguous`. `missing` means
+no such excerpt was returned, not necessarily that the file changed. This
+compares recorded bytes, not source identity, policy equivalence or meaning.
+
 Persistent query indexes and append-only query history are available as
 state-root-bound V5 artifacts. Bounded joins and deterministic ordering remain
 available in the V5 EQL surface.

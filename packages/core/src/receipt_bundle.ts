@@ -108,6 +108,16 @@ export function verifyKnoloReceiptBundleV1(
   image: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleReportV1 {
   const parsed = parseBundle(bundle);
+  const mounted = verifyBundleImage(parsed, image);
+  return parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
+    ? verifyQuery(parsed, mounted)
+    : verifyEvidence(parsed, mounted);
+}
+
+function verifyBundleImage(
+  parsed: ParsedBundle,
+  image: ArrayBufferLike | Uint8Array
+): KnowledgeImageV5 {
   const bytes = asBytes(image);
   const byteSha256 = sha256Hex(bytes);
   if (
@@ -127,10 +137,81 @@ export function verifyKnoloReceiptBundleV1(
   if (knowledgePolicyRootV5(parsed.policy) !== mounted.commit.policyRoot) {
     throw new Error('Receipt bundle policy root mismatch.');
   }
-  if (parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
-    return verifyQuery(parsed, mounted);
+  return mounted;
+}
+
+type ReceiptInput = { bundle: unknown; image: ArrayBufferLike | Uint8Array };
+type ReceiptSpan = { objectId: string; start: number; end: number };
+
+function verifiedSpans({ bundle, image }: ReceiptInput) {
+  const parsed = parseBundle(bundle);
+  if (parsed.type !== OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
+    throw new Error('Span relocation requires a query receipt.');
   }
-  return verifyEvidence(parsed, mounted);
+  const mounted = verifyBundleImage(parsed, image);
+  verifyQuery(parsed, mounted);
+  return {
+    spans: parsed.receipt.returned as ReceiptSpan[],
+    objects: new Map(mounted.objects.map((object) => [object.id, object])),
+  };
+}
+
+export function relocateKnoloReceiptSpanV1(
+  previous: ReceiptInput,
+  spanIndex: number,
+  current: ReceiptInput
+): ({ status: 'found' } & ReceiptSpan) | { status: 'missing' | 'ambiguous' } {
+  const before = verifiedSpans(previous);
+  if (
+    !Number.isSafeInteger(spanIndex) ||
+    spanIndex < 0 ||
+    spanIndex >= before.spans.length
+  ) {
+    throw new Error('Returned span index is out of range.');
+  }
+  const span = before.spans[spanIndex];
+  const source = before.objects.get(span.objectId)!;
+  const { path, scope } = source.meta;
+  if (
+    typeof path !== 'string' ||
+    !path.trim() ||
+    (scope !== undefined && typeof scope !== 'string')
+  ) {
+    throw new Error(
+      'Span relocation requires a source path and optional string scope.'
+    );
+  }
+  const needle = source.bytes.subarray(span.start, span.end);
+  if (!needle.length) throw new Error('Cannot relocate an empty span.');
+  const after = verifiedSpans(current);
+  // Prefix lengths let overlapping matches count without rescanning long excerpts.
+  const prefix = new Uint32Array(needle.length);
+  for (let i = 1, n = 0; i < needle.length; i++) {
+    while (n && needle[i] !== needle[n]) n = prefix[n - 1];
+    if (needle[i] === needle[n]) n++;
+    prefix[i] = n;
+  }
+  let found: ReceiptSpan | undefined;
+  for (const { objectId, start, end } of after.spans) {
+    const object = after.objects.get(objectId)!;
+    if (
+      object.kind !== source.kind ||
+      object.meta.path !== path ||
+      object.meta.scope !== scope
+    )
+      continue;
+    for (let i = start, n = 0; i < end; i++) {
+      while (n && object.bytes[i] !== needle[n]) n = prefix[n - 1];
+      if (object.bytes[i] === needle[n]) n++;
+      if (n !== needle.length) continue;
+      if (found && (found.objectId !== objectId || found.end !== i + 1)) {
+        return { status: 'ambiguous' };
+      }
+      found = { objectId, start: i + 1 - n, end: i + 1 };
+      n = prefix[n - 1];
+    }
+  }
+  return found ? { status: 'found', ...found } : { status: 'missing' };
 }
 
 type ParsedBundle = {
