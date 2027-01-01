@@ -152,6 +152,11 @@ export function buildDistributionFiles(input: {
   }
   const mismatch = bindingMismatch(sidecar.value, opened.catalog);
   if (mismatch) return { ok: false, diagnostics: [mismatch] };
+  if (hasUnresolvedBinding(sidecar.value, opened.catalog.objects)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_EVIDENCE_NOT_FOUND', 'bindings', 'A binding names evidence that is not in this image.')] };
+  }
+  const bytesMismatch = verifyGraphBytesMatchSidecar(graphBytes, sidecar.value);
+  if (bytesMismatch) return { ok: false, diagnostics: [bytesMismatch] };
   const semanticRoot = semanticRootOf(sidecar.value.graph);
   const manifest: KarDistributionManifest = {
     format: KAR_DISTRIBUTION_FORMAT,
@@ -203,14 +208,27 @@ export function loadKarBundle(input: {
   if (`sha256-${sha256Hex(imageBytes)}` !== manifest.value.image.sha256) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image.sha256', 'Image bytes do not match the distribution manifest.')] };
   }
+  let graphInput: unknown = graphField.value;
+  let graphBytesCopy: Uint8Array | null = null;
+  let validatedSidecar: KarSidecarV1 | null = null;
   if (graphBytesField.value !== undefined) {
-    const graphBytes = copyIntrinsicUint8Array(graphBytesField.value);
-    if (!graphBytes || `sha256-${sha256Hex(graphBytes)}` !== manifest.value.kar.sha256) {
+    graphBytesCopy = copyIntrinsicUint8Array(graphBytesField.value);
+    if (!graphBytesCopy || `sha256-${sha256Hex(graphBytesCopy)}` !== manifest.value.kar.sha256) {
       return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar.sha256', 'CEG bytes do not match the distribution manifest.')] };
+    }
+    const sidecar = validateKarSidecar(graphField.value);
+    if (sidecar.ok) {
+      const bytesMismatch = verifyGraphBytesMatchSidecar(graphBytesCopy, sidecar.value);
+      if (bytesMismatch) return { ok: false, diagnostics: [bytesMismatch] };
+      validatedSidecar = sidecar.value;
+      graphInput = sidecar.value;
     }
   }
   try {
-    const session = createKarSession({ image: imageBytes, graph: graphField.value });
+    const session = createKarSession({ image: imageBytes, graph: graphInput });
+    if (graphBytesCopy && !validatedSidecar) {
+      return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'graphBytes', 'CEG bytes do not match the supplied KAR sidecar.')] };
+    }
     if (session.image.stateRoot !== manifest.value.image.stateRoot
       || session.image.objectRoot !== manifest.value.image.objectRoot
       || session.image.commitDigest !== manifest.value.image.commitDigest
@@ -255,8 +273,7 @@ export function checkCegFreshness(input: { image: KarImageInput; graph: unknown 
       diagnostics: [diagnostic('error', 'CEG_STALE_IMAGE', mismatch.path, 'CEG was compiled against a different image state. Recompile from the CEG Source.')],
     };
   }
-  const unresolved = sidecar.value.graph.bindings.some((binding) => !opened.catalog.objects.some((object) => object.id === binding.evidenceId));
-  if (unresolved) {
+  if (hasUnresolvedBinding(sidecar.value, opened.catalog.objects)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_EVIDENCE_NOT_FOUND', 'bindings', 'A binding names evidence that is not in this image.')] };
   }
   return { ok: true, semanticRoot: semanticRootOf(sidecar.value.graph) };
@@ -309,6 +326,43 @@ function bindingMismatch(
   }
   if (sidecar.knowledgeRoot !== catalog.knowledgeRoot || sidecar.graph.knowledgeRoot !== catalog.knowledgeRoot) {
     return diagnostic('error', 'CEG_IMAGE_MISMATCH', 'knowledgeRoot', 'Sidecar knowledgeRoot does not match the frozen KAR projection.');
+  }
+  return null;
+}
+
+function hasUnresolvedBinding(
+  sidecar: KarSidecarV1,
+  objects: readonly { id: string }[],
+): boolean {
+  const objectIds = new Set<string>();
+  for (const object of objects) {
+    objectIds.add(object.id);
+  }
+  return sidecar.graph.bindings.some((binding) => !objectIds.has(binding.evidenceId));
+}
+
+function verifyGraphBytesMatchSidecar(
+  graphBytes: Uint8Array,
+  sidecar: KarSidecarV1,
+): CegDiagnostic | null {
+  let decoded: string;
+  try {
+    decoded = new TextDecoder('utf-8', { fatal: true }).decode(graphBytes);
+  } catch {
+    return diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'graphBytes', 'CEG bytes are not valid UTF-8.');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoded);
+  } catch {
+    return diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'graphBytes', 'CEG bytes are not valid JSON.');
+  }
+  const parsedSidecar = validateKarSidecar(parsed);
+  if (!parsedSidecar.ok) {
+    return diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'graphBytes', 'CEG bytes do not decode to a valid KAR sidecar.');
+  }
+  if (digest(parsedSidecar.value) !== digest(sidecar)) {
+    return diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'graphBytes', 'CEG bytes do not match the supplied KAR sidecar.');
   }
   return null;
 }
