@@ -21,9 +21,9 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `STATE_ROOT_MISMATCH`.
 
 Omit `imageIds` to search all images visible to the caller. An explicit list
-must be nonempty and contain unique IDs with no gaps. If a slot is missing
-(for example, after `delete imageIds[1]`), `search` rejects the request with
-`QUERY_INVALID` before writing or evicting any receipt.
+must be nonempty and contain unique IDs with no gaps. `search` reads each ID
+once. If a slot is missing or the array cannot be read, `search` rejects the
+request with `QUERY_INVALID` before writing or evicting any receipt.
 
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining

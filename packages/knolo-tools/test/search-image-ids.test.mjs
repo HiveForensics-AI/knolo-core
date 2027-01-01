@@ -86,13 +86,42 @@ test('search rejects a missing imageIds slot as QUERY_INVALID', async (t) => {
 });
 
 test('a later gap in imageIds cannot replace a receipt from the previous search', async (t) => {
-  const { service, auditDir } = await fixture(t);
   const imageIds = ['ferries', 'trams'];
+  delete imageIds[1];
+  await assertInvalidSelection(t, imageIds);
+});
+
+test('search rejects a revoked imageIds proxy as QUERY_INVALID', async (t) => {
+  const { proxy, revoke } = Proxy.revocable(['trams'], {});
+  revoke();
+  await assertInvalidSelection(t, proxy);
+});
+
+test('search rejects a throwing imageIds ownership check as QUERY_INVALID', async (t) => {
+  const imageIds = new Proxy(['trams'], {
+    getOwnPropertyDescriptor() {
+      throw new Error('unreadable descriptor');
+    },
+  });
+  await assertInvalidSelection(t, imageIds);
+});
+
+test('search rejects a throwing imageIds getter as QUERY_INVALID', async (t) => {
+  const imageIds = ['ferries', 'trams'];
+  Object.defineProperty(imageIds, 1, {
+    get() {
+      throw new Error('unreadable image ID');
+    },
+  });
+  await assertInvalidSelection(t, imageIds);
+});
+
+async function assertInvalidSelection(t, imageIds) {
+  const { service, auditDir } = await fixture(t);
   const { receipts } = await service.search(
-    { query: 'museum', imageIds },
+    { query: 'museum', imageIds: ['ferries', 'trams'] },
     caller
   );
-  delete imageIds[1];
   await assert.rejects(service.search({ query: 'harbor', imageIds }, caller), {
     name: 'KnoloPluginError',
     code: 'QUERY_INVALID',
@@ -104,4 +133,24 @@ test('a later gap in imageIds cannot replace a receipt from the previous search'
   for (const { receiptId } of receipts) {
     await service.verifyReceipt(receiptId);
   }
+}
+
+test('search resolves the same image IDs it checked for duplicates', async (t) => {
+  const { service } = await fixture(t);
+  const imageIds = ['ferries', 'trams'];
+  let reads = 0;
+  Object.defineProperty(imageIds, 1, {
+    get() {
+      return ++reads === 1 ? 'trams' : 'ferries';
+    },
+  });
+  const { receipts } = await service.search(
+    { query: 'museum', imageIds },
+    caller
+  );
+  assert.equal(reads, 1);
+  assert.deepEqual(
+    receipts.map(({ imageId }) => imageId),
+    ['ferries', 'trams']
+  );
 });
