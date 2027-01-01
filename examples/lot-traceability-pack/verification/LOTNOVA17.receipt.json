@@ -1,0 +1,124 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "69cb6b7f6ee5139c76a3337154121ea8d592c26906cc5dca175a169adcf0a8ef",
+    "stateRoot": "sha256-248d430f52ede60cf2ce4b8c9bc278a0c00d508289199273641c315d0864340c"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_9d1c32b092ee4a6082c3cd22",
+    "createdAt": "2027-01-01T19:31:47.668Z",
+    "imageId": "lot-ledger",
+    "byteSha256": "69cb6b7f6ee5139c76a3337154121ea8d592c26906cc5dca175a169adcf0a8ef",
+    "stateRoot": "sha256-248d430f52ede60cf2ce4b8c9bc278a0c00d508289199273641c315d0864340c",
+    "query": "LOTNOVA17",
+    "match": "all",
+    "hitCount": 3,
+    "durationMs": 9,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-248d430f52ede60cf2ce4b8c9bc278a0c00d508289199273641c315d0864340c",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 8,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "lotnova17",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-cf6f70abf2465e456e125161e9cb07b57f0f2f5e1fb96b8025eb3b0ff519985f",
+      "hits": [
+        {
+          "objectId": "sha256-8c927b26a2d209c09b7a75a4218f6306c1e3957c53a3d9d1add7fbabbc15f152",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9814138d6f94c4ace6f6079fd23b21730c29fb44d9d833ca965d2acd82ac4aec",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9118a2b6deed94d5597a05cb14cdcaac268dd93af3aedafd04300d911d349c0b",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-e1a4965fa9d5bf19ac5399a25f7b4c28c227c8b902381433fc60944da73a174a"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-248d430f52ede60cf2ce4b8c9bc278a0c00d508289199273641c315d0864340c",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-cf6f70abf2465e456e125161e9cb07b57f0f2f5e1fb96b8025eb3b0ff519985f",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-8c927b26a2d209c09b7a75a4218f6306c1e3957c53a3d9d1add7fbabbc15f152",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9814138d6f94c4ace6f6079fd23b21730c29fb44d9d833ca965d2acd82ac4aec",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9118a2b6deed94d5597a05cb14cdcaac268dd93af3aedafd04300d911d349c0b",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-beb5add19fdd77d0efae63afca590cd16232b9c3b9b877df39491155160db947"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-8c927b26a2d209c09b7a75a4218f6306c1e3957c53a3d9d1add7fbabbc15f152",
+        "start": 0,
+        "end": 304
+      },
+      {
+        "objectId": "sha256-9814138d6f94c4ace6f6079fd23b21730c29fb44d9d833ca965d2acd82ac4aec",
+        "start": 0,
+        "end": 303
+      },
+      {
+        "objectId": "sha256-9118a2b6deed94d5597a05cb14cdcaac268dd93af3aedafd04300d911d349c0b",
+        "start": 0,
+        "end": 295
+      }
+    ],
+    "callerCommitment": "sha256-f0ca55ed70b54fa0ac01540dd8b26c517ac1f3a60cb99d046da8bd13827ea360",
+    "recordDigest": "sha256-e8df7403674e2734fe725b20c93e194eeae590787d7ddf625ff3b773c4b9bcaa"
+  }
+}
