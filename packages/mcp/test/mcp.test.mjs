@@ -317,6 +317,57 @@ test('search excerpts and subsequent pages preserve leading U+FEFF', async () =>
   }
 });
 
+test('knolo_get exposes error codes for a stale search hit and a missing object without parsing text', async () => {
+  const bytes = encoder.encode('refunds €5');
+  const { config, root, imagePath } = await fixture({
+    maxExcerptBytes: 8,
+    objects: [{ kind: 'chunk', bytes, meta: { namespace: 'support' } }],
+  });
+  const { client, configPath } = await serveFile(config, root);
+  try {
+    const search = await call(client, 'knolo_search', { query: 'refunds' });
+    assert.notEqual(search.isError, true);
+    const [hit] = search.structuredContent.hits;
+    const page = {
+      imageId: hit.imageId,
+      objectId: hit.objectId,
+      stateRoot: hit.stateRoot,
+      start: hit.end,
+    };
+    const codeKey = 'io.github.HiveForensics-AI/knolo.errorCode';
+    const read = await call(client, 'knolo_get', page);
+    assert.notEqual(read.isError, true);
+    assert.equal(hit.excerpt + read.structuredContent.content, 'refunds €5');
+    assert.equal(read._meta?.[codeKey], undefined);
+
+    const rebuilt = imageWith(['refunds now require a receipt']);
+    await writeFile(imagePath, rebuilt.bytes);
+    await stampFile(imagePath, 5_000);
+    config.mounts[0].sha256 = hash(rebuilt.bytes);
+    config.mounts[0].stateRoot = rebuilt.stateRoot;
+    await writeFile(configPath, `${JSON.stringify(config)}\n`);
+
+    const stale = await call(client, 'knolo_get', page);
+    const missing = await call(client, 'knolo_get', {
+      ...page,
+      stateRoot: rebuilt.stateRoot,
+    });
+    for (const result of [stale, missing]) {
+      assert.equal(result.isError, true);
+      assert.equal(result.structuredContent, undefined);
+    }
+    assert.match(textOf(stale), /^STATE_ROOT_MISMATCH: /);
+    assert.match(textOf(missing), /^NOT_FOUND: /);
+    assert.deepEqual(
+      [stale._meta?.[codeKey], missing._meta?.[codeKey]],
+      ['STATE_ROOT_MISMATCH', 'NOT_FOUND']
+    );
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test('startup fails closed on pin and policy mismatches', async () => {
   const wrongHash = await fixture({
     sha256: 'a'.repeat(64),
@@ -479,10 +530,16 @@ test('an unwritable audit directory returns no hits', async () => {
   const { client } = await connected(config);
   try {
     const failed = await call(client, 'knolo_search', { query: 'refunds' });
+    assert.equal(failed.isError, true);
     assert.match(textOf(failed), /^AUDIT_UNAVAILABLE: /);
+    assert.equal(
+      failed._meta?.['io.github.HiveForensics-AI/knolo.errorCode'],
+      'AUDIT_UNAVAILABLE'
+    );
     assert.equal(failed.structuredContent, undefined);
   } finally {
     await client.close();
+    await rm(root, { force: true, recursive: true });
   }
 });
 
