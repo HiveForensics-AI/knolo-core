@@ -201,7 +201,26 @@ Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
 
-`knolo outdated` compares those pins with the registry and reports a newer
+Use the previous pin to check an old receipt after updating a pack.
+
+```bash
+knolo lock history acme/refund-policy
+knolo receipt verify refund.receipt.json --pack acme/refund-policy@1.2.0
+knolo receipt cite refund.receipt.json --pack acme/refund-policy@1.2.0
+```
+
+Omit the pack name to list all packs in name order. The command prints JSON
+with `current` and `history` for each pack. When the version or digest changes,
+Knolo appends the old version, SHA-256, optional state root and UTC replacement
+time (`replacedAt`) to the entry's `history` in `knolo.lock.json`. Reinstalling
+the same pin adds nothing. Older lockfiles start with an empty history.
+
+Both receipt commands match the version **and** the receipt's byte digest.
+This also works when two releases used the same version number. The lockfile
+stores pins only. If the old image has left the local cache, pass a saved
+copy to `--pack` instead. Neither command contacts the registry.
+
+`knolo outdated` compares current pins with the registry and reports a newer
 version. It uses the registry recorded in the lockfile. It does not download
 bytes or change the lockfile.
 
