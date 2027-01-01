@@ -213,6 +213,7 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
     );
     for (const tool of listed.tools) {
       assert.equal(tool.annotations.readOnlyHint, true);
+      assert.equal(tool.inputSchema.additionalProperties, false);
       assert.equal(tool.inputSchema.properties?.agentId, undefined);
       assert.equal(tool.inputSchema.properties?.sessionId, undefined);
     }
@@ -275,6 +276,56 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
     ]);
   } finally {
     await client.close();
+  }
+});
+
+test('core tools reject unknown arguments instead of silently widening scope or range', async () => {
+  const { config, image, root } = await fixture();
+  const { client } = await connected(config);
+  try {
+    const auditBefore = await readdir(config.auditDir).catch(() => []);
+    const getArgs = {
+      imageId: 'support-policy',
+      objectId: image.objects[0].id,
+      stateRoot: image.stateRoot,
+    };
+    const invalid = [
+      [
+        'knolo_search',
+        { query: 'refunds', imageIDs: ['other-image'] },
+        'imageIDs',
+      ],
+      ['knolo_search', { query: 'refunds', limt: 1 }, 'limt'],
+      ['knolo_get', { ...getArgs, startByte: 7 }, 'startByte'],
+      ['knolo_verify', { imageID: 'other-image' }, 'imageID'],
+      ['knolo_status', { imageIds: ['other-image'] }, 'imageIds'],
+    ];
+    for (const [name, args, key] of invalid) {
+      const result = await call(client, name, args);
+      assert.equal(result.isError, true, name + ': ' + key);
+      assert.ok(textOf(result).includes(key), textOf(result));
+    }
+    assert.deepEqual(
+      await readdir(config.auditDir).catch(() => []),
+      auditBefore
+    );
+
+    const valid = [
+      [
+        'knolo_search',
+        { query: 'refunds', imageIds: ['support-policy'], limit: 1 },
+      ],
+      ['knolo_get', { ...getArgs, start: 0, end: 6 }],
+      ['knolo_get', { ...getArgs, start: null, end: null }],
+      ['knolo_verify', { imageId: 'support-policy' }],
+      ['knolo_status', {}],
+    ];
+    for (const [name, args] of valid) {
+      assert.notEqual((await call(client, name, args)).isError, true, name);
+    }
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
   }
 });
 
@@ -1829,10 +1880,16 @@ test('receipts record hit count, duration, and the startup caller', async () => 
   });
   const other = await connected(second.config);
   try {
-    const search = await call(client, 'knolo_search', {
+    const spoofed = await call(client, 'knolo_search', {
       query: 'enterprise refunds',
       agentId: 'intruder',
       sessionId: 'chat-9',
+    });
+    assert.equal(spoofed.isError, true);
+    assert.match(textOf(spoofed), /agentId/);
+    assert.match(textOf(spoofed), /sessionId/);
+    const search = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
     });
     assert.notEqual(search.isError, true);
     const receiptId = search.structuredContent.receipts[0].receiptId;
