@@ -47,8 +47,15 @@ Prune verifies the existing journal and checks each selected archived receipt
 against its recorded digest before appending the entry or deleting any file.
 It refuses modified receipts and duplicate selections. The prune entry retains
 the original receipt ids and digests so the gap stays visible. Verification
-rejects prune records that reference an unknown, previously pruned, or
-different-digest receipt.
+rejects prune records that reference an unknown or different-digest receipt.
+
+If deletion is interrupted after the prune entry is written, verification
+reports the remaining archived receipt as still present. Repeat the prune
+command (including the same receipt ids for an explicit selection) to finish
+deleting matching archived bytes without creating a second prune entry.
+Older journals with repeated identical entries from a retry still verify.
+A changed receipt, or a receipt that reappears in the live directory, is not
+deleted by this recovery path.
 
 ## Checkpoints
 
