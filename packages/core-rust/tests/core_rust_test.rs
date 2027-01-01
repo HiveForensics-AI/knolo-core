@@ -194,6 +194,18 @@ fn v5_eql_matches_shared_query_roots() {
 }
 
 #[test]
+fn v5_eql_reads_metadata_keys_with_their_exact_case() {
+    let fixture = include_str!("../../../conformance/v5/query-metadata-key-case-v1.fixture.json");
+    let bytes = decode_base64(include_str!("../../../conformance/v5/migrated-legacy-v3.fixture.base64"));
+    let image = mount_knowledge_image(&bytes).expect("shared V5 fixture should mount");
+    let result = query_knowledge_image_v5(&image, "FROM chunk WHERE META.docId = \"a\" LIMIT 5").expect("V5 EQL should execute");
+    assert_eq!(result.hits.len(), 1);
+    assert!(result.hits.iter().all(|hit| fixture.contains(&hit.object_id)));
+    assert!(fixture.contains(&result.plan_root));
+    assert!(fixture.contains(&result.result_root));
+}
+
+#[test]
 fn v5_policy_matches_shared_authorization_root() {
     let bytes = decode_base64(include_str!("../../../conformance/v5/knowledge-image-v5.fixture.base64"));
     let image = mount_knowledge_image(&bytes).expect("shared V5 fixture should mount");

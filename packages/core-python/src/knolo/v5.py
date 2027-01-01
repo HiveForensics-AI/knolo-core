@@ -419,7 +419,8 @@ def _supported_field(field: str) -> bool:
 
 def _normalize_field(field: str) -> str:
     lower = field.lower()
-    return lower if lower in ("id", "kind") else f"meta.{lower[5:]}"
+    # Metadata keys are case-sensitive in the image, so keep the key as written.
+    return lower if lower in ("id", "kind") else f"meta.{field[5:]}"
 
 
 def _is_word(tokens: list[tuple[str, str]], cursor: int, expected: str) -> bool:

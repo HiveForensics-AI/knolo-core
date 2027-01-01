@@ -1662,7 +1662,10 @@ fn query_is_word(token: Option<&QueryToken>, expected: &str) -> bool { matches!(
 fn normalize_query_field(field: &str) -> Result<String, KnoloError> {
     let lower = field.to_ascii_lowercase();
     if lower == "id" || lower == "kind" { return Ok(lower); }
-    if lower.strip_prefix("meta.").is_some_and(|key| !key.is_empty() && key.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))) { return Ok(lower); }
+    if lower.strip_prefix("meta.").is_some_and(|key| !key.is_empty() && key.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))) {
+        // Metadata keys are case-sensitive in the image, so keep the key as written.
+        return Ok(format!("meta.{}", &field[5..]));
+    }
     Err(KnoloError::InvalidPack(format!("unsupported V5 EQL field: {field}")))
 }
 
