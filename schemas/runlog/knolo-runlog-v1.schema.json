@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/runlog/knolo-runlog-v1.schema.json",
+  "title": "Knolo deterministic agent run log entry (v1)",
+  "description": "One hash-chained JSONL entry in a knolo-runlog-v1 audit log. Verification checks canonical digests, field commitments, and sequence continuity; it does not rerun models or decide claim truth.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "runId",
+    "seq",
+    "stepId",
+    "parentStepId",
+    "kind",
+    "recordedAt",
+    "clock",
+    "data",
+    "prevEntryDigest",
+    "entryDigest"
+  ],
+  "properties": {
+    "version": { "const": "knolo-runlog-v1" },
+    "runId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "seq": { "type": "integer", "minimum": 0 },
+    "stepId": {
+      "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1 }]
+    },
+    "parentStepId": {
+      "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1 }]
+    },
+    "kind": {
+      "enum": [
+        "run.started",
+        "step.started",
+        "step.completed",
+        "model.call",
+        "tool.call",
+        "tool.result",
+        "retrieval",
+        "approval",
+        "run.completed",
+        "run.failed"
+      ]
+    },
+    "recordedAt": { "type": "integer", "minimum": 0 },
+    "clock": { "const": "local" },
+    "data": { "type": "object" },
+    "prevEntryDigest": {
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }]
+    },
+    "entryDigest": { "$ref": "#/$defs/digest" }
+  },
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256-[0-9a-f]{64}$"
+    },
+    "saltedField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commitment"],
+      "properties": {
+        "commitment": { "$ref": "#/$defs/digest" },
+        "disclosure": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["salt", "value"],
+          "properties": {
+            "salt": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "value": {}
+          }
+        }
+      }
+    }
+  }
+}
