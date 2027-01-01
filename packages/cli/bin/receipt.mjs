@@ -13,6 +13,7 @@ import {
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { cachePath } from './registry/lockfile.mjs';
+import { previewReceiptFiles } from './receipt-preview.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
 const QUERY_VERSION = 'openclaw-knolo-query-v1';
@@ -28,6 +29,9 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
   if (action === 'export') return exportReceipt(args.slice(1), options);
+  if (action === 'preview') {
+    return previewReceiptFiles(args.slice(1), options, readJson);
+  }
   if (action === 'verify') return verifyBundle(args.slice(1), options);
   if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
@@ -36,11 +40,14 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt preview <bundle.json>
+       knolo receipt preview --summary <bundle.json> [<bundle.json> ...]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
+Preview reports query bundle field categories and counts without values or file names.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.

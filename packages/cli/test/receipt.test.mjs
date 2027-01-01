@@ -19,6 +19,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runReceiptCli } from '../bin/receipt.mjs';
 import { cachePath } from '../bin/registry/lockfile.mjs';
 
+import {
+  syntheticCallerRedactedBundle,
+  syntheticQueryBundle,
+} from '../../core/test/receipt-share-preview.fixture.mjs';
+
 const coreUrl = pathToFileURL(
   path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -465,6 +470,36 @@ test('export reads a policy and config saved with a UTF-8 byte order mark', asyn
   }
 });
 
+test('preview reads local bundles without an image and prints only complete summaries', async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'knolo-preview-'));
+  const output = [];
+  const options = { core, cwd, print: (line) => output.push(line) };
+  const args = ['preview', '--summary', 'first.json', 'second.json'];
+  try {
+    const first = '\uFEFF' + JSON.stringify(syntheticQueryBundle());
+    const second = JSON.stringify(syntheticCallerRedactedBundle());
+    await writeFile(path.join(cwd, 'first.json'), first);
+    await writeFile(path.join(cwd, 'second.json'), second);
+    await runReceiptCli(args, options);
+    assert.equal(output.length, 1);
+    const summary = JSON.parse(output[0]);
+    assert.equal(summary.bundles, 2);
+    assert.equal(summary.fields.queryText.presentAfterCallerOmission, 1);
+    assert.doesNotMatch(output[0], /fictional|moon|kites|\.json/i);
+    assert.equal(await readFile(path.join(cwd, 'first.json'), 'utf8'), first);
+    assert.equal(await readFile(path.join(cwd, 'second.json'), 'utf8'), second);
+
+    output.length = 0;
+    await writeFile(path.join(cwd, 'second.json'), '{ "fictional-query":');
+    await assert.rejects(runReceiptCli(args, options), {
+      message: 'Cannot read input 2 as a UTF-8 JSON bundle.',
+    });
+    assert.deepEqual(output, []);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test('redacted export drops the caller and still verifies', async () => {
   const { cwd, home } = await layout();
   try {
@@ -501,6 +536,19 @@ test('redacted export drops the caller and still verifies', async () => {
     assert.equal(bundle.receipt.caller, undefined);
     assert.equal(bundle.receipt.recordDigest, undefined);
     assert.match(bundle.receipt.query, /billing/);
+    const output = [];
+    await runReceiptCli(['preview', 'redacted.receipt.json'], {
+      core,
+      cwd,
+      print: (line) => output.push(line),
+    });
+    assert.equal(output.length, 1);
+    const preview = JSON.parse(output[0]);
+    assert.equal(preview.redactionConsistency, 'matches');
+    assert.equal(preview.fields.caller, 'absent');
+    assert.equal(preview.fields.queryText, 'present');
+    assert.equal(preview.fields.planSearch, 'present');
+    assert.doesNotMatch(output[0], /billing|redacted\.receipt\.json|box:reader/);
     const report = await runReceiptCli(
       ['verify', 'redacted.receipt.json', '--pack', 'skills.v5'],
       { core, cwd, homeDir: home, print: () => {} }

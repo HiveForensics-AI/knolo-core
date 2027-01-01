@@ -283,6 +283,8 @@ export type {
   KnoloReceiptBundleReportV1,
   KnoloReceiptBundleV1,
 } from './receipt_bundle.js';
+export { previewKnoloQueryReceiptSharing } from './receipt_share_preview.js';
+export type { KnoloQueryReceiptSharePreview } from './receipt_share_preview.js';
 export { makeContextPatch } from './patch.js';
 export { buildPack } from './builder.js';
 export { LivePack, createLivePack } from './live.js';
