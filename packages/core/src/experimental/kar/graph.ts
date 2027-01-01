@@ -1,4 +1,5 @@
 import { digest } from './canonicalize.js';
+import { memberPath, quote } from './problem_text.js';
 import {
   FRONTIERS,
   type EvidenceBinding,
@@ -396,22 +397,24 @@ export function prepareGraph(input: unknown): Graph | null {
   };
 }
 
+const BINDING_FIELDS = [
+  'id',
+  'nodeId',
+  'evidenceId',
+  'requirements',
+  'authority',
+  'unauthorized',
+  'validFrom',
+  'validUntil',
+  'provenance',
+] as const;
+
 function normalizeBinding(
   item: unknown,
   nodeIds: Set<string>,
   bindingIds: Set<string>
 ): EvidenceBinding | null {
-  const row = snapshotPlainWithAllowedKeys(item, [
-    'id',
-    'nodeId',
-    'evidenceId',
-    'requirements',
-    'authority',
-    'unauthorized',
-    'validFrom',
-    'validUntil',
-    'provenance',
-  ]);
+  const row = snapshotPlainWithAllowedKeys(item, BINDING_FIELDS);
   if (!row) return null;
   const id = row.id;
   const nodeId = row.nodeId;
@@ -535,4 +538,178 @@ export function buildKarIndexes(
     bindingsByNode,
     bindingsByEvidence,
   };
+}
+
+export type GraphProblem = { path: string; message: string };
+
+const MAX_GRAPH_PROBLEMS = 20;
+
+/**
+ * Names the entries that keep a value from being an evidence graph.
+ * prepareGraph decides; this only finds the words, so an empty list does not
+ * mean valid.
+ */
+export function describeGraphProblems(input: unknown): GraphProblem[] {
+  const problems: GraphProblem[] = [];
+  try {
+    collectGraphProblems(input, (path, reason) => {
+      if (problems.length === MAX_GRAPH_PROBLEMS) throw new Error('Full.');
+      problems.push({ path, message: `${path} ${reason}.` });
+    });
+  } catch {
+    // The list is full, or a field cannot be read. The graph is refused anyway.
+  }
+  return problems;
+}
+
+function collectGraphProblems(
+  graph: unknown,
+  report: (path: string, reason: string) => void
+): void {
+  /**
+   * Copies the known fields once, and reports the others. isPlainRecord() is
+   * slow, and prepareGraph may have stopped long before a large list.
+   */
+  function open(
+    value: unknown,
+    path: string,
+    names: readonly string[]
+  ): Record<string, unknown> | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      report(path, describeMissing(value, 'a plain object'));
+      return null;
+    }
+    const fields: Record<string, unknown> = Object.create(null);
+    for (const key of Object.keys(value)) {
+      if (names.includes(key))
+        fields[key] = (value as Record<string, unknown>)[key];
+      else report(memberPath(path, key), 'is not a field of a KAR graph');
+    }
+    return fields;
+  }
+  function check(
+    ok: boolean,
+    path: string,
+    value: unknown,
+    expected: string
+  ): void {
+    if (!ok) report(path, describeMissing(value, expected));
+  }
+  function list(value: unknown, path: string): unknown[] | null {
+    const items = readDenseArray(value);
+    check(items !== null, path, value, 'a list without holes');
+    return items;
+  }
+  function unique(value: unknown, path: string, seen: Set<string>): void {
+    if (!isText(value)) check(false, path, value, TEXT);
+    else if (seen.has(value)) report(path, `repeats ${quote(value)}`);
+    else seen.add(value);
+  }
+
+  const root = open(graph, 'graph', [
+    'version',
+    'knowledgeRoot',
+    'provenance',
+    'nodes',
+    'relations',
+    'bindings',
+  ]);
+  if (!root) return;
+  check(root.version === 1, 'graph.version', root.version, '1');
+  check(
+    typeof root.knowledgeRoot === 'string' && ROOT.test(root.knowledgeRoot),
+    'graph.knowledgeRoot',
+    root.knowledgeRoot,
+    'a sha256 digest'
+  );
+  const provenance = open(root.provenance, 'graph.provenance', [
+    'producer',
+    'note',
+  ]);
+  if (provenance) {
+    const { producer, note } = provenance;
+    check(isText(producer), 'graph.provenance.producer', producer, TEXT);
+    check(
+      note === undefined || typeof note === 'string',
+      'graph.provenance.note',
+      note,
+      'a string'
+    );
+  }
+
+  const nodes = list(root.nodes, 'graph.nodes');
+  const nodeIds = new Set<string>();
+  nodes?.forEach((item, index) => {
+    const path = `graph.nodes[${index}]`;
+    const node = open(item, path, ['id']);
+    if (node) unique(node.id, `${path}.id`, nodeIds);
+  });
+  const checkNode = (value: unknown, path: string): void => {
+    if (!isText(value)) check(false, path, value, TEXT);
+    else if (nodes && !nodeIds.has(value))
+      report(path, `names ${quote(value)}, which is not in graph.nodes`);
+  };
+
+  const relationIds = new Set<string>();
+  list(root.relations, 'graph.relations')?.forEach((item, index) => {
+    const path = `graph.relations[${index}]`;
+    const relation = open(item, path, ['id', 'from', 'relation', 'to']);
+    if (!relation) return;
+    unique(relation.id, `${path}.id`, relationIds);
+    checkNode(relation.from, `${path}.from`);
+    checkNode(relation.to, `${path}.to`);
+    const label = relation.relation;
+    check(isText(label), `${path}.relation`, label, TEXT);
+  });
+
+  const bindingIds = new Set<string>();
+  list(root.bindings, 'graph.bindings')?.forEach((item, index) => {
+    const path = `graph.bindings[${index}]`;
+    const binding = open(item, path, BINDING_FIELDS);
+    if (!binding) return;
+    unique(binding.id, `${path}.id`, bindingIds);
+    checkNode(binding.nodeId, `${path}.nodeId`);
+    const { evidenceId, authority, unauthorized } = binding;
+    check(isText(evidenceId), `${path}.evidenceId`, evidenceId, TEXT);
+    const requirements = new Set<string>();
+    list(binding.requirements, `${path}.requirements`)?.forEach((name, at) =>
+      unique(name, `${path}.requirements[${at}]`, requirements)
+    );
+    check(
+      authority === undefined ||
+        (Number.isSafeInteger(authority) && !Object.is(authority, -0)),
+      `${path}.authority`,
+      authority,
+      'a safe integer'
+    );
+    check(
+      unauthorized === undefined || typeof unauthorized === 'boolean',
+      `${path}.unauthorized`,
+      unauthorized,
+      'true or false'
+    );
+    for (const name of ['validFrom', 'validUntil']) {
+      const date = binding[name];
+      check(
+        date === undefined ||
+          (typeof date === 'string' && isValidCalendarDate(date)),
+        `${path}.${name}`,
+        date,
+        'a calendar date as YYYY-MM-DD'
+      );
+    }
+    const note = binding.provenance;
+    check(note === undefined || isText(note), `${path}.provenance`, note, TEXT);
+  });
+}
+
+const TEXT = 'a non-empty string';
+
+function isText(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function describeMissing(value: unknown, expected: string): string {
+  const missing = value === undefined ? 'is missing. It ' : '';
+  return `${missing}must be ${expected}`;
 }

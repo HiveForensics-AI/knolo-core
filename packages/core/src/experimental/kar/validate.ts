@@ -10,6 +10,7 @@ import {
   type Plan,
   type Status,
 } from './types.js';
+import { describeGraphProblems } from './graph.js';
 
 const ROOT = /^sha256-[0-9a-f]{64}$/;
 const STATUSES: readonly Status[] = [
@@ -250,15 +251,20 @@ export function validateKarSidecar(input: unknown): Validation<KarSidecarV1> {
       snappedRoots[field] = value;
     }
   }
-  const graph = prepareGraph(ownField(input, 'graph'));
+  const graphInput = ownField(input, 'graph');
+  const graph = prepareGraph(graphInput);
   if (!graph) {
-    errors.push(
-      issue(
-        'KAR_GRAPH_INVALID',
-        'graph',
-        'The committed evidence graph is not valid.'
-      )
-    );
+    const problems = describeGraphProblems(graphInput);
+    if (problems.length === 0) problems.push({ path: 'graph', message: '' });
+    for (const { path, message } of problems) {
+      errors.push(
+        issue(
+          'KAR_GRAPH_INVALID',
+          path,
+          `The committed evidence graph is not valid. ${message}`.trimEnd()
+        )
+      );
+    }
     return fail(errors);
   }
   if (errors.length > 0) return fail(errors);
