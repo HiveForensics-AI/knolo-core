@@ -10,6 +10,13 @@ Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
 
+`get({ imageId, objectId, stateRoot, reviewAsOf: '2028-03-01' }, caller)`
+also returns `review.asOf`, `review.expiringWithinDays`, and
+`review.summary`. The optional date must be a valid `YYYY-MM-DD`. The
+summary uses the default freshness policy on the full authorized object,
+independent of the requested byte range. It is `null` for kinds outside
+the freshness check. Ordinary reads skip the check and omit `review`.
+
 `readAuthorizedMount` returns the mounted image after the caller is allowed
 and the mount principal may query `chunk` objects. Deny wins, then allow,
 then the policy default. `writeEvidenceReceipt` appends

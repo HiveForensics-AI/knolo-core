@@ -205,6 +205,39 @@ export function checkKnowledgeFreshnessEntriesV1(
   );
 }
 
+function supportsReview(object: KnowledgeObjectV1): boolean {
+  return (
+    object.kind === 'chunk' ||
+    object.kind === 'source' ||
+    object.kind === 'claims'
+  );
+}
+
+/**
+ * Summarize one already mounted, authorized object, using the same default
+ * policy as a full image check. No pack verification or receipt is implied.
+ * A null summary means this kind is outside the scope of freshness checks.
+ */
+export function summarizeKnowledgeObjectFreshnessV5(
+  object: KnowledgeObjectV1,
+  asOf: string
+): {
+  asOf: string;
+  expiringWithinDays: number;
+  summary: KnowledgeFreshnessSummaryV1 | null;
+} {
+  const { asOfDay, policy } = parseCheckOptions({ asOf });
+  const window = { asOf, expiringWithinDays: policy.expiringWithinDays };
+  if (!supportsReview(object)) return { ...window, summary: null };
+
+  const entries: KnowledgeFreshnessEntryReportV1[] = [];
+  const findings: KnowledgeFreshnessFindingV1[] = [];
+  for (const item of entriesFromV5Object(object)) {
+    evaluateEntry(item, asOfDay, policy, entries, findings);
+  }
+  return { ...window, summary: computeSummary(entries, findings) };
+}
+
 /**
  * Verifies a V5 Knowledge Image and evaluates claim/chunk freshness metadata
  * (`review_by`, `owner`, `source`) deterministically against `options.asOf`.
@@ -225,13 +258,7 @@ export function checkKnowledgeImageFreshnessV5(
 
   const candidates: NormalizedEntryInput[] = [];
   for (const object of image.objects) {
-    if (
-      object.kind !== 'chunk' &&
-      object.kind !== 'source' &&
-      object.kind !== 'claims'
-    ) {
-      continue;
-    }
+    if (!supportsReview(object)) continue;
     candidates.push(...entriesFromV5Object(object));
   }
   candidates.sort(compareEntryInputs);

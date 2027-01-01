@@ -278,6 +278,82 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
   }
 });
 
+test('knolo_get can review just the cited object across excerpt pages', async (t) => {
+  const header =
+    '---\nowner: route-desk\nsource: winter-log\nreview_by: 2028-02-29\n---\n';
+  const text = 'Shuttle boarding closes at noon.';
+  const { root, image, config } = await fixture({
+    maxExcerptBytes: 12,
+    objects: [
+      { kind: 'chunk', bytes: encoder.encode(header + text), meta: {} },
+      {
+        kind: 'source',
+        bytes: encoder.encode('Other'),
+        meta: { review_by: '2020-01-01' },
+      },
+    ],
+  });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { client } = await connected(config);
+  try {
+    const listed = await client.listTools();
+    const get = listed.tools.find((tool) => tool.name === 'knolo_get');
+    assert.match(
+      get.inputSchema.properties.reviewAsOf.description,
+      /YYYY-MM-DD.*entire object/
+    );
+    const [hit] = (await call(client, 'knolo_search', { query: 'shuttle' }))
+      .structuredContent.hits;
+    const args = {
+      imageId: hit.imageId,
+      objectId: hit.objectId,
+      stateRoot: hit.stateRoot,
+      start: encoder.encode(header).length,
+    };
+    const plain = await call(client, 'knolo_get', args);
+    assert.equal(Object.hasOwn(plain.structuredContent, 'review'), false);
+    assert.equal(plain.structuredContent.content, 'Shuttle boar');
+    assert.deepEqual(
+      (await call(client, 'knolo_get', { ...args, reviewAsOf: null }))
+        .structuredContent,
+      plain.structuredContent
+    );
+    for (const [reviewAsOf, status] of [
+      ['2028-02-14', 'fresh'],
+      ['2028-02-15', 'expiring'],
+      ['2028-02-29', 'expiring'],
+      ['2028-03-01', 'expired'],
+    ]) {
+      const got = await call(client, 'knolo_get', { ...args, reviewAsOf });
+      const { review, ...page } = got.structuredContent;
+      assert.deepEqual(page, plain.structuredContent);
+      assert.equal(review.asOf, reviewAsOf);
+      assert.equal(review.expiringWithinDays, 14);
+      assert.equal(review.summary.checked, 1);
+      assert.equal(review.summary[status], 1);
+      assert.doesNotMatch(
+        JSON.stringify(got),
+        /route-desk|winter-log|2020-01-01/
+      );
+    }
+    const invalid = await call(client, 'knolo_get', {
+      ...args,
+      reviewAsOf: '2027-02-29',
+    });
+    assert.equal(invalid.isError, true);
+    assert.match(textOf(invalid), /QUERY_INVALID/);
+    const denied = await call(client, 'knolo_get', {
+      ...args,
+      objectId: image.objects.find((item) => item.kind === 'source').id,
+      reviewAsOf: '2028-03-01',
+    });
+    assert.equal(denied.isError, true);
+    assert.match(textOf(denied), /ACCESS_DENIED/);
+  } finally {
+    await client.close();
+  }
+});
+
 test('search excerpts and subsequent pages preserve leading U+FEFF', async () => {
   const firstPage = '\uFEFFAnnual refunds: ';
   const secondPage = '\uFEFF30 days.';
