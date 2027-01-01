@@ -140,14 +140,19 @@ export function registerKnoloTools(
     'knolo_get',
     {
       description:
-        'Read an authorized Knolo evidence object at the state root returned by search. Optional reviewAsOf (YYYY-MM-DD) summarizes review dates for that entire object, even on a partial read.',
+        'Read an authorized Knolo evidence object at the state root returned by search.',
       inputSchema: z.object({
         imageId: z.string().min(1),
         objectId: z.string().min(1),
         stateRoot: z.string().min(1),
         start: z.number().int().min(0).nullish(),
         end: z.number().int().min(0).nullish(),
-        reviewAsOf: z.string().nullish(),
+        reviewAsOf: z
+          .string()
+          .nullish()
+          .describe(
+            'Optional YYYY-MM-DD date for checking the entire object, even on a partial read.'
+          ),
       }),
       annotations: readOnly,
     },

@@ -296,6 +296,12 @@ test('knolo_get can review just the cited object across excerpt pages', async (t
   t.after(() => rm(root, { recursive: true, force: true }));
   const { client } = await connected(config);
   try {
+    const listed = await client.listTools();
+    const get = listed.tools.find((tool) => tool.name === 'knolo_get');
+    assert.match(
+      get.inputSchema.properties.reviewAsOf.description,
+      /YYYY-MM-DD.*entire object/
+    );
     const [hit] = (await call(client, 'knolo_search', { query: 'shuttle' }))
       .structuredContent.hits;
     const args = {
