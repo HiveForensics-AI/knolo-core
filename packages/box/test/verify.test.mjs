@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-const { boxStatus, buildBox, verifyBox } = await import('../dist/index.js');
+const { boxStatus, buildBox, digestScopeSources, verifyBox } =
+  await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
 const { isDeniedInitPath, isDeniedPath } = await import('../dist/deny.js');
 
@@ -196,6 +197,77 @@ test('verify never triggers an auto-rebuild', async () => {
     await rm(home, { recursive: true, force: true });
   }
 });
+
+for (const timing of ['before', 'after']) {
+  test(`an empty files root created ${timing} build stays fresh until its first text`, async (t) => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-empty-'));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const skills = path.join(home, 'skills');
+    const files = path.join(home, 'notes');
+    await mkdir(skills);
+    await writeFile(path.join(skills, 'SKILL.md'), 'Public guide.\n');
+    if (timing === 'before') await mkdir(files);
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: home,
+      agents: ['box'],
+      autoRebuild: true,
+      scopes: {
+        files: { roots: [files] },
+        skills: { roots: [skills] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    };
+    const configPath = path.join(home, 'box.json');
+    await writeFile(configPath, JSON.stringify(config));
+    const source = { scope: 'files', roots: [files], grokHome: home };
+    const before = await digestScopeSources(source);
+    assert.notEqual(before.sourceDigest, null);
+    const built = await buildBox(config, new Date('2026-12-03T00:00:00Z'));
+    assert.deepEqual(Object.keys(built.scopes), ['skills']);
+    assert.equal((await verifyBox(config, { strict: true })).ok, true);
+
+    if (timing === 'after') await mkdir(files);
+    await writeFile(path.join(files, 'catalog.json'), '{}\n');
+    const after = await digestScopeSources(source);
+    assert.equal(after.sourceDigest, before.sourceDigest);
+    const strict = await quietMain([
+      'verify',
+      '--strict',
+      '--config',
+      configPath,
+    ]);
+    assert.equal(strict.code, 0);
+    const idle = await boxStatus(config, new Date('2026-12-03T00:00:05Z'));
+    assert.equal(idle[0].lastAutoRebuild, null);
+    assert.deepEqual(built.emptyDigests, { files: before.sourceDigest });
+
+    await writeFile(path.join(files, 'guide.txt'), 'First public note.\n');
+    const changed = await verifyBox(config, { strict: true });
+    assert.equal(changed.ok, false);
+    assert.match(changed.reason, /files/);
+    const next = await boxStatus(config, new Date('2026-12-03T00:00:06Z'));
+    assert.deepEqual(
+      next.map((scope) => scope.id),
+      ['files', 'skills']
+    );
+    assert.equal(next[0].lastAutoRebuild.ok, true);
+    const pins = JSON.parse(
+      await readFile(path.join(config.output, 'pins.json'), 'utf8')
+    );
+    assert.deepEqual(pins.scopes.skills, built.scopes.skills);
+    assert.equal(Object.hasOwn(pins, 'emptyDigests'), false);
+    assert.equal((await verifyBox(config, { strict: true })).ok, true);
+
+    await rm(files, { recursive: true });
+    const removed = await verifyBox(config, { strict: true });
+    assert.equal(removed.ok, false);
+    const deleted = removed.scopes.find((scope) => scope.id === 'files');
+    assert.equal(deleted.pinMatches, true);
+    assert.equal(deleted.stale, true);
+  });
+}
 
 test('--strict fails when a scope with no image gains text after the build', async () => {
   const { home, config, configPath } = await setup();

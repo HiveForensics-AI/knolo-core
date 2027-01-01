@@ -5,12 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { withBuildLock } from './build-lock.js';
-import {
-  collectCorpora,
-  digestScopeSources,
-  scopeRootsAllMissing,
-  utf8,
-} from './sources.js';
+import { collectCorpora, digestScopeSources, utf8 } from './sources.js';
 
 export const MAX_AUDIT_RECORDS = 10_000;
 export const MAX_AUDIT_BYTES = 256 * 1024 * 1024;
@@ -110,7 +105,7 @@ async function buildBoxUnlocked(
   ];
   for (const corpus of corpora) {
     if (corpus.chunks.length === 0) {
-      if (!scopeRootsAllMissing(config.scopes[corpus.scope].roots, corpus)) {
+      if (config.scopes[corpus.scope].roots.length > 0) {
         emptyDigests[corpus.scope] = corpus.sourceDigest;
       }
       continue;
