@@ -34,8 +34,9 @@ Caller identity is the Agent ID parameter. An item field named `agentId` is
 ignored. Search and get arguments cannot set the caller.
 
 Search uses the shared Knolo search description. Each kept term must appear
-as a whole word. An empty limit, or `0`, uses the service default and is not
-sent as `null`. A successful search returns hits, a receipt id (`qr_` plus
+as a whole word. An empty limit, or `0`, uses the service default of 8 hits
+and is not sent as `null`. A limit above 8 is lowered to 8. It is not an
+error. A successful search returns hits, a receipt id (`qr_` plus
 24 hex characters), and the state root. The node writes an
 `openclaw-knolo-query-v1` receipt before it returns hits. A receipt is an
 integrity check. It does not mean a claim is proven.
