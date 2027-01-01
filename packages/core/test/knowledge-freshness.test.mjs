@@ -235,6 +235,52 @@ test('checkKnowledgeImageFreshnessV5 binds pack pin and verifies via image repla
   );
 });
 
+test('packed empty claim lists contribute no entries or findings', () => {
+  const image = createKnowledgeImageV5({
+    actor: 'catalog',
+    objects: [
+      { kind: 'claims', bytes: encoder.encode('[]'), meta: {} },
+      {
+        kind: 'source',
+        bytes: encoder.encode(
+          JSON.stringify({ claims: [], review_by: '2026-01-01' })
+        ),
+        meta: { path: 'promotions.json' },
+      },
+    ],
+  });
+  const options = { asOf: '2026-12-20', requireReviewBy: true };
+  const receipt = checkKnowledgeImageFreshnessV5(image.bytes, options);
+  assert.deepEqual(
+    receipt.summary,
+    checkKnowledgeFreshnessEntriesV1([], options).summary
+  );
+  assert.deepEqual(receipt.entries, []);
+  assert.deepEqual(receipt.findings, []);
+  assert.equal(receipt.ok, true);
+  assert.equal(
+    verifyKnowledgeFreshnessReceiptV1(receipt, image.bytes).replayedImage,
+    true
+  );
+});
+
+test('empty arrays in ordinary documents still receive file-level freshness checks', () => {
+  const image = createKnowledgeImageV5({
+    actor: 'catalog',
+    objects: ['source', 'chunk'].map((kind) => ({
+      kind,
+      bytes: encoder.encode('[]'),
+      meta: { owner: 'sales', source: 'catalog', review_by: '2026-01-01' },
+    })),
+  });
+  const receipt = checkKnowledgeImageFreshnessV5(image.bytes, {
+    asOf: '2026-12-20',
+  });
+  assert.equal(receipt.summary.checked, 2);
+  assert.equal(receipt.summary.expired, 2);
+  assert.equal(receipt.ok, false);
+});
+
 test('verifyKnowledgeFreshnessReceiptV1 fails closed on tampering and malformed inputs', () => {
   const receipt = checkKnowledgeFreshnessEntriesV1(
     [
