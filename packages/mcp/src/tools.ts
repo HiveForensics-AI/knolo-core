@@ -1,10 +1,12 @@
 import {
   KNOLO_SEARCH_DESCRIPTION,
   KnoloPluginError,
+  type KnoloCaller,
   type KnoloOpenClawService,
 } from '@knolo/tools';
 import { type McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
+import { SHA256_PATTERN } from './config.js';
 import type { PinnedKarGraph } from './graphs.js';
 import { registerKarTools } from './kar-tools.js';
 import { registerKiteTools } from './kite-tools.js';
@@ -22,6 +24,26 @@ function ownOption(record: Record<string, unknown>, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(record, key)
     ? record[key]
     : undefined;
+}
+
+async function mountedByteSha256(
+  service: KnoloOpenClawService,
+  imageId: string,
+  caller: KnoloCaller
+): Promise<string> {
+  try {
+    return service.readAuthorizedMount(imageId, caller).byteSha256;
+  } catch (error) {
+    if (
+      !(error instanceof KnoloPluginError) ||
+      error.code !== 'ACCESS_DENIED'
+    ) {
+      throw error;
+    }
+    // The in-memory lookup requires chunk query permission, but get only needs read.
+    const [verified] = await service.verify(imageId, caller);
+    return verified.byteSha256;
+  }
 }
 
 export function registerKnoloTools(
@@ -145,15 +167,22 @@ export function registerKnoloTools(
         imageId: z.string().min(1),
         objectId: z.string().min(1),
         stateRoot: z.string().min(1),
+        byteSha256: z
+          .string()
+          .nullish()
+          .describe(
+            'Require the exact image bytes from knolo_verify (64 lowercase hex characters).'
+          ),
         start: z.number().int().min(0).nullish(),
         end: z.number().int().min(0).nullish(),
       }),
       annotations: readOnly,
     },
-    async ({ imageId, objectId, stateRoot, start, end }) => {
+    async ({ imageId, objectId, stateRoot, byteSha256, start, end }) => {
       try {
         await refresh?.();
-        const result = await service.get(
+        const caller = callerFrom(server, agentId, sessionId);
+        const page = service.get(
           {
             imageId,
             objectId,
@@ -161,8 +190,26 @@ export function registerKnoloTools(
             ...(start === undefined || start === null ? {} : { start }),
             ...(end === undefined || end === null ? {} : { end }),
           },
-          callerFrom(server, agentId, sessionId)
+          caller
         );
+        if (byteSha256 == null) return success(await page);
+        // Capture both mounts before yielding to a concurrent refresh.
+        const [result, actual] = await Promise.all([
+          page,
+          mountedByteSha256(service, imageId, caller),
+        ]);
+        if (!SHA256_PATTERN.test(byteSha256)) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            'byteSha256 must be 64 lowercase hex characters.'
+          );
+        }
+        if (byteSha256 !== actual) {
+          throw new KnoloPluginError(
+            'IMAGE_INVALID',
+            `Image ${imageId} does not match the requested byteSha256.`
+          );
+        }
         return success(result);
       } catch (error) {
         return failure(error);

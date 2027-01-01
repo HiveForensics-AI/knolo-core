@@ -20,6 +20,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   canonicalCbor,
+  compressKnowledgeImageV5,
   createKnowledgeImageV5,
   digestDomain,
 } from '@knolo/core';
@@ -1100,6 +1101,127 @@ test('a rebuilt image that matches its new pin is served on the next call', asyn
     );
   } finally {
     await client.close();
+  }
+});
+
+test('knolo_get honors a verified byte pin across same-root recompression', async () => {
+  const firstPage = 'Refunds: ';
+  const secondPage = '30 days. ';
+  const bytes = encoder.encode(
+    firstPage + secondPage + 'Terms apply. '.repeat(80)
+  );
+  const { config, root, image, imagePath } = await fixture({
+    maxExcerptBytes: Buffer.byteLength(firstPage),
+    objects: [{ kind: 'chunk', bytes, meta: { namespace: 'support' } }],
+  });
+  const { client, configPath } = await serveFile(config, root);
+  try {
+    const search = await call(client, 'knolo_search', { query: 'refunds' });
+    assert.notEqual(search.isError, true, textOf(search));
+    const [{ imageId, objectId, stateRoot }] = search.structuredContent.hits;
+    const verified = await call(client, 'knolo_verify', { imageId });
+    const [{ byteSha256 }] = verified.structuredContent.results;
+    assert.equal(byteSha256, hash(image.bytes));
+    const ref = { imageId, objectId, stateRoot };
+    const first = await call(client, 'knolo_get', { ...ref, byteSha256 });
+    assert.equal(first.structuredContent.content, firstPage);
+    const next = { ...ref, start: first.structuredContent.end };
+
+    const compressed = compressKnowledgeImageV5(image.bytes);
+    assert.equal(compressed.stateRoot, stateRoot);
+    const newPin = hash(compressed.bytes);
+    assert.notEqual(newPin, byteSha256);
+    await writeFile(imagePath, compressed.bytes);
+    await stampFile(imagePath, 5_000);
+    const unapproved = await call(client, 'knolo_get', {
+      ...next,
+      byteSha256: newPin,
+    });
+    assert.match(textOf(unapproved), /^IMAGE_INVALID: .*SHA-256 pin/);
+    assert.equal(unapproved.structuredContent, undefined);
+    config.mounts[0].sha256 = newPin;
+    await writeFile(configPath, `${JSON.stringify(config)}\n`);
+
+    const stale = await call(client, 'knolo_get', { ...next, byteSha256 });
+    const current = await call(client, 'knolo_verify', { imageId });
+    assert.equal(current.structuredContent.results[0].byteSha256, newPin);
+    const rootOnly = await call(client, 'knolo_get', next);
+    assert.equal(rootOnly.structuredContent.content, secondPage);
+    for (const pin of [newPin, null]) {
+      const page = await call(client, 'knolo_get', {
+        ...next,
+        byteSha256: pin,
+      });
+      assert.deepEqual(page.structuredContent, rootOnly.structuredContent);
+      assert.deepEqual(JSON.parse(textOf(page)), page.structuredContent);
+    }
+
+    assert.equal(stale.isError, true, textOf(stale));
+    assert.match(textOf(stale), /^IMAGE_INVALID: .*byteSha256/i);
+    assert.equal(stale.structuredContent, undefined);
+    assert.doesNotMatch(textOf(stale), /30 days/);
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test('knolo_get checks byte pins without requiring search permission', async () => {
+  const policy = allowPolicy();
+  policy.rules = policy.rules.filter((rule) => rule.action === 'read');
+  const { config, root, image } = await fixture({ policy });
+  const [mount] = config.mounts;
+  config.mounts.push(
+    { ...mount, id: 'hidden', agents: ['other'] },
+    { ...mount, id: 'blocked', principal: 'mcp:other' }
+  );
+  const { client } = await connected(config);
+  try {
+    const { tools } = await client.listTools();
+    const get = tools.find((tool) => tool.name === 'knolo_get');
+    assert.ok(get.inputSchema.properties.byteSha256);
+    assert.ok(!get.inputSchema.required.includes('byteSha256'));
+    const ref = {
+      imageId: mount.id,
+      objectId: image.objects[0].id,
+      stateRoot: image.stateRoot,
+    };
+    const denied = await call(client, 'knolo_search', {
+      imageIds: [mount.id],
+      query: 'refunds',
+    });
+    assert.match(textOf(denied), /^ACCESS_DENIED: /);
+    const pinned = await call(client, 'knolo_get', {
+      ...ref,
+      byteSha256: mount.sha256,
+    });
+    assert.notEqual(pinned.isError, true, textOf(pinned));
+    assert.equal(pinned.structuredContent.objectId, ref.objectId);
+
+    const byteSha256 = '0'.repeat(64);
+    for (const [args, code] of [
+      [{}, 'IMAGE_INVALID'],
+      [{ byteSha256: 'A'.repeat(64) }, 'QUERY_INVALID'],
+      [{ byteSha256: '' }, 'QUERY_INVALID'],
+      [{ stateRoot: `sha256-${byteSha256}` }, 'STATE_ROOT_MISMATCH'],
+      [{ objectId: 'missing' }, 'NOT_FOUND'],
+      [{ imageId: 'hidden' }, 'ACCESS_DENIED'],
+      [{ imageId: 'blocked' }, 'ACCESS_DENIED'],
+      [{ imageId: 'blocked', byteSha256: 'bad' }, 'ACCESS_DENIED'],
+    ]) {
+      const result = await call(client, 'knolo_get', {
+        ...ref,
+        byteSha256,
+        ...args,
+      });
+      assert.equal(result.isError, true, textOf(result));
+      assert.equal(textOf(result).split(':')[0], code);
+      assert.equal(result.structuredContent, undefined);
+      assert.ok(!textOf(result).includes(mount.sha256));
+    }
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
   }
 });
 

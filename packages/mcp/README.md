@@ -310,6 +310,23 @@ is where the excerpt stopped. It can be less than the requested `end`, and
 it never splits a UTF-8 character. Call `knolo_get` again with `start` set to
 that `end` to read the rest.
 
+Recompressing a V5 image can change the file bytes without changing its
+`stateRoot`. To require the exact image file across pages, call `knolo_verify`
+with the hit's `imageId`, check that the result's `stateRoot` matches the hit,
+and keep its `byteSha256` (64 lowercase hex characters). Pass that same
+`byteSha256` alongside `imageId`, `objectId` and `stateRoot` on every
+`knolo_get` call. A different byte pin returns `IMAGE_INVALID` without an
+excerpt. A changed root still returns `STATE_ROOT_MISMATCH`. A malformed
+hex string returns `QUERY_INVALID`. Omit `byteSha256` or pass `null` to
+require only the state root.
+
+The pin does not grant access. A caller with `read` but no `query` permission
+can still use it; in that case the server re-verifies the selected image on
+disk to check the byte pin.
+
+Check that `tools/list` includes `byteSha256` in the `knolo_get` input schema
+before relying on it. Older servers may silently ignore the argument.
+
 An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool
 call that reloads it returns `IMAGE_UNAVAILABLE`.

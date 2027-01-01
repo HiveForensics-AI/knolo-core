@@ -14,7 +14,7 @@ import * as z from 'zod/v4';
 import { MAX_REBUILD_TIMEOUT_MS } from './auto-rebuild.js';
 
 const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
-const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+export const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
 
 const identifierSchema = z
