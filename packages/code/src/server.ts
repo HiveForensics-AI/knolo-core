@@ -72,15 +72,16 @@ export function createCodeMcpServer(): McpServer {
     'code_image_structure',
     {
       description:
-        'Return the signature skeleton for one file path or symbol. It is much smaller than the file.',
+        'Return the signature skeleton for a file or symbol. Set memberOffset to 0 to list expandable chunk IDs without source text. Continue at nextMemberOffset if present.',
       inputSchema: z.object({
         pathOrSymbol: z.string().min(1),
+        memberOffset: z.number().int().nonnegative().optional(),
         root: z.string().min(1).optional(),
       }),
       annotations: readOnly,
     },
-    async ({ pathOrSymbol, root }) =>
-      respond(await codeImageStructure(pathOrSymbol, root))
+    async ({ pathOrSymbol, root, memberOffset }) =>
+      respond(await codeImageStructure(pathOrSymbol, root, memberOffset))
   );
 
   server.registerTool(

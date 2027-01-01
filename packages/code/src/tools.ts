@@ -43,6 +43,7 @@ export type CodeToolResult = {
   docs?: number;
   chunkers?: string[];
   truncated?: boolean;
+  nextMemberOffset?: number;
   note?: string;
   chunks: CodeToolChunk[];
   receipt?: BlockReceipt | Record<string, unknown>;
@@ -184,7 +185,8 @@ export async function codeImageQuery(
 
 export async function codeImageStructure(
   pathOrSymbol: string,
-  root?: string
+  root?: string,
+  memberOffset?: number
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
     if (typeof pathOrSymbol !== 'string' || !pathOrSymbol) {
@@ -193,11 +195,22 @@ export async function codeImageStructure(
         'pathOrSymbol must be a non-empty string.'
       );
     }
+    if (
+      memberOffset !== undefined &&
+      (!Number.isSafeInteger(memberOffset) ||
+        memberOffset < 0 ||
+        Object.is(memberOffset, -0))
+    ) {
+      throw new CodeImageError(
+        'CODE_RANGE',
+        'memberOffset must be a nonnegative integer.'
+      );
+    }
     const loaded = await loadCodeImage(resolveRoot(root));
     const key = cacheKey(loaded.pin.packDigest, 'code_image_structure', {
       pathOrSymbol,
     });
-    const cached = cache.get(key);
+    const cached = memberOffset === undefined ? cache.get(key) : undefined;
     if (cached) return JSON.parse(cached) as CodeToolResult;
     const structures = blocksOfKind(loaded.pack, 'structure');
     const exact = structures.find((chunk) => chunk.path === pathOrSymbol);
@@ -212,6 +225,14 @@ export async function codeImageStructure(
         'No structure block matches that path or symbol.'
       );
     }
+    if (memberOffset !== undefined) {
+      return memberPage(
+        loaded.pack,
+        loaded.pin.packDigest,
+        selected.path,
+        memberOffset
+      );
+    }
     const result = finish('code_image_structure', [selected], {
       packDigest: loaded.pin.packDigest,
       receipt: blockReceipt(loaded.pack, selected),
@@ -221,6 +242,57 @@ export async function codeImageStructure(
   } catch (error) {
     return failure(error);
   }
+}
+
+// Return real IDs from the mounted image, including any disambiguating
+// suffixes. The caller can then expand just one block and get its receipt.
+function memberPage(
+  pack: Pack,
+  digest: string,
+  file: string,
+  offset: number
+): CodeToolResult {
+  const members: CodeToolChunk[] = [];
+  for (let i = 0; i < pack.blocks.length; i++) {
+    const entry = parseHeading(pack.headings?.[i] ?? '');
+    if (entry && entry.kind !== 'structure' && entry.path === file) {
+      members.push({ ...entry, text: '' });
+    }
+  }
+  members.sort(
+    (a, b) => a.start - b.start || a.end - b.end || compareText(a.id, b.id)
+  );
+  if (offset > members.length) {
+    throw new CodeImageError(
+      'CODE_RANGE',
+      'memberOffset is past the end of this file.'
+    );
+  }
+
+  // Reserve enough bytes for any continuation before appending entries.
+  const page = baseResult('code_image_structure', [], {
+    packDigest: digest,
+    nextMemberOffset: members.length,
+  });
+  let bytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
+  for (const chunk of members.slice(offset)) {
+    bytes +=
+      Buffer.byteLength(JSON.stringify(chunk), 'utf8') +
+      (page.chunks.length ? 1 : 0);
+    if (bytes > MAX_RESPONSE_BYTES) {
+      if (!page.chunks.length) {
+        throw new CodeImageError(
+          'CODE_RESPONSE_TOO_LARGE',
+          'A member exceeds 16 KiB.'
+        );
+      }
+      page.nextMemberOffset = offset + page.chunks.length;
+      return page;
+    }
+    page.chunks.push(chunk);
+  }
+  delete page.nextMemberOffset;
+  return page;
 }
 
 export async function codeImageExpand(

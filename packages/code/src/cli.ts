@@ -17,7 +17,7 @@ Commands:
   build [--root dir]
   status [--root dir]
   query [--root dir] [--top-k 5] [--path file] [--type kind] <text>
-  structure [--root dir] <path-or-symbol>
+  structure [--root dir] [--member-offset n] <path-or-symbol>
   expand [--root dir] [--start n] [--end n] <chunk-id>
   mcp
 
@@ -34,7 +34,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.error('knolo-code: serving stdio');
     return 0;
   }
-  const parsed = parseArgs(rest);
+  const parsed = parseArgs(rest, command === 'structure');
   try {
     const result = await run(command ?? '', parsed);
     console.log(JSON.stringify(result));
@@ -82,7 +82,7 @@ async function run(
         message: 'structure requires a path or symbol.',
       };
     }
-    return codeImageStructure(target, parsed.root);
+    return codeImageStructure(target, parsed.root, parsed.memberOffset);
   }
   if (command === 'expand') {
     const chunkId = parsed.positionals[0];
@@ -108,6 +108,7 @@ async function run(
 }
 
 type ParsedArgs = {
+  memberOffset?: number;
   root?: string;
   path?: string;
   type?: CodeKind;
@@ -117,7 +118,7 @@ type ParsedArgs = {
   positionals: string[];
 };
 
-function parseArgs(argv: readonly string[]): ParsedArgs {
+function parseArgs(argv: readonly string[], structure: boolean): ParsedArgs {
   const parsed: ParsedArgs = { positionals: [] };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] ?? '';
@@ -133,6 +134,14 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
       index += 1;
     } else if (token === '--top-k' && next) {
       parsed.topK = Number(next);
+      index += 1;
+    } else if (structure && token === '--member-offset') {
+      parsed.memberOffset =
+        parsed.memberOffset === undefined &&
+        next &&
+        /^(0|[1-9]\d*)$/u.test(next)
+          ? Number(next)
+          : NaN;
       index += 1;
     } else if (token === '--start' && next) {
       parsed.start = Number(next);
