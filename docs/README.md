@@ -72,6 +72,9 @@ operational guides for Knolo.
   verification, and Cortex trace checks. Pins, policy checks, and receipts
   come from [`@knolo/tools`](../packages/knolo-tools/README.md). Caller
   identity comes from the server config.
+- [MCP Apps receipt reader](../examples/mcp-app-receipt-reader/README.md)
+  shows the excerpts returned by a pinned query and lets the reader choose
+  a single quote for the next prompt.
 - [`@knolo/ai-sdk`](../packages/ai-sdk/README.md) — Vercel AI SDK tools over
   [`@knolo/tools`](../packages/knolo-tools/README.md). Knolo does not call a
   model. A search returns a query receipt. `SATISFIED` means evidence

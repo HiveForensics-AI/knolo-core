@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Knolo receipt reader</title>
+  <style>
+    :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif;
+      --ink: light-dark(#202c2a, #ecf4f1); --dim: light-dark(#506360, #b4c2bf);
+      --accent: light-dark(#006450, #78e4c4); --rule: light-dark(#ccd7d2, #445451);
+      --paper: light-dark(#f5f8f6, #192422); }
+    body { margin: 0; padding: 16px; color: var(--ink); }
+    h1 { font: 600 1.14rem/1.4 system-ui; margin: 0; }
+    header, nav, footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    header { justify-content: space-between; }
+    button, summary { cursor: pointer; font: inherit; font-weight: 500; color: var(--ink); }
+    button { min-height: 40px; padding: 6px 12px; border: 1px solid var(--rule);
+      border-radius: 7px; background: transparent; }
+    nav button { width: 40px; padding: 0; }
+    #share { border-color: var(--accent); color: var(--accent); }
+    button:disabled { opacity: .45; cursor: default; }
+    button:enabled:hover { color: var(--accent); border-color: currentColor; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    p { margin: 6px 0; }
+    #status, #notice, details, #range { font-size: .88rem; color: var(--dim); }
+    #position, #range, code, pre { font-family: ui-monospace, monospace; }
+    #position { min-width: 5ch; text-align: center; }
+    #range { display: block; color: var(--accent); margin: 17px 0 6px; }
+    pre { margin: 0; font-size: .92rem; padding: 14px; white-space: pre-wrap;
+      overflow-wrap: anywhere; max-height: 18rem; overflow: auto;
+      border-inline-start: 3px solid var(--accent); background: var(--paper); }
+    footer { margin-top: 12px; }
+    details { border-top: 1px solid var(--rule); padding-top: 10px; margin-top: 12px; }
+    code { display: block; color: var(--ink); overflow-wrap: anywhere; }
+    @media (max-width: 375px) {
+      body { padding: 12px; }
+      h1 { font-size: 1rem; }
+      nav { gap: 4px; }
+    }
+    [hidden] { display: none; }
+  </style>
+  <header>
+    <h1>Query receipt</h1>
+    <nav hidden aria-label="Choose excerpt">
+      <button id="prev" aria-label="Previous excerpt">←</button>
+      <span id="position" aria-live="polite"></span>
+      <button id="next" aria-label="Next excerpt">→</button>
+    </nav>
+  </header>
+  <p id="status" role="status">Waiting for a query receipt…</p>
+  <main hidden>
+    <span id="range"></span>
+    <pre id="quote" dir="auto" tabindex="0"></pre>
+    <footer hidden>
+      <button id="share">Use excerpt in next prompt</button>
+      <span id="notice" role="status"></span>
+    </footer>
+  </main>
+  <details hidden>
+    <summary>Receipt and source IDs</summary>
+    <p>Query receipt <code id="receipt"></code></p>
+    <p>Object <code id="object"></code></p>
+    <p>Receipt SHA-256 <code id="bundle"></code></p>
+    <p>Image SHA-256 <code id="pin"></code></p>
+    <p>State root <code id="root"></code></p>
+  </details>
+  <script type="module">/* view */</script>
+</html>
