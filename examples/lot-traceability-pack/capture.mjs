@@ -13,11 +13,31 @@ const root = path.resolve(here, '../..');
 const directory = process.argv[2]
   ? path.resolve(process.argv[2])
   : path.join(here, 'verification');
+// An optional separately installed published toolchain can capture one
+// backwards-compatible receipt without changing the six staging receipts.
+const published = process.argv[3] ? path.resolve(process.argv[3]) : null;
+const packageRoot = published
+  ? path.join(published, 'node_modules/@knolo')
+  : path.join(root, 'packages');
+if (published) {
+  for (const [name, version] of Object.entries({
+    cli: '6.2.11',
+    mcp: '0.2.4',
+    tools: '0.2.2',
+    core: '6.2.4',
+  })) {
+    const pkg = JSON.parse(
+      await readFile(path.join(packageRoot, name, 'package.json'), 'utf8')
+    );
+    assert.equal(pkg.version, version, `Expected @knolo/${name}@${version}`);
+  }
+}
 const temp = await mkdtemp(path.join(tmpdir(), 'knolo-lot-capture-'));
 const config = path.join(temp, 'mount.json');
-const cli = path.join(root, 'packages/cli/bin/knolo.mjs');
+const cli = path.join(packageRoot, 'cli/bin/knolo.mjs');
 let child;
 let lines;
+let closed;
 
 try {
   const report = JSON.parse(
@@ -44,13 +64,14 @@ try {
   );
   child = spawn(
     process.execPath,
-    [path.join(root, 'packages/mcp/bin/knolo-mcp.mjs'), '--config', config],
+    [path.join(packageRoot, 'mcp/bin/knolo-mcp.mjs'), '--config', config],
     {
       cwd: root,
       stdio: ['pipe', 'pipe', 'inherit'],
       signal: AbortSignal.timeout(60_000),
     }
   );
+  closed = new Promise((resolve) => child.once('close', resolve));
   const failed = new Promise((_, reject) => child.once('error', reject));
   lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   const reader = lines[Symbol.asyncIterator]();
@@ -92,7 +113,10 @@ try {
       result.hits.length < 8,
       'Search bound reached: refuse incomplete join'
     );
-    const bundle = path.join(directory, query + '.receipt.json');
+    const bundle = path.join(
+      directory,
+      query + (published ? '.cli-6.2.11' : '') + '.receipt.json'
+    );
     await rm(bundle, { force: true });
     execFileSync(
       process.execPath,
@@ -109,24 +133,49 @@ try {
       ],
       { cwd: root }
     );
+    if (published) {
+      const imagePath = path.join(directory, 'skills.v5');
+      function run(command) {
+        return JSON.parse(
+          execFileSync(
+            process.execPath,
+            [cli, 'receipt', command, bundle, '--pack', imagePath],
+            { cwd: root, encoding: 'utf8' }
+          )
+        );
+      }
+      const verified = run('verify');
+      const cited = run('cite');
+      assert.equal(verified.ok, true);
+      assert.equal(verified.redactedCaller, true);
+      assert.equal(verified.stateRoot, pin.stateRoot);
+      assert.equal(cited.pack.byteSha256, pin.sha256);
+      await writeFile(
+        path.join(directory, 'cli-6.2.11.review.json'),
+        JSON.stringify({ verify: verified, cite: cited }, null, 2) + '\n'
+      );
+    }
     return result.hits.map((hit) => hit.excerpt);
   }
-  console.log(
-    JSON.stringify(
-      [
-        await traceLot('LOTNOVA17', lookup),
-        await traceLot('LOTNOVA170', lookup),
-        await traceLot('LOTUNKNOWN99', lookup),
-      ],
-      null,
-      2
-    )
-  );
+  if (published) {
+    // Only the first lookup is needed to demonstrate the published challenge CLI.
+    await lookup('LOTNOVA17');
+  } else
+    console.log(
+      JSON.stringify(
+        [
+          await traceLot('LOTNOVA17', lookup),
+          await traceLot('LOTNOVA170', lookup),
+          await traceLot('LOTUNKNOWN99', lookup),
+        ],
+        null,
+        2
+      )
+    );
 } finally {
   lines?.close();
-  if (child && child.exitCode === null) {
+  if (child && child.exitCode === null && child.signalCode === null)
     child.kill();
-    await new Promise((resolve) => child.once('close', resolve));
-  }
+  await closed;
   await rm(temp, { recursive: true, force: true });
 }

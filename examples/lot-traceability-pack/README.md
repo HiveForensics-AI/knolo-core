@@ -100,3 +100,31 @@ A receipt is an integrity check. It does not mean a claim is proven.
 For a general walkthrough, see [pack sharing](../../docs/guides/pack-share-mount.md),
 [portable receipts](../../docs/guides/receipt-bundle.md) and
 [verified answers](../../docs/guides/verified-answer.md).
+
+## Compatibility with the challenge's published CLI 6.2.11
+
+The six complete staging receipts use a newer redacted-record digest format
+that CLI 6.2.11 predates. To demonstrate the published challenge workflow
+without discarding that stronger integrity metadata, this pack also includes
+one separate receipt, `verification/LOTNOVA17.cli-6.2.11.receipt.json`, and the
+actual verification/citation output `verification/cli-6.2.11.review.json`.
+It comes from the published MCP 0.2.4 and CLI 6.2.11, not from editing a newer
+receipt. Its verified query plan, authorization and returned byte ranges
+match the first staging receipt. The staging verifier also accepts it, and
+labels its older redaction `legacy-redacted`.
+
+To reproduce this specific receipt, install these exact published versions
+in a separate directory (including the dependencies so npm does not select
+the newer receipt format). Replace `/absolute/path/to/published-knolo` below
+with your chosen directory outside the checkout.
+
+```bash
+npm install --prefix /absolute/path/to/published-knolo --save-exact @knolo/cli@6.2.11 @knolo/mcp@0.2.4 @knolo/tools@0.2.2 @knolo/core@6.2.4
+node examples/lot-traceability-pack/capture.mjs examples/lot-traceability-pack/verification /absolute/path/to/published-knolo
+node /absolute/path/to/published-knolo/node_modules/@knolo/cli/bin/knolo.mjs receipt verify examples/lot-traceability-pack/verification/LOTNOVA17.cli-6.2.11.receipt.json --pack examples/lot-traceability-pack/verification/skills.v5
+node /absolute/path/to/published-knolo/node_modules/@knolo/cli/bin/knolo.mjs receipt cite examples/lot-traceability-pack/verification/LOTNOVA17.cli-6.2.11.receipt.json --pack examples/lot-traceability-pack/verification/skills.v5
+```
+
+This optional capture writes only the compatibility receipt and its review;
+it does not overwrite the six staging receipts. Package installation needs
+registry access, but the capture, verify and cite steps are local.

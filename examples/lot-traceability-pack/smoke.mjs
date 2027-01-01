@@ -38,6 +38,36 @@ test('committed portable artifacts replay without the MCP producer', () => {
   );
 });
 
+test('published CLI 6.2.11 receipt proves the same query as the newer staging receipt', async () => {
+  const bundle = path.join(pinDirectory, 'LOTNOVA17.cli-6.2.11.receipt.json');
+  const image = path.join(pinDirectory, 'skills.v5');
+  const cli = path.resolve(here, '../../packages/cli/bin/knolo.mjs');
+  function runReceipt(command) {
+    const result = spawnSync(
+      process.execPath,
+      [cli, 'receipt', command, bundle, '--pack', image],
+      { encoding: 'utf8' }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  }
+  const saved = JSON.parse(
+    await readFile(path.join(pinDirectory, 'cli-6.2.11.review.json'), 'utf8')
+  );
+  const verified = runReceipt('verify');
+  // Staging additionally identifies the security level of older redactions.
+  assert.equal(verified.verificationLevel, 'legacy-redacted');
+  delete verified.verificationLevel;
+  assert.deepEqual(verified, saved.verify);
+  assert.deepEqual(runReceipt('cite'), saved.cite);
+  const legacy = JSON.parse(await readFile(bundle, 'utf8')).receipt;
+  const modern = JSON.parse(
+    await readFile(path.join(pinDirectory, 'LOTNOVA17.receipt.json'), 'utf8')
+  ).receipt;
+  for (const key of ['queryResult', 'authorization', 'returned'])
+    assert.deepEqual(legacy[key], modern[key]);
+});
+
 test('fresh publisher builds identical image and produces independently replayed joins', async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), 'knolo-lot-smoke-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
