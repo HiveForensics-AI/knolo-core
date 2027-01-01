@@ -1,4 +1,5 @@
 import { evaluateCortexKar } from './kar.js';
+import { retrieveV4AsCore628 } from './retrieve.js';
 import { createCortexSession, type CortexSession } from './session.js';
 import {
   createCortexSnapshotCache,
@@ -84,9 +85,10 @@ export async function verifyCortexAnswer(input: {
     if ((trace.karEvaluations?.length ?? 0) > 0 && graph === undefined) {
       return { ok: false, code: 'CORTEX_KAR_UNBOUND', message: 'KAR references require the graph.' };
     }
+    const replayRound = createRoundReplay(session, trace.policy, retriever, queryEmbedding);
     const selected = new Map<string, { score: number; excerpt: string; sourceDigest: string; source?: string }>();
     for (const round of trace.rounds) {
-      const retrieved = await retrieveHits(session.mounted, trace.policy, round.query, retriever, queryEmbedding);
+      const retrieved = await replayRound(round);
       const ids = retrieved.hits.map((hit) => hit.id);
       if (ids.join('\u0001') !== round.lexicalHitIds.join('\u0001') || !sameReceipt(retrieved, round.queryReceipt)) {
         return { ok: false, code: 'CORTEX_RECEIPT_MISMATCH', message: `Retrieval round ${round.round} does not replay.` };
@@ -454,6 +456,41 @@ function snapshotQueryEmbedding(raw: unknown): Float32Array | undefined | null {
   } catch {
     return null;
   }
+}
+
+type TraceRound = CortexTraceV1['rounds'][number];
+
+/**
+ * A V4 round that does not replay is asked again in the order of core 6.2.8.
+ * One core wrote the whole trace, so the rounds before it have to replay in
+ * that order too.
+ */
+function createRoundReplay(
+  session: CortexSession,
+  policy: CortexTraceV1['policy'],
+  retriever: CortexSession['retriever'],
+  queryEmbedding: Float32Array | undefined
+): (round: TraceRound) => Promise<CortexRetrieval> {
+  const { pack } = session.mounted;
+  const rounds: TraceRound[] = [];
+  let asCore628 = false;
+  return async (round) => {
+    rounds.push(round);
+    if (!asCore628 || !pack) {
+      const retrieved = await retrieveHits(session.mounted, policy, round.query, retriever, queryEmbedding);
+      if (retriever || !pack || roundReplays(retrieved, round)) return retrieved;
+      asCore628 = rounds.every((item) =>
+        roundReplays(retrieveV4AsCore628(pack, policy, item.query, queryEmbedding), item)
+      );
+      if (!asCore628) return retrieved;
+    }
+    return retrieveV4AsCore628(pack, policy, round.query, queryEmbedding);
+  };
+}
+
+function roundReplays(retrieved: CortexRetrieval, round: TraceRound): boolean {
+  const ids = retrieved.hits.map((hit) => hit.id);
+  return sameStringList(ids, round.lexicalHitIds) && sameReceipt(retrieved, round.queryReceipt);
 }
 
 function sameStringList(left: readonly string[], right: readonly string[]): boolean {

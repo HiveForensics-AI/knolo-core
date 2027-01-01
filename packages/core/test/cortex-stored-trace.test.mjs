@@ -10,7 +10,12 @@ import {
   verifyCortexAnswer,
 } from '../dist/cortex/index.js';
 import { replayHashBeforeSortedPlans } from '../dist/cortex/replay_compat.js';
-import { mountPack, queryWithReceipt } from '../dist/index.js';
+import {
+  buildPack,
+  mountPack,
+  query,
+  queryWithReceipt,
+} from '../dist/index.js';
 
 const vectors = new URL('../../../conformance/cortex/v1/', import.meta.url);
 const stored = JSON.parse(
@@ -23,6 +28,10 @@ const { trace } = stored;
 function withReplayHash(source, replayHash) {
   const result = structuredClone(source);
   result.rounds[0].queryReceipt.replayHash = replayHash;
+  return withTraceRoot(result);
+}
+
+function withTraceRoot(result) {
   result.receipt.traceRoot = cortexTraceRoot({
     ...result,
     selectedIds: result.selectedEvidence.map((item) => item.id),
@@ -39,6 +48,88 @@ test('a V4 trace written by core 6.2.6 still verifies', async () => {
     result: trace,
   });
   assert.deepEqual(verified, { ok: true, ...trace.receipt });
+});
+
+function writtenBy(version) {
+  const file = new URL(
+    `fixtures/cortex-trace-core-${version}.json`,
+    import.meta.url
+  );
+  const { image, trace } = JSON.parse(readFileSync(file, 'utf8'));
+  return { image: new Uint8Array(Buffer.from(image, 'base64')), trace };
+}
+
+for (const version of ['6.2.7', '6.2.8']) {
+  test(`a V4 trace written by core ${version} still verifies`, async () => {
+    const { image, trace } = writtenBy(version);
+    const verified = await verifyCortexAnswer({
+      image,
+      question: trace.question,
+      result: trace,
+    });
+    assert.deepEqual(verified, { ok: true, ...trace.receipt });
+  });
+}
+
+test('the rounds of a V4 trace must all replay in the order of one core', async () => {
+  const { image, trace } = writtenBy('6.2.8');
+  const session = await createCortexSession({
+    image,
+    policy: trace.policy,
+    model: {
+      planQuestion: () => ({
+        subquestions: trace.rounds.map((round) => round.query),
+      }),
+    },
+  });
+  const current = await askCortex(session, {
+    question: trace.question,
+    mode: trace.mode,
+  });
+  assert.equal(current.rounds.length, 2);
+  for (const [first, second] of [
+    [current, trace],
+    [trace, current],
+  ]) {
+    const result = structuredClone(first);
+    result.rounds[1] = structuredClone(second.rounds[1]);
+    const verified = await verifyCortexAnswer({
+      image,
+      question: trace.question,
+      result: withTraceRoot(result),
+    });
+    assert.deepEqual(verified, {
+      ok: false,
+      code: 'CORTEX_RECEIPT_MISMATCH',
+      message: 'Retrieval round 2 does not replay.',
+    });
+  }
+});
+
+test('sentences with a final period rank as in core 6.2.7', async () => {
+  const pack = await mountPack({
+    src: await buildPack([
+      { id: 'a', text: 'Legal starts the refund request by email.' },
+      {
+        id: 'b',
+        text: 'The on-call engineer reviews the refund review for each order.',
+      },
+      { id: 'c', text: 'The team lead checks the refund before noon.' },
+      {
+        id: 'd',
+        text: 'The on-call engineer checks the refund request on Monday.',
+      },
+    ]),
+  });
+  // Cortex asks without expansion.
+  const hits = query(pack, 'refund review', {
+    topK: 2,
+    queryExpansion: { enabled: false },
+  });
+  assert.deepEqual(
+    hits.map((hit) => hit.source),
+    ['b', 'a']
+  );
 });
 
 test('a V4 replay hash passes only in the two released forms', async () => {
