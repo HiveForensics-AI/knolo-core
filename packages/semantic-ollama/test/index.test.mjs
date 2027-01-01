@@ -178,3 +178,47 @@ test('rejects malformed vectors and non-fallback modern errors', async () => {
     errorRestore();
   }
 });
+
+test('rejects timeouts that setTimeout would shorten to 1 ms', () => {
+  for (const timeoutMs of [Infinity, 2 ** 31, NaN, 0, 0.5, -1, '1000']) {
+    assert.throws(
+      () => new OllamaEmbeddingProvider({ timeoutMs }),
+      /timeoutMs must be a number from 1 to 2147483647/,
+      String(timeoutMs)
+    );
+  }
+  assert.equal(new OllamaEmbeddingProvider().timeoutMs, 30_000);
+  assert.equal(
+    new OllamaEmbeddingProvider({ timeoutMs: 1500.5 }).timeoutMs,
+    1500.5
+  );
+  assert.equal(
+    new OllamaEmbeddingProvider({ timeoutMs: 2_147_483_647 }).timeoutMs,
+    2_147_483_647
+  );
+});
+
+test('keeps a long timeout long instead of aborting after 1 ms', async () => {
+  const restore = withFetch(
+    (url, init) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(
+          () => resolve(jsonResponse({ embeddings: [[0.25, 0.5]] })),
+          25
+        );
+        init.signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(new Error('aborted'));
+        });
+      })
+  );
+  try {
+    const provider = new OllamaEmbeddingProvider({ timeoutMs: 2_147_483_647 });
+    assert.deepEqual(
+      Array.from(await provider.embedQuery('slow')),
+      [0.25, 0.5]
+    );
+  } finally {
+    restore();
+  }
+});

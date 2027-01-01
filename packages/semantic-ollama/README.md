@@ -23,7 +23,10 @@ batch as one request with an array of inputs. It validates the response count
 and keeps every vector in a consistent dimension. Set `api: 'embeddings'` to
 force the deprecated endpoint, or leave the default `api: 'auto'` to fall back
 to `/api/embeddings` only when an older server reports that `/api/embed` is not
-available. Semantic reranking is optional; Knolo’s default path remains local,
+available. `timeoutMs` defaults to 30000 and must be a number from 1 to
+2147483647; values outside that range are rejected because Node timers shorten
+them to 1 ms and abort requests immediately. Semantic reranking is optional;
+Knolo’s default path remains local,
 lexical, and deterministic. V5 Knowledge Image verification and migration are
 provided by [`@knolo/core`](https://www.npmjs.com/package/@knolo/core).
 

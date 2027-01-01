@@ -26,7 +26,7 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
       /\/$/u,
       ''
     );
-    this.timeoutMs = opts.timeoutMs ?? 30_000;
+    this.timeoutMs = validateTimeoutMs(opts.timeoutMs ?? 30_000);
     this.batchSize = validatePositiveInteger(opts.batchSize ?? 32, 'batchSize');
     this.dimensions =
       opts.dimensions === undefined
@@ -206,6 +206,18 @@ export type { OllamaCegProposalRequest } from './ceg-producer.js';
 function validatePositiveInteger(value: number, name: string): number {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`Ollama ${name} must be a positive safe integer.`);
+  }
+  return value;
+}
+
+/** Largest delay Node's setTimeout honors; larger values fire after 1 ms. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function validateTimeoutMs(value: number): number {
+  if (typeof value !== 'number' || !(value >= 1 && value <= MAX_TIMEOUT_MS)) {
+    throw new Error(
+      `Ollama timeoutMs must be a number from 1 to ${MAX_TIMEOUT_MS}.`
+    );
   }
   return value;
 }
