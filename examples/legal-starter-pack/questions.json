@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "pack": "examples/legal-starter-pack",
+  "disclaimer": "Fictional sample questions for Northbridge Sample Law LLP orientation only. Not legal advice.",
+  "questions": [
+    {
+      "id": "retention-closed-matters",
+      "question": "How long do we keep closed matter files?",
+      "query": "closed matter files retained seven years",
+      "expectedAction": "cite",
+      "expectedSource": "skills/document-retention/SKILL.md",
+      "expectedPhrase": "seven years"
+    },
+    {
+      "id": "conflict-check-owner",
+      "question": "Who runs a conflict check before opening a matter?",
+      "query": "conflict check before opening matter clearance officer",
+      "expectedAction": "cite",
+      "expectedSource": "skills/conflict-checks/SKILL.md",
+      "expectedPhrase": "Conflicts and Intake Clearance Officer"
+    },
+    {
+      "id": "intake-pre-engagement-uploads",
+      "question": "Can a prospective client upload confidential documents before an engagement letter is countersigned?",
+      "query": "prospective client confidential documents countersigned engagement letter",
+      "expectedAction": "cite",
+      "expectedSource": "skills/client-intake/SKILL.md",
+      "expectedPhrase": "countersigned engagement letter"
+    },
+    {
+      "id": "confidentiality-external-ai",
+      "question": "Are unapproved external generative AI tools permitted for privileged client records?",
+      "query": "privileged client records unapproved external generative",
+      "expectedAction": "cite",
+      "expectedSource": "skills/confidentiality/SKILL.md",
+      "expectedPhrase": "unapproved external generative AI endpoints"
+    },
+    {
+      "id": "client-inquiry-acknowledgment",
+      "question": "How quickly must active client inquiries be acknowledged?",
+      "query": "acknowledge active client inquiries business day",
+      "expectedAction": "cite",
+      "expectedSource": "skills/client-communications/SKILL.md",
+      "expectedPhrase": "one business day"
+    },
+    {
+      "id": "abstain-maritime-salvage-financing",
+      "question": "Does the firm offer contingency fee financing for maritime salvage arbitrations?",
+      "query": "maritime salvage arbitration contingency financing",
+      "expectedAction": "abstain",
+      "expectedSource": null,
+      "expectedPhrase": null
+    }
+  ]
+}

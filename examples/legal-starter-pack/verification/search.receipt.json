@@ -1,0 +1,116 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "d35dbc022f692c9a9f13fce0f2cd5ad68d7e2d78c345dffcbb89735ddce828dd",
+    "stateRoot": "sha256-a30997ec184bd431dda8b7e94f8739dd5e1024e7f1a907dee3fc07d1ac629963"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_4d6d66d224dd427ab5d4b6bf",
+    "createdAt": "2027-01-01T10:57:55.064Z",
+    "imageId": "skills",
+    "byteSha256": "d35dbc022f692c9a9f13fce0f2cd5ad68d7e2d78c345dffcbb89735ddce828dd",
+    "stateRoot": "sha256-a30997ec184bd431dda8b7e94f8739dd5e1024e7f1a907dee3fc07d1ac629963",
+    "query": "closed matter files retained seven years",
+    "match": "all",
+    "hitCount": 1,
+    "durationMs": 19,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-a30997ec184bd431dda8b7e94f8739dd5e1024e7f1a907dee3fc07d1ac629963",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "closed",
+              "phrase": false
+            },
+            {
+              "text": "matter",
+              "phrase": false
+            },
+            {
+              "text": "files",
+              "phrase": false
+            },
+            {
+              "text": "retained",
+              "phrase": false
+            },
+            {
+              "text": "seven",
+              "phrase": false
+            },
+            {
+              "text": "years",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-fe8af627b84d38372396740ef2fa48f8b8e6a0855fe270cdabcaefb5275d9824",
+      "hits": [
+        {
+          "objectId": "sha256-bd7c212e783502db178e98bda3163594ff2da16ec125c2ecaf5a777ca392f6f6",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-bf83160c384868f8b84c064cfb43b6e56aa21b3a599d362624f6496eec3250e2"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-a30997ec184bd431dda8b7e94f8739dd5e1024e7f1a907dee3fc07d1ac629963",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-fe8af627b84d38372396740ef2fa48f8b8e6a0855fe270cdabcaefb5275d9824",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-bd7c212e783502db178e98bda3163594ff2da16ec125c2ecaf5a777ca392f6f6",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-ce60763f965ff5fb0198a0e1fab765e8650a200f26dede690008f606a45576dc"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-bd7c212e783502db178e98bda3163594ff2da16ec125c2ecaf5a777ca392f6f6",
+        "start": 0,
+        "end": 972
+      }
+    ]
+  }
+}
