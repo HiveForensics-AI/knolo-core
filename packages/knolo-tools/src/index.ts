@@ -420,7 +420,11 @@ export class KnoloOpenClawService {
   ): Promise<KnoloSearchResult> {
     const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
     const limit = normalizeLimit(request.limit, this.#config.maxHits);
-    const mounts = this.selectMounts(request.imageIds, caller);
+    const { agentId, runId, sessionId } = caller ?? {};
+    const searchCaller: KnoloCaller = { agentId };
+    if (runId !== undefined) searchCaller.runId = runId;
+    if (sessionId !== undefined) searchCaller.sessionId = sessionId;
+    const mounts = this.selectMounts(request.imageIds, searchCaller);
     const hits: KnoloSearchHit[] = [];
     const receipts: KnoloSearchResult['receipts'] = [];
 
@@ -493,7 +497,7 @@ export class KnoloOpenClawService {
           imageId: mount.config.id,
           byteSha256: mount.byteSha256,
           stateRoot: mount.image.stateRoot,
-          caller,
+          caller: searchCaller,
           query,
           match,
           hitCount,

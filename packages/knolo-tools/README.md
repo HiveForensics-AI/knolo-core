@@ -33,9 +33,14 @@ mode instead of choosing again. `match` on the result and the receipt is
 the number of allowed hits, and `durationMs`, the time spent in the query
 and the policy check. Verify checks `hitCount` against that result and does
 not replay the clock. Receipts written before those fields still verify.
-`caller.agentId` is the identity the host passed in. Tool arguments cannot
-set it. EQL plans with no `textQuery` stay substring matches in object id
-order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
+EQL plans with no `textQuery` stay substring matches in object id order.
+The stopword list is `KNOLO_SEARCH_STOPWORDS`.
+
+`search` reads the host's `caller.agentId`, `runId`, and `sessionId` once at
+entry, including values supplied by class getters. Mount selection and all
+receipts for that search use the same IDs, even if the host reuses the caller
+object. Receipts omit `runId` and `sessionId` when undefined. Tool arguments
+cannot set the caller identity.
 
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
