@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import {
   checkKnowledgePublishV5,
@@ -214,4 +215,49 @@ test('the publish check scans BOM-prefixed text for secrets without TextDecoder'
   } finally {
     globalThis.TextDecoder = NativeDecoder;
   }
+});
+
+// The modules read the native codecs while they load, so this needs a process.
+function runCoreWithout(missing) {
+  const script = `
+    for (const name of ${JSON.stringify(missing)}) delete globalThis[name];
+    const core = await import(${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)});
+    const text = 'Die Pumpe läuft. 펌프 🚀';
+    const bytes = await core.buildPack([{ id: 'pump', heading: 'Überschrift', text }]);
+    const pack = await core.mountPack({ src: bytes });
+    const { image } = await core.migrateV4ToV5(bytes);
+    const log = core.serializeClaimGraphLog(core.createGraphLog('host'));
+    // CBOR text strings: plain, with a byte order mark, and three malformed ones.
+    const strings = ['c3bc', 'efbbbf61', 'c3', 'c0af', 'eda080'].map((hex) => {
+      const raw = hex.match(/../g).map((byte) => parseInt(byte, 16));
+      try {
+        return core.decodeCanonicalCbor(Uint8Array.of(0x60 + raw.length, ...raw));
+      } catch {
+        return null;
+      }
+    });
+    console.log(JSON.stringify({
+      digest: core.digestDomain('test', bytes),
+      hits: core.query(pack, 'pumpe').map((hit) => hit.text),
+      v5: core.queryKnowledgeImageV5(image, 'FROM chunk SEARCH "pumpe"').hits.length,
+      log: core.deserializeClaimGraphLog(log),
+      strings,
+    }));
+  `;
+  const child = spawnSync(
+    process.execPath,
+    ['--input-type=module', '--eval', script],
+    { encoding: 'utf8' }
+  );
+  assert.equal(child.status, 0, child.stderr);
+  return JSON.parse(child.stdout);
+}
+
+test('core loads and gives the same results without TextDecoder and TextEncoder', () => {
+  const native = runCoreWithout([]);
+  assert.deepEqual(native.hits, ['Die Pumpe läuft. 펌프 🚀']);
+  assert.equal(native.v5, 1);
+  assert.deepEqual(native.strings, ['ü', '\uFEFFa', null, null, null]);
+  assert.deepEqual(runCoreWithout(['TextDecoder']), native);
+  assert.deepEqual(runCoreWithout(['TextDecoder', 'TextEncoder']), native);
 });

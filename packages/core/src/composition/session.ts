@@ -5,6 +5,7 @@ import { evaluateKnowledgeQueryPolicyV5 } from '../knowledge_policy_v5.js';
 import { queryKnowledgeImageV5, type KnowledgeQueryHitV1 } from '../knowledge_query_v5.js';
 import { mountPackFromBuffer } from '../pack.runtime.js';
 import { query, type Hit } from '../query.js';
+import { getStrictTextDecoder } from '../utils/utf8.js';
 import { CompositionError } from './errors.js';
 import {
   parseCompositionRecord,
@@ -579,7 +580,7 @@ function bytesOf(material: MemberMaterial | undefined): Uint8Array | undefined {
 
 function parseGraph(bytes: Uint8Array, path: string): unknown {
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return JSON.parse(getStrictTextDecoder().decode(bytes));
   } catch (error) {
     throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR sidecar is not valid UTF-8 JSON.', path, error);
   }

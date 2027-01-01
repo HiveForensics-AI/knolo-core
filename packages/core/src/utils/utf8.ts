@@ -189,6 +189,34 @@ export function getTextDecoder(): TextDecoderLike {
   }
 }
 
+/** Like getTextDecoder(), but malformed bytes throw instead of becoming U+FFFD. */
+export function getStrictTextDecoder(ignoreBOM = false): TextDecoderLike {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM });
+  } catch {
+    // Some React Native polyfills have a TextDecoder that rejects `fatal`.
+    const decoder = getTextDecoder();
+    const encoder = getTextEncoder();
+    return {
+      decode: (bytes: Uint8Array) => {
+        // The leading "a" stops the decoder from dropping a byte order mark.
+        const prefixed = new Uint8Array(bytes.length + 1);
+        prefixed[0] = 0x61;
+        prefixed.set(bytes, 1);
+        const text = decoder.decode(prefixed);
+        const encoded = encoder.encode(text);
+        if (
+          encoded.length !== prefixed.length ||
+          encoded.some((byte, i) => byte !== prefixed[i])
+        ) {
+          throw new TypeError('The encoded data was not valid UTF-8.');
+        }
+        return text.slice(!ignoreBOM && text[1] === '\uFEFF' ? 2 : 1);
+      },
+    };
+  }
+}
+
 export function getTextEncoder(): TextEncoderLike {
   try {
     // eslint-disable-next-line no-new

@@ -4,6 +4,7 @@ import {
   type KarSession,
 } from '../experimental/kar/session.js';
 import { KarError } from '../experimental/kar/types.js';
+import { getStrictTextDecoder } from '../utils/utf8.js';
 import { CortexError } from './errors.js';
 import { resolveCortexPolicy } from './policy.js';
 import {
@@ -349,7 +350,7 @@ function parseGraph(graph: unknown): unknown {
 
 function decodeGraphBytes(bytes: Uint8Array): string {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return getStrictTextDecoder().decode(bytes);
   } catch (error) {
     throw new CortexError(
       'CORTEX_KAR_UNBOUND',
