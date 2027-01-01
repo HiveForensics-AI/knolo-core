@@ -14,6 +14,7 @@ import { rankBM25L } from "./rank.js";
 import type { Pack } from "./pack.js";
 import { minCoverSpan, proximityMultiplier } from "./quality/proximity.js";
 import { diversifyAndDedupe } from "./quality/diversify.js";
+import { jaccard5 } from "./quality/similarity.js";
 import { decodeScaleF16, quantizeEmbeddingInt8L2Norm } from "./semantic.js";
 import { expandQueryWithGraph } from "./graph/query_expand.js";
 import type { RetrievalEvidence, SemanticSidecar } from "./semantic/types.js";
@@ -770,8 +771,17 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     };
   });
 
-  const finalHits = diversifyAndDedupe(pool, { k: topK });
+  const trimTexts = (opts as QueryOptions & { __trimTexts?: boolean }).__trimTexts;
+  const finalHits = diversifyAndDedupe(pool, { k: topK, ...(trimTexts ? { sim: trimmedTextSimilarity } : {}) });
   return finalHits;
+}
+
+/**
+ * Text similarity of core 6.2.8, which left out the outer spaces and the final
+ * period of a text. Only the check of a stored trace asks for it.
+ */
+function trimmedTextSimilarity(a: { text: string }, b: { text: string }): number {
+  return jaccard5(normalize(a.text).trim(), normalize(b.text).trim());
 }
 
 export function lexConfidence(hits: Array<{ score: number }>): number {

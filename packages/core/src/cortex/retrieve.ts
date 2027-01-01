@@ -1,3 +1,4 @@
+import type { ReceiptOptions } from '../receipt.js';
 import { digest } from '../experimental/kar/canonicalize.js';
 import { isKnowledgeImageV5, mountKnowledgeImageV5, type KnowledgeImageV5, type KnowledgeObjectV1 } from '../knowledge_image_v5.js';
 import { queryKnowledgeImageV5 } from '../knowledge_query_v5.js';
@@ -247,6 +248,39 @@ async function retrieveHost(
     hits,
     normalizedQuery,
     receipt: { kind: 'host-retriever', retrieverRoot, normalizedQuery },
+  };
+}
+
+/**
+ * A V4 round in the order of core 6.2.8, which left the final period of a text
+ * out when it compared hits. Stored traces of that version must still verify.
+ */
+export function retrieveV4AsCore628(
+  pack: Pack,
+  policy: CortexPolicyV1,
+  query: string,
+  queryEmbedding?: Float32Array,
+): CortexRetrieval {
+  const topK = policy.maxCandidatesPerRound;
+  const { hits, receipt } = queryWithReceipt(pack, query, {
+    topK,
+    queryExpansion: { enabled: false },
+    semantic: policy.allowSemanticRerank && queryEmbedding
+      ? { enabled: true, force: true, queryEmbedding, topN: topK }
+      : { enabled: false },
+    __trimTexts: true,
+  } as ReceiptOptions);
+  const normalizedQuery = normalizeCortexQuery(query);
+  return {
+    hits: hits.map((hit) => hitFromBlock(pack, hit.blockId, hit.score)),
+    normalizedQuery,
+    receipt: {
+      kind: 'v4-receipt',
+      replayHash: receipt.replayHash,
+      packDigest: receipt.packDigest,
+      normalizedQuery,
+    },
+    v4Receipt: receipt,
   };
 }
 
