@@ -155,12 +155,68 @@ test('Markdown citations keep shell comments with their fenced example', async (
   );
 });
 
-function markdownRanges(lines) {
-  return sliceText(lines.join('\n'), true).map(({ startLine, endLine }) => [
+function markdownRanges(lines, mode = true) {
+  return sliceText(lines.join('\n'), mode).map(({ startLine, endLine }) => [
     startLine,
     endLine,
   ]);
 }
+
+test('MDX comments keep example fences from hiding the next heading', () => {
+  const lines = [
+    '# Install',
+    '  { /* Retired example',
+    '',
+    '```sh',
+    '## Draft',
+    '  */ }',
+    '## Usage',
+    'Run the example.',
+  ];
+  for (const eol of ['\n', '\r\n', '\r']) {
+    assert.deepEqual(sliceText(lines.join(eol), 'mdx'), [
+      { startLine: 1, endLine: 6, text: lines.slice(0, 6).join('\n') },
+      { startLine: 7, endLine: 8, text: lines.slice(6).join('\n') },
+    ]);
+  }
+});
+
+test('MDX comment markers in code and single-line comments do not mask headings', () => {
+  const lines = [
+    '~~~mdx',
+    '{/*',
+    '~~~',
+    '## First',
+    '{/* Inline note */}',
+    '## Second',
+    '{/*',
+    '## Draft',
+    '*/}',
+  ];
+  assert.deepEqual(markdownRanges(lines, 'mdx'), [
+    [1, 3],
+    [4, 5],
+    [6, 9],
+  ]);
+});
+
+test('MDX comments span 80-line windows without resetting the line count', () => {
+  const lines = ['{/*', ...Array(80).fill('## Draft'), '*/}', '## Next'];
+  assert.deepEqual(markdownRanges(lines, 'mdx'), [
+    [1, 80],
+    [81, 82],
+    [83, 83],
+  ]);
+});
+
+test('MDX unfinished comments leave later headings visible', () => {
+  const lines = ['# Notes', '{/*', '## First', '{/*', '## Second'];
+  assert.deepEqual(markdownRanges(lines, 'mdx'), [
+    [1, 2],
+    [3, 4],
+    [5, 5],
+  ]);
+});
 
 test('Markdown fences close only on a matching run with optional whitespace', () => {
   for (const marker of ['`', '~']) {

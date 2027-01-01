@@ -2797,6 +2797,78 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
   }
 });
 
+async function assertJsxCommentCitations(t, name, ranges) {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  const lines = [
+    '# Routes',
+    'Board at Quartz.',
+    '{/*',
+    '## Winter draft',
+    '*/}',
+    'Change at Amber.',
+    '## Tickets',
+    'Pay at the kiosk.',
+  ];
+  await mkdir(docs);
+  await writeFile(path.join(docs, name), lines.join('\n'));
+  const config = defaultBoxConfig({ GROK_HOME: home }, home);
+  config.scopes.files.roots = [docs];
+  await buildBox(config);
+  const image = mountKnowledgeImageV5(
+    await readFile(path.join(config.output, 'files.v5'))
+  );
+  const chunks = image.objects
+    .map(({ meta, bytes }) => ({
+      locator: meta.locator,
+      text: Buffer.from(bytes).toString('utf8'),
+    }))
+    .sort((a, b) => a.locator.localeCompare(b.locator));
+  assert.deepEqual(
+    chunks,
+    ranges.map(([start, end]) => {
+      const locator = `lines ${start}-${end}`;
+      const body = lines.slice(start - 1, end).join('\n');
+      return {
+        locator,
+        text: `source: docs/${name}\nlocator: ${locator}\n\n${body}`,
+      };
+    })
+  );
+  return config.output;
+}
+
+test('MDX citations ignore headings inside JSX comments', async (t) => {
+  const output = await assertJsxCommentCitations(t, 'routes.mdx', [
+    [1, 6],
+    [7, 8],
+  ]);
+  const service = await openService(output);
+  const { hits } = await service.search(
+    { query: 'Quartz Amber', imageIds: ['files'], limit: 4 },
+    { agentId: 'box', sessionId: 'route-check' }
+  );
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].match, 'all');
+  assert.match(hits[0].excerpt, /locator: lines 1-6\n/);
+});
+
+test('MDX citations recognize mixed-case file extensions', async (t) => {
+  await assertJsxCommentCitations(t, 'routes.MdX', [
+    [1, 6],
+    [7, 8],
+  ]);
+});
+
+test('Markdown citations treat JSX comment delimiters as ordinary text', async (t) => {
+  await assertJsxCommentCitations(t, 'routes.md', [
+    [1, 3],
+    [4, 6],
+    [7, 8],
+  ]);
+});
+
 test('an intra-root file symlink and overlapping roots index a file once', async () => {
   const home = await tempHome();
   try {
