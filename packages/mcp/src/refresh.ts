@@ -55,15 +55,13 @@ export async function createImageRefresh(options: {
     const configBefore = await tryStampFile(options.configPath);
     const config = await options.loadConfig();
     const next = knoloPluginConfig(config);
+    // Reload every runtime limit and the audit directory from the new
+    // config. maxHits is the documented exception: it stays at the value
+    // from process start, alongside the startup agent/session identity.
     const reloaded = {
-      ...options.pluginConfig,
-      mounts: next.mounts,
+      ...next,
+      maxHits: options.pluginConfig.maxHits,
     };
-    if (next.grokHome === undefined) {
-      delete reloaded.grokHome;
-    } else {
-      reloaded.grokHome = next.grokHome;
-    }
     const policyFiles = policyPaths(config);
     const graphFiles = karPaths(config, options.agentId);
     const policiesBefore = await tryStampFiles(policyFiles);
