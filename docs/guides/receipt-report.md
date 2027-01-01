@@ -21,8 +21,11 @@ sources and spans, pack pin, and verification result. Summary counts cover
 verified, failed, and redacted receipts.
 
 `--redact` on the export omits caller identity. The report follows that
-choice. It also omits absolute paths, tokens, and environment details.
-The query text stays, because the plan is part of the proof.
+choice and shows the verification level: `record-digest` when the remaining
+fields still match the record digest, or `legacy-redacted` when an older
+redacted bundle has no digest check. It also omits absolute paths, tokens,
+and environment details. The query text stays, because the plan is part of
+the proof.
 
 `--previous` adds a changes section: receipts added since the earlier
 export, and pack pin changes. `--audit-dir` adds the journal verify result.

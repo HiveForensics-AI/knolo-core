@@ -45,8 +45,8 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
-       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--strict]
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>] [--strict]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> --answer <file> [--receipt <bundle.json>] [--cortex-answer <file>] [--journal-seq <n>] [--out <file>]
        knolo receipt cite --verify-answer <verified-answer.json> --answer <file> --pack <image | publisher/slug@version> [--receipt <bundle.json>]
        knolo receipt journal verify|migrate|prune|checkpoint [--audit-dir <dir> | --config <knolo-mcp.json>]
@@ -61,7 +61,7 @@ With --answer, cite writes knolo-verified-answer-v2, which also covers the answe
 A publisher/slug@version pack is read from knolo.lock.json, including history, and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven.
---redact omits the caller. It does not remove the query text.
+--redact omits the caller. New receipts keep a salted caller commitment and the record digest. Legacy redacted bundles are marked legacy-redacted. --strict rejects those legacy bundles. It does not remove the query text.
 Evidence verify checks the record digest and the image pins. It does not replay the tool.`;
 }
 
@@ -382,7 +382,9 @@ async function verifyBundle(args, options) {
     homeDir,
     core,
   });
-  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes, {
+    strict: Boolean(flags.strict),
+  });
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
 }
@@ -406,6 +408,7 @@ async function citeBundle(args, options) {
     cwd,
     homeDir,
     core,
+    strict: Boolean(flags.strict),
   });
   if (!flags.answer && !flags.answerText) {
     const reference = loaded.bundle?.pack?.reference;
@@ -566,7 +569,11 @@ async function verifyAnswerRecord(flags, options) {
   return { ok: true, version: ANSWER_VERSION_V2 };
 }
 
-async function loadAndVerifyBundle(bundlePath, pack, { cwd, homeDir, core }) {
+async function loadAndVerifyBundle(
+  bundlePath,
+  pack,
+  { cwd, homeDir, core, strict }
+) {
   const absolute = path.resolve(cwd, bundlePath);
   let raw;
   try {
@@ -589,7 +596,7 @@ async function loadAndVerifyBundle(bundlePath, pack, { cwd, homeDir, core }) {
     core,
   });
   try {
-    core.verifyKnoloReceiptBundleV1(bundle, bytes);
+    core.verifyKnoloReceiptBundleV1(bundle, bytes, { strict: Boolean(strict) });
   } catch (error) {
     throw new Error(`${messageOf(error)} Nothing was written.`);
   }
@@ -794,7 +801,11 @@ function resolvePrincipal(receipt, flags) {
 function redactReceipt(receipt) {
   const copy = { ...receipt };
   delete copy.caller;
-  delete copy.recordDigest;
+  if (copy.callerCommitment) {
+    delete copy.callerSalt;
+  } else {
+    delete copy.recordDigest;
+  }
   return copy;
 }
 
@@ -942,11 +953,15 @@ function overwriteError(filePath) {
 
 function parseFlags(args) {
   const positional = [];
-  const flags = { redact: false, all: false, receipts: [] };
+  const flags = { redact: false, all: false, strict: false, receipts: [] };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--redact') {
       flags.redact = true;
+      continue;
+    }
+    if (arg === '--strict') {
+      flags.strict = true;
       continue;
     }
     if (arg === '--all') {

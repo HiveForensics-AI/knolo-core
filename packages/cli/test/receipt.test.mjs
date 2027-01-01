@@ -111,6 +111,37 @@ function queryReceipt(image) {
   };
 }
 
+function commitReceipt(receipt, salt, digestOf) {
+  const callerCommitment = core.commitReceiptCallerField(receipt.caller, salt);
+  const body = {
+    ...receipt,
+    callerSalt: salt,
+    callerCommitment,
+  };
+  delete body.recordDigest;
+  const digestBody = { ...body };
+  delete digestBody.caller;
+  delete digestBody.callerSalt;
+  return {
+    ...body,
+    recordDigest: digestOf(digestBody),
+  };
+}
+
+function committedQueryReceipt(image) {
+  return commitReceipt(queryReceipt(image), '22'.repeat(32), (digestBody) =>
+    core.digestDomain('openclaw-query-receipt', core.canonicalCbor(digestBody))
+  );
+}
+
+function committedEvidenceReceipt(image) {
+  return commitReceipt(evidenceReceipt(image), '44'.repeat(32), (digestBody) =>
+    createHash('sha256')
+      .update(JSON.stringify(stable(digestBody)))
+      .digest('hex')
+  );
+}
+
 function evidenceReceipt(image) {
   const body = {
     version: 'knolo-mcp-evidence-receipt-v1',
@@ -465,7 +496,7 @@ test('export reads a policy and config saved with a UTF-8 byte order mark', asyn
   }
 });
 
-test('redacted export drops the caller and still verifies', async () => {
+test('legacy redacted export drops the caller and still verifies', async () => {
   const { cwd, home } = await layout();
   try {
     const image = imageWith();
@@ -507,6 +538,234 @@ test('redacted export drops the caller and still verifies', async () => {
     );
     assert.equal(report.redactedCaller, true);
     assert.equal(report.decision, 'allow');
+    assert.equal(report.verificationLevel, 'legacy-redacted');
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('committed redacted export keeps a digest that fails when a remaining field changes', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = committedQueryReceipt(image);
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    await runReceiptCli(
+      [
+        'export',
+        receipt.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--redact',
+        '--out',
+        'redacted.receipt.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    const bundle = JSON.parse(
+      await readFile(path.join(cwd, 'redacted.receipt.json'), 'utf8')
+    );
+    assert.equal(bundle.receipt.caller, undefined);
+    assert.equal(bundle.receipt.callerSalt, undefined);
+    assert.equal(typeof bundle.receipt.callerCommitment, 'string');
+    assert.equal(typeof bundle.receipt.recordDigest, 'string');
+    const report = await runReceiptCli(
+      ['verify', 'redacted.receipt.json', '--pack', 'skills.v5'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(report.verificationLevel, 'record-digest');
+    const original = structuredClone(bundle);
+    for (const mutate of [
+      (copy) => {
+        copy.receipt.durationMs = 99;
+      },
+      (copy) => {
+        copy.receipt.callerCommitment = `sha256-${'00'.repeat(32)}`;
+      },
+      (copy) => {
+        copy.receipt.recordDigest = `sha256-${'11'.repeat(32)}`;
+      },
+    ]) {
+      const tampered = structuredClone(original);
+      mutate(tampered);
+      await writeFile(
+        path.join(cwd, 'redacted.receipt.json'),
+        `${JSON.stringify(tampered)}\n`
+      );
+      await assert.rejects(
+        () =>
+          runReceiptCli(
+            ['verify', 'redacted.receipt.json', '--pack', 'skills.v5'],
+            { core, cwd, homeDir: home, print: () => {} }
+          ),
+        /record digest mismatch|caller commitment mismatch/
+      );
+      const cite = spawnSync(
+        process.execPath,
+        [
+          cliPath,
+          'receipt',
+          'cite',
+          'redacted.receipt.json',
+          '--pack',
+          'skills.v5',
+        ],
+        { cwd, encoding: 'utf8' }
+      );
+      assert.notEqual(cite.status, 0, cite.stdout);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('committed evidence redaction keeps a digest that cite and verify reject when changed', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = committedEvidenceReceipt(image);
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    await runReceiptCli(
+      [
+        'export',
+        receipt.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--principal',
+        'box:reader',
+        '--redact',
+        '--out',
+        'redacted.evidence.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    const bundle = JSON.parse(
+      await readFile(path.join(cwd, 'redacted.evidence.json'), 'utf8')
+    );
+    assert.equal(bundle.receipt.caller, undefined);
+    assert.equal(bundle.receipt.callerSalt, undefined);
+    assert.equal(typeof bundle.receipt.callerCommitment, 'string');
+    assert.equal(typeof bundle.receipt.recordDigest, 'string');
+    const report = await runReceiptCli(
+      ['verify', 'redacted.evidence.json', '--pack', 'skills.v5'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(report.verificationLevel, 'record-digest');
+    const original = structuredClone(bundle);
+    for (const mutate of [
+      (copy) => {
+        copy.receipt.createdAt = '2026-12-02T00:00:00.000Z';
+      },
+      (copy) => {
+        copy.receipt.callerCommitment = `sha256-${'00'.repeat(32)}`;
+      },
+      (copy) => {
+        copy.receipt.recordDigest = '11'.repeat(32);
+      },
+    ]) {
+      const tampered = structuredClone(original);
+      mutate(tampered);
+      await writeFile(
+        path.join(cwd, 'redacted.evidence.json'),
+        `${JSON.stringify(tampered)}\n`
+      );
+      await assert.rejects(
+        () =>
+          runReceiptCli(
+            ['verify', 'redacted.evidence.json', '--pack', 'skills.v5'],
+            { core, cwd, homeDir: home, print: () => {} }
+          ),
+        /record digest mismatch|caller commitment mismatch/
+      );
+      const cite = spawnSync(
+        process.execPath,
+        [
+          cliPath,
+          'receipt',
+          'cite',
+          'redacted.evidence.json',
+          '--pack',
+          'skills.v5',
+        ],
+        { cwd, encoding: 'utf8' }
+      );
+      assert.notEqual(cite.status, 0, cite.stdout);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('strict verify and cite reject a legacy redacted bundle', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = queryReceipt(image);
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    await runReceiptCli(
+      [
+        'export',
+        receipt.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--redact',
+        '--out',
+        'legacy.redacted.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          ['verify', 'legacy.redacted.json', '--pack', 'skills.v5', '--strict'],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /legacy-redacted/
+    );
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          ['cite', 'legacy.redacted.json', '--pack', 'skills.v5', '--strict'],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /legacy-redacted/
+    );
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
@@ -680,7 +939,8 @@ test('verify and cite each read the lockfile cache once', async (t) => {
         );
         assert.equal((report.pack ?? report).byteSha256, digest);
         reads.push(
-          reader.mock.calls.filter((call) => call.arguments[0] === cached).length
+          reader.mock.calls.filter((call) => call.arguments[0] === cached)
+            .length
         );
       }
       assert.deepEqual(reads, [1, 1]);
@@ -879,6 +1139,70 @@ test('cite exits non-zero and writes nothing when the bundle is tampered', async
     assert.notEqual(result.status, 0, result.stdout);
     assert.equal(result.stdout, '');
     await assert.rejects(access(path.join(cwd, 'answer.json')));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('batch export --all --redact keeps a verifiable digest on committed receipts', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith('billing refund policy note');
+    const receipt = commitReceipt(
+      queryReceiptWithId(image, 'qr_0000000000000000000000aa'),
+      '55'.repeat(32),
+      (digestBody) =>
+        core.digestDomain(
+          'openclaw-query-receipt',
+          core.canonicalCbor(digestBody)
+        )
+    );
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    const manifest = await runReceiptCli(
+      [
+        'export',
+        '--all',
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--redact',
+        '--out',
+        'batch-committed',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(manifest.exportedCount, 1);
+    const bundle = JSON.parse(
+      await readFile(
+        path.join(cwd, 'batch-committed', `${receipt.receiptId}.receipt.json`),
+        'utf8'
+      )
+    );
+    assert.equal(bundle.receipt.caller, undefined);
+    assert.equal(bundle.receipt.callerSalt, undefined);
+    assert.equal(typeof bundle.receipt.callerCommitment, 'string');
+    assert.equal(typeof bundle.receipt.recordDigest, 'string');
+    const report = await runReceiptCli(
+      [
+        'verify',
+        path.join('batch-committed', `${receipt.receiptId}.receipt.json`),
+        '--pack',
+        'skills.v5',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(report.verificationLevel, 'record-digest');
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
