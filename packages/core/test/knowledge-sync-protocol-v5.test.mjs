@@ -19,6 +19,7 @@ import {
   syncResponseRootV1,
   syncSummaryRootV1,
   KnowledgeSyncReplayCacheV1,
+  verifyKnowledgeSyncExchangeV5,
   verifyKnowledgeSyncExchangeWithEd25519,
   verifyKnowledgeSyncRequestV5,
   verifyKnowledgeSyncRequestV5Async,
@@ -465,4 +466,69 @@ test('V5 sync request and response verification require strict boolean true from
   verifyKnowledgeSyncResponseV5(request, response, { now: 150, resolveKey: () => peer.publicKey, verifySignature: () => true });
   await verifyKnowledgeSyncRequestV5Async(request, { now: 150, resolveKey: () => local.publicKey, verifySignature: async () => true });
   await verifyKnowledgeSyncResponseV5Async(request, response, { now: 150, resolveKey: () => peer.publicKey, verifySignature: async () => true });
+});
+
+test('V5 sync verification calls resolveKey and verifySignature on their own options', async () => {
+  const keyringRoot = 'sha256-' + 'a'.repeat(64);
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} },
+    ],
+  });
+  const summary = createKnowledgeSyncSummaryV1(image, keyringRoot);
+  const message = {
+    version: 1,
+    summary,
+    algorithm: 'test',
+    keyringRoot,
+    issuedAt: 100,
+    expiresAt: 300,
+  };
+  const request = createKnowledgeSyncRequestV1({
+    ...message,
+    kind: 'sync-request',
+    sender: 'local',
+    wantObjectIds: [],
+    wantEventIds: [],
+    nonce: Uint8Array.from([1]),
+  });
+  request.signature = Uint8Array.from([1]);
+  const response = createKnowledgeSyncResponseV1({
+    ...message,
+    request,
+    kind: 'sync-response',
+    responder: 'peer',
+    relation: 'equal',
+    objectIds: [],
+    eventIds: [],
+  });
+  response.signature = Uint8Array.from([2]);
+  const host = () => ({
+    now: 150,
+    expectedKeyringRoot: keyringRoot,
+    replayCache: new KnowledgeSyncReplayCacheV1(),
+    keys: new Map([
+      ['local', Uint8Array.from([1])],
+      ['peer', Uint8Array.from([2])],
+    ]),
+    verified: 0,
+    resolveKey(principal) {
+      return this.keys.get(principal);
+    },
+    verifySignature(_algorithm, key, _message, signature) {
+      this.verified += 1;
+      return key[0] === signature[0];
+    },
+  });
+
+  const direct = host();
+  verifyKnowledgeSyncRequestV5(request, direct);
+  await verifyKnowledgeSyncRequestV5Async(request, direct);
+  verifyKnowledgeSyncResponseV5(request, response, direct);
+  await verifyKnowledgeSyncResponseV5Async(request, response, direct);
+  assert.equal(direct.verified, 4);
+
+  const exchange = host();
+  verifyKnowledgeSyncExchangeV5(request, response, exchange);
+  assert.equal(exchange.verified, 2);
 });

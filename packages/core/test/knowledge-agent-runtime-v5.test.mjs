@@ -48,6 +48,74 @@ test('V5 agent runtime orchestrates injected tools and durable checkpoints', asy
   verifyKnowledgeRunV1(second.run);
 });
 
+test('V5 agent runtime calls executeStep, executeTool and persist on their own options', async () => {
+  const host = {
+    run: run(),
+    input: { task: 'lookup' },
+    agent: allowedAgent,
+    index: new Map([['knolo', 'result-1']]),
+    saved: [],
+    now: () => 10,
+    executeStep({ lastToolResult }) {
+      if (lastToolResult)
+        return { kind: 'complete', result: { found: lastToolResult.output } };
+      return {
+        kind: 'tool',
+        call: {
+          type: 'tool_call',
+          callId: `call-${this.index.size}`,
+          tool: 'search',
+          args: { q: 'knolo' },
+        },
+      };
+    },
+    executeTool(call) {
+      return {
+        type: 'tool_result',
+        callId: call.callId,
+        tool: call.tool,
+        ok: true,
+        output: this.index.get(call.args.q),
+      };
+    },
+    async persist(next) {
+      this.saved.push(next.status);
+    },
+  };
+  const result = await executeKnowledgeAgentRunV1(host);
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(result.run.events.at(-1).payload, { found: 'result-1' });
+  assert.deepEqual(host.saved, ['running', 'completed']);
+  verifyKnowledgeRunV1(result.run);
+});
+
+test('V5 agent runtime touches executeStep only when it calls it', async () => {
+  const complete = () => ({ kind: 'complete', result: { ok: true } });
+  const execute = async (executeStep) => {
+    const saved = [];
+    const result = await executeKnowledgeAgentRunV1({
+      run: run(),
+      input: { task: 'lookup' },
+      agent: allowedAgent,
+      now: () => 10,
+      executeStep,
+      persist: async (next) => void saved.push(next.status),
+    });
+    return { status: result.status, saved };
+  };
+  const { proxy: revokedStep, revoke } = Proxy.revocable(complete, {});
+  revoke();
+  assert.deepEqual(await execute(revokedStep), {
+    status: 'failed',
+    saved: ['running', 'failed'],
+  });
+  const bareStep = Object.setPrototypeOf(() => complete(), null);
+  assert.deepEqual(await execute(bareStep), {
+    status: 'completed',
+    saved: ['running', 'completed'],
+  });
+});
+
 test('V5 agent runtime enforces tool policy, input binding, and step limits', async () => {
   const denied = await executeKnowledgeAgentRunV1({
     run: run(),

@@ -6,6 +6,7 @@ import {
   type Digest,
 } from './knowledge_image_v5.js';
 import { verifyKnowledgeRunV1, type KnowledgeRunV1 } from './knowledge_run_v5.js';
+import { callOnHost } from './utils/host_callback.js';
 
 export type KnowledgeRunAuthorityEnvelopeV1 = {
   version: 1;
@@ -210,7 +211,12 @@ function validateOptions<T extends KnowledgeRunAuthorityVerificationOptionsV1 | 
   verifySignature: T['verifySignature'];
   expectedKeyringRoot?: Digest;
 } {
-  if (!isPlainRecord(options) || !hasOwn(options, 'now') || !hasOwn(options, 'resolveKey') || typeof options.resolveKey !== 'function' || !hasOwn(options, 'verifySignature') || typeof options.verifySignature !== 'function') {
+  if (!isPlainRecord(options) || !hasOwn(options, 'now')) {
+    throw new Error('Malformed V5 run authority verification options.');
+  }
+  const resolveKey = ownField(options, 'resolveKey');
+  const verifySignature = ownField(options, 'verifySignature');
+  if (typeof resolveKey !== 'function' || typeof verifySignature !== 'function') {
     throw new Error('Malformed V5 run authority verification options.');
   }
   const expectedKeyringRoot = ownField(options, 'expectedKeyringRoot');
@@ -219,8 +225,8 @@ function validateOptions<T extends KnowledgeRunAuthorityVerificationOptionsV1 | 
   }
   return {
     now: options.now as number,
-    resolveKey: options.resolveKey as T['resolveKey'],
-    verifySignature: options.verifySignature as T['verifySignature'],
+    resolveKey: callOnHost(resolveKey, options) as T['resolveKey'],
+    verifySignature: callOnHost(verifySignature, options) as T['verifySignature'],
     expectedKeyringRoot,
   };
 }

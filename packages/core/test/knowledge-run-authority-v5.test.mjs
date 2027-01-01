@@ -302,3 +302,68 @@ test('run authority payload omits absent keyId and keyringRoot', () => {
   assert.equal(withKey.includes('keyId'), true);
   assert.equal(withKey.includes('keyringRoot'), true);
 });
+
+test('V5 run authority calls resolveKey and verifySignature on their own options', async () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: new TextEncoder().encode('authority'),
+        meta: {},
+      },
+    ],
+  });
+  const run = createKnowledgeRunV1({
+    agentId: 'agent',
+    imageStateRoot: image.stateRoot,
+    input: { task: 'run' },
+    createdAt: 1,
+  });
+  const envelope = {
+    version: 1,
+    issuer: 'root',
+    subject: 'agent',
+    runId: run.runId,
+    runRoot: run.runRoot,
+    imageStateRoot: run.imageStateRoot,
+    issuedAt: 10,
+    expiresAt: 30,
+    algorithm: 'test',
+    signature: Uint8Array.from([1]),
+  };
+  const host = {
+    now: 20,
+    keys: new Map([['root', Uint8Array.from([1])]]),
+    verified: 0,
+    resolveKey(principal) {
+      return this.keys.get(principal);
+    },
+    verifySignature(_algorithm, key, _message, signature) {
+      this.verified += 1;
+      return key[0] === signature[0];
+    },
+  };
+  assert.equal(verifyKnowledgeRunAuthorityV5(run, envelope, host).valid, true);
+  assert.equal(
+    (await verifyKnowledgeRunAuthorityV5Async(run, envelope, host)).valid,
+    true
+  );
+  assert.equal(host.verified, 2);
+
+  // Each callback is read once, and nothing on the function itself is used.
+  const reads = [];
+  const verifySignature = Object.setPrototypeOf(() => true, null);
+  const once = {
+    now: 20,
+    get resolveKey() {
+      reads.push('resolveKey');
+      return () => Uint8Array.from([1]);
+    },
+    get verifySignature() {
+      reads.push('verifySignature');
+      return verifySignature;
+    },
+  };
+  assert.equal(verifyKnowledgeRunAuthorityV5(run, envelope, once).valid, true);
+  assert.deepEqual(reads, ['resolveKey', 'verifySignature']);
+});

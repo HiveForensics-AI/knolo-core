@@ -11,6 +11,7 @@ import {
   type KnowledgeSyncSummaryV1,
 } from './knowledge_sync_v5.js';
 import type { Ed25519AuthorityKeyringV1 } from './knowledge_crypto_v5.js';
+import { callOnHost } from './utils/host_callback.js';
 
 export type KnowledgeSyncRequestV1 = {
   version: 1;
@@ -322,10 +323,11 @@ function snapshotVerificationOptions<T extends KnowledgeSyncMessageVerificationO
   return {
     now: ownField(options, 'now'),
     expectedKeyringRoot: ownField(options, 'expectedKeyringRoot'),
-    resolveKey: ownField(options, 'resolveKey'),
-    verifySignature: ownField(options, 'verifySignature'),
+    resolveKey: callOnHost(ownField(options, 'resolveKey'), options),
+    verifySignature: callOnHost(ownField(options, 'verifySignature'), options),
   };
 }
+
 
 function syncRequestPayloadFromSnapshot(request: KnowledgeSyncRequestV1): Uint8Array {
   return canonicalCbor({

@@ -16,6 +16,7 @@ import {
 } from './utils/authority_problem.js';
 import type { KnowledgePolicyRuleV1, KnowledgePolicyV1 } from './knowledge_image_v5.js';
 import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
+import { callOnHost } from './utils/host_callback.js';
 
 const MAX_DELEGATION_DEPTH = 8;
 const SHA256_DIGEST_RE = /^sha256-[0-9a-f]{64}$/;
@@ -541,8 +542,8 @@ function validateVerificationOptions(
     now: now as number,
     expectedKeyringRoot,
     maxDepth,
-    resolveKey: resolveKey as KnowledgeAuthorityVerificationOptionsV1['resolveKey'],
-    verifySignature: verifySignature as KnowledgeAuthorityAsyncVerificationOptionsV1['verifySignature'],
+    resolveKey: callOnHost(resolveKey, options) as KnowledgeAuthorityVerificationOptionsV1['resolveKey'],
+    verifySignature: callOnHost(verifySignature, options) as KnowledgeAuthorityAsyncVerificationOptionsV1['verifySignature'],
   };
 }
 
