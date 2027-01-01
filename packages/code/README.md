@@ -65,6 +65,18 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 
 Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
 
+## Python type aliases
+
+Use `knolo-code query --type export DeliveryWindow` to find a declaration
+such as `DeliveryWindow: TypeAlias = tuple[int, int]`. The outline keeps
+the name and annotation, or the header of a statement such as
+`type Parcel[T] = tuple[T, int]`. Expand the hit to read the full definition.
+
+The scanner recognizes module-level aliases with single-line headers and
+ASCII names. It matches `TypeAlias`, `typing.TypeAlias` and
+`typing_extensions.TypeAlias` by spelling. It skips ordinary assignments
+and lines with semicolon separators. It never evaluates the type.
+
 ## Fixture savings
 
 `examples/sample` is four TypeScript files: `types.ts`, `store.ts`, `routes.ts`, and `handler.ts`. The package test builds that tree, reads the structure of `routes.ts`, and queries `addRouteHandler`.
