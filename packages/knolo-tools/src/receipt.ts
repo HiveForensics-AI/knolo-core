@@ -335,6 +335,173 @@ export function buildVerifiedAnswer(
   return buildVerifiedAnswerFromSnapshot(snapBundle, rawBundle);
 }
 
+/**
+ * Version tag of the portable receipt bundle envelope written by
+ * `knolo receipt export`. Mirrors `@knolo/core` and `@knolo/cli` so a host
+ * adapter can build the same object without shelling out to the CLI.
+ */
+export const KNOLO_RECEIPT_BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
+
+const BUNDLE_QUERY_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
+const BUNDLE_EVIDENCE_RECEIPT_VERSION = 'knolo-mcp-evidence-receipt-v1';
+const BUNDLE_QUERY_ID = /^qr_[a-f0-9]{24}$/;
+const BUNDLE_EVIDENCE_ID = /^er_[a-f0-9]{24}$/;
+
+/** Options for {@link buildReceiptBundle}. */
+export type KnoloReceiptBundleBuildOptions = {
+  /** Policy JSON committed by the image's `policyRoot`. */
+  policy: KnoloReceiptBundleV1['policy'];
+  /**
+   * Principal bound in the bundle. A query receipt uses
+   * `authorization.principal`; passing a different value here is an error.
+   * An evidence receipt has no authorization record, so its principal must
+   * be given here.
+   */
+  principal?: string;
+  /** Optional `publisher/slug@version` reference for the pack. */
+  reference?: string;
+  /**
+   * Omit `caller` and `recordDigest` from the receipt copy, as
+   * `knolo receipt export --redact` does. The query text stays.
+   */
+  redact?: boolean;
+};
+
+/**
+ * Build a portable `knolo-receipt-bundle-v1` envelope from a receipt record
+ * written to `auditDir` by `@knolo/mcp` or `@knolo/tools`, using the same
+ * envelope rules as `knolo receipt export` in `@knolo/cli`.
+ *
+ * Pure: it reads no file, contacts no network, and does not verify the
+ * bundle against an image. Pass the result with the image bytes to
+ * {@link citeReceiptBundle} or `verifyKnoloReceiptBundleV1` before trusting
+ * it. A receipt is an integrity check. It does not mean a claim is proven.
+ */
+export function buildReceiptBundle(
+  record: unknown,
+  options: KnoloReceiptBundleBuildOptions
+): KnoloReceiptBundleV1 {
+  if (!isRecord(options)) {
+    throw new Error('Receipt bundle options must be an object.');
+  }
+  const policy = ownProperty(options, 'policy');
+  if (!isRecord(policy)) {
+    throw new Error('Receipt bundle policy must be a JSON object.');
+  }
+  if (!isRecord(record)) {
+    throw new Error('Receipt record must be a JSON object.');
+  }
+  const version = ownProperty(record, 'version');
+  if (
+    version !== BUNDLE_QUERY_RECEIPT_VERSION &&
+    version !== BUNDLE_EVIDENCE_RECEIPT_VERSION
+  ) {
+    throw new Error('Unsupported receipt version.');
+  }
+  const idPattern =
+    version === BUNDLE_QUERY_RECEIPT_VERSION
+      ? BUNDLE_QUERY_ID
+      : BUNDLE_EVIDENCE_ID;
+  const receiptId = ownProperty(record, 'receiptId');
+  if (typeof receiptId !== 'string' || !idPattern.test(receiptId)) {
+    throw new Error('Receipt id is invalid.');
+  }
+  const byteSha256 = ownProperty(record, 'byteSha256');
+  const stateRoot = ownProperty(record, 'stateRoot');
+  if (typeof byteSha256 !== 'string' || !HEX_64.test(byteSha256)) {
+    throw new Error('Receipt byte digest is invalid.');
+  }
+  if (typeof stateRoot !== 'string' || !STATE_ROOT.test(stateRoot)) {
+    throw new Error('Receipt state root is invalid.');
+  }
+  const reference = ownProperty(options, 'reference');
+  if (
+    reference !== undefined &&
+    (typeof reference !== 'string' || !PACK_REF.test(reference))
+  ) {
+    throw new Error(
+      'Receipt bundle pack reference must be publisher/slug@version.'
+    );
+  }
+  const redact = ownProperty(options, 'redact');
+  if (redact !== undefined && typeof redact !== 'boolean') {
+    throw new Error('Receipt bundle redact must be a boolean.');
+  }
+  const principalOption = ownProperty(options, 'principal');
+  if (
+    principalOption !== undefined &&
+    (typeof principalOption !== 'string' || !principalOption.trim())
+  ) {
+    throw new Error('Receipt bundle principal must be a non-empty string.');
+  }
+  let principal: string;
+  if (version === BUNDLE_QUERY_RECEIPT_VERSION) {
+    const authorization = ownProperty(record, 'authorization');
+    const authorizedPrincipal = isRecord(authorization)
+      ? ownProperty(authorization, 'principal')
+      : undefined;
+    if (
+      typeof authorizedPrincipal !== 'string' ||
+      !authorizedPrincipal.trim()
+    ) {
+      throw new Error('Query receipt has no authorization principal.');
+    }
+    if (
+      principalOption !== undefined &&
+      principalOption !== authorizedPrincipal
+    ) {
+      throw new Error(
+        'Query receipt principal does not match the supplied principal.'
+      );
+    }
+    principal = authorizedPrincipal;
+  } else {
+    if (principalOption === undefined) {
+      throw new Error('Evidence receipt bundle needs a principal.');
+    }
+    principal = principalOption;
+  }
+  return {
+    version: KNOLO_RECEIPT_BUNDLE_VERSION,
+    type: version,
+    pack: {
+      byteSha256,
+      stateRoot,
+      ...(reference === undefined ? {} : { reference }),
+    },
+    principal,
+    policy: policy as KnoloReceiptBundleV1['policy'],
+    redacted: redact === true ? { caller: true } : null,
+    receipt:
+      redact === true ? redactReceiptRecord(record) : copyReceiptRecord(record),
+  };
+}
+
+function redactReceiptRecord(
+  record: Record<string, unknown>
+): Record<string, unknown> {
+  return copyReceiptRecord(record, true);
+}
+
+function copyReceiptRecord(
+  record: Record<string, unknown>,
+  omitCaller = false
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(record)) {
+    if (omitCaller && (key === 'caller' || key === 'recordDigest')) {
+      continue;
+    }
+    Object.defineProperty(copy, key, {
+      value: record[key],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return copy;
+}
+
 function buildVerifiedAnswerFromSnapshot(
   bundle: Record<string, unknown>,
   rawBundle: ArrayBufferLike | Uint8Array

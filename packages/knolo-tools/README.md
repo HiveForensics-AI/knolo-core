@@ -47,6 +47,24 @@ The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.
 
+`exportReceiptBundle(receiptId, caller, options?)` is the in-process form of
+`knolo receipt export` followed by `knolo receipt cite`. It reads a `qr_` query
+receipt or an `er_` evidence receipt from the audit directory, builds the
+`knolo-receipt-bundle-v1` envelope from the receipt and the mount policy,
+checks it against the mounted image bytes with `verifyKnoloReceiptBundleV1`,
+and returns `{ bundle, report, answer, serialized }`. `answer` is the
+`knolo-verified-answer-v1` object over the UTF-8 bytes of `serialized`; a host
+that writes `serialized` to a file unchanged gets the same citation as
+`knolo receipt cite`. `redact: true` omits `caller` and `recordDigest` and
+keeps the query text. `reference` sets `pack.reference` in
+`publisher/slug@version` form. A query receipt uses
+`authorization.principal` as the bundle principal; an evidence receipt uses
+the mount principal. The caller must be listed in the mount's `agents`.
+Nothing is written and no network is called. `buildReceiptBundle(record, { policy, principal?, reference?, redact? })` builds the same envelope from a
+receipt record without reading files or verifying; pass its result to
+`citeReceiptBundle` with the image bytes. A receipt is an integrity check. It
+does not mean a claim is proven.
+
 `evaluateKite` and `verifyKite` re-read the pinned image and load
 `@knolo/core/kite` for that call. The host sets `kite: true` on a mount when
 its config has an empty `kite` object. The caller argument is the same

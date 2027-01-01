@@ -59,6 +59,21 @@ and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
 fails closed and writes nothing.
 
+## From a host adapter
+
+`@knolo/tools` offers the same export to a host process that already holds the
+audit directory and the mount policy, without a shell.
+`service.exportReceiptBundle(receiptId, caller, { redact?, reference? })` reads
+a `qr_` query receipt or an `er_` evidence receipt, builds the
+`knolo-receipt-bundle-v1` envelope, runs the same `verifyKnoloReceiptBundleV1`
+check, and returns `{ bundle, report, answer, serialized }`. Write
+`serialized` to a `.json` file unchanged: `knolo receipt verify` and
+`knolo receipt cite` then give the same result as for a CLI export, and
+`answer` is the `knolo-verified-answer-v1` object for those bytes. The call
+writes no file and contacts no registry. `buildReceiptBundle(record,
+{ policy, principal?, reference?, redact? })` builds the envelope alone, for a
+host that verifies with `citeReceiptBundle`.
+
 ## Verify
 
 ```bash

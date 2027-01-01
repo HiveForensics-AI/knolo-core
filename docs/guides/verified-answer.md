@@ -48,3 +48,7 @@ These commands need a bundle and an image that already exist. The receipt
 tests build that fixture. `knolo receipt cite` is in the published
 `@knolo/cli@6.2.14` tarball. This page does not call the public registry, and
 it does not add an MCP tool.
+
+A host built on `@knolo/tools` can get the same object in-process.
+`exportReceiptBundle` returns a verified bundle with the answer for its exact
+bytes, and `citeReceiptBundle` checks a bundle the host already holds.

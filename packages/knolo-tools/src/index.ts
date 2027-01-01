@@ -25,7 +25,14 @@ import {
   type KnowledgeQueryResultV1,
   type KnowledgeTextQueryModeV1,
   type KnowledgeTextQueryTermV1,
+  type KnoloReceiptBundleReportV1,
+  type KnoloReceiptBundleV1,
 } from '@knolo/core';
+import {
+  buildReceiptBundle,
+  citeReceiptBundle,
+  type KnoloVerifiedAnswerV1,
+} from './receipt.js';
 
 export const OPENCLAW_KNOLO_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
 export const KNOLO_SEARCH_DESCRIPTION =
@@ -229,6 +236,22 @@ export type KnoloStatus = {
   status: 'ready';
   builtAt?: string;
   stale?: boolean;
+};
+
+/** Result of {@link KnoloOpenClawService.exportReceiptBundle}. */
+export type KnoloReceiptBundleExport = {
+  /** The portable `knolo-receipt-bundle-v1` envelope. */
+  bundle: KnoloReceiptBundleV1;
+  /** The `verifyKnoloReceiptBundleV1` report for the bundle and image. */
+  report: KnoloReceiptBundleReportV1;
+  /** The `knolo-verified-answer-v1` object for the bundle bytes. */
+  answer: KnoloVerifiedAnswerV1;
+  /**
+   * Exact UTF-8 JSON text of the bundle whose SHA-256 is
+   * `answer.bundleSha256`. A host writes this text to a file as-is to keep
+   * the same citation as `knolo receipt cite`.
+   */
+  serialized: string;
 };
 
 export type KnoloQueryReceiptV1 = {
@@ -838,6 +861,149 @@ export class KnoloOpenClawService {
         this.#config.maxExcerptBytes
       );
     }
+  }
+
+  /**
+   * Build a portable `knolo-receipt-bundle-v1` for a query (`qr_`) or
+   * evidence (`er_`) receipt recorded in `auditDir`, verify it against the
+   * mounted image bytes, and return it with the `knolo-verified-answer-v1`
+   * object from that same check.
+   *
+   * This is the in-process form of `knolo receipt export` plus
+   * `knolo receipt cite`, for hosts that cannot run the CLI. It writes no
+   * file and contacts no network. The bundle is verified with the same
+   * `verifyKnoloReceiptBundleV1` check the CLI runs. A receipt is an
+   * integrity check. It does not mean a claim is proven.
+   */
+  async exportReceiptBundle(
+    receiptId: string,
+    caller: KnoloCaller,
+    options?: { redact?: boolean; reference?: string }
+  ): Promise<KnoloReceiptBundleExport> {
+    assertCaller(caller);
+    if (
+      options !== undefined &&
+      (typeof options !== 'object' ||
+        options === null ||
+        Array.isArray(options))
+    ) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Knolo receipt export options must be an object.'
+      );
+    }
+    if (
+      typeof receiptId !== 'string' ||
+      !/^(?:qr|er)_[a-f0-9]{24}$/u.test(receiptId)
+    ) {
+      throw new KnoloPluginError('QUERY_INVALID', 'Invalid Knolo receipt ID.');
+    }
+    const receiptPath = path.join(this.#config.auditDir, `${receiptId}.json`);
+    let text: string;
+    try {
+      // Windows editors and PowerShell save UTF-8 with a byte order mark.
+      text = (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, '');
+    } catch {
+      throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
+    }
+    let record: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('receipt is not a JSON object');
+      }
+      record = parsed as Record<string, unknown>;
+    } catch {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt envelope is invalid.'
+      );
+    }
+    if (
+      (record.version !== OPENCLAW_KNOLO_RECEIPT_VERSION &&
+        record.version !== KNOLO_MCP_EVIDENCE_RECEIPT_VERSION) ||
+      record.receiptId !== receiptId ||
+      typeof record.createdAt !== 'string' ||
+      !record.createdAt.trim() ||
+      typeof record.imageId !== 'string' ||
+      !record.imageId
+    ) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt envelope is invalid.'
+      );
+    }
+    const mount = this.requireMount(record.imageId, caller);
+    const evidence = record.version === KNOLO_MCP_EVIDENCE_RECEIPT_VERSION;
+    const redact = options?.redact;
+    const reference = options?.reference;
+    let bundle: KnoloReceiptBundleV1;
+    try {
+      bundle = buildReceiptBundle(record, {
+        policy: mount.policy,
+        ...(evidence ? { principal: mount.config.principal } : {}),
+        ...(redact === undefined ? {} : { redact }),
+        ...(reference === undefined ? {} : { reference }),
+      });
+    } catch (error) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Knolo receipt is invalid: ${safeErrorMessage(error)}`
+      );
+    }
+    const bytes = await this.readPinnedImageBytes(mount);
+    const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
+    let report: KnoloReceiptBundleReportV1;
+    let answer: KnoloVerifiedAnswerV1;
+    try {
+      ({ report, answer } = citeReceiptBundle(
+        bundle,
+        bytes,
+        new TextEncoder().encode(serialized)
+      ));
+    } catch (error) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Knolo receipt did not verify: ${safeErrorMessage(error)}`
+      );
+    }
+    return { bundle, report, answer, serialized };
+  }
+
+  private async readPinnedImageBytes(
+    mount: MountSnapshot
+  ): Promise<Uint8Array> {
+    let bytes: Uint8Array;
+    try {
+      const metadata = await stat(mount.config.path, { bigint: true });
+      if (
+        !metadata.isFile() ||
+        metadata.size > BigInt(this.#config.maxImageBytes)
+      ) {
+        throw new Error(
+          `image must be a file no larger than ${this.#config.maxImageBytes} bytes`
+        );
+      }
+      bytes = new Uint8Array(await readFile(mount.config.path));
+    } catch (error) {
+      throw new KnoloPluginError(
+        'IMAGE_UNAVAILABLE',
+        `Could not load image ${mount.config.id}: ${safeErrorMessage(error)}`
+      );
+    }
+    if (bytes.byteLength > this.#config.maxImageBytes) {
+      throw new KnoloPluginError(
+        'IMAGE_UNAVAILABLE',
+        `Could not load image ${mount.config.id}: image is too large`
+      );
+    }
+    if (sha256(bytes) !== mount.byteSha256) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Image ${mount.config.id} does not match its SHA-256 pin.`
+      );
+    }
+    return bytes;
   }
 
   private selectMounts(
@@ -2079,9 +2245,12 @@ function safeErrorMessage(error: unknown): string {
 export {
   citeReceiptBundle,
   buildVerifiedAnswer,
+  buildReceiptBundle,
+  KNOLO_RECEIPT_BUNDLE_VERSION,
   KNOLO_VERIFIED_ANSWER_VERSION,
 } from './receipt.js';
 export type {
   KnoloVerifiedAnswerV1,
   KnoloReceiptBundleCitation,
+  KnoloReceiptBundleBuildOptions,
 } from './receipt.js';
