@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { parseMarkdownReferenceLinks } from './markdown-reference-links.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -138,11 +139,24 @@ for (const filename of markdownFiles) {
   const sourceRelative = path.relative(root, filename);
   const sourceSlugs = headingSlugs(markdown);
 
+  const targets = [];
   for (const match of markdown.matchAll(linkPattern)) {
     if (match[1] === '!') continue;
     const rawTarget = match[2].startsWith('<')
       ? match[2].slice(1, -1)
       : match[2];
+    targets.push(rawTarget);
+  }
+
+  const references = parseMarkdownReferenceLinks(markdown);
+  for (const missing of references.missing) {
+    failures.push(
+      `${sourceRelative}: missing reference definition [${missing.label}][${missing.reference}]`
+    );
+  }
+  targets.push(...references.links.map(({ target }) => target));
+
+  for (const rawTarget of targets) {
     if (isExternalTarget(rawTarget)) continue;
 
     const [rawPath, rawFragment] = rawTarget.split('#', 2);
