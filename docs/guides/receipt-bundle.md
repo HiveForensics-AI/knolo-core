@@ -71,6 +71,33 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+## Find the lines behind a Box excerpt
+
+A Box locator describes a whole chunk. To highlight only the lines touched by
+one returned byte range, supply the exact Box path label and the local file
+text. The helper does not open paths or search for a similar passage.
+
+```js
+import { locateKnoloReceiptLinesV1 } from '@knolo/core';
+
+const lines = locateKnoloReceiptLinesV1(bundle, imageBytes, 0, {
+  path: 'docs/refunds.md',
+  text: localMarkdown,
+});
+if (lines) console.log(lines.startLine, lines.endLine);
+```
+
+The index into `receipt.returned` is zero-based. Invalid bundles, evidence
+receipts and out-of-range indexes throw. After query replay, the helper
+checks the entire `files` or `skills` text window against the pinned chunk,
+using Box's newline normalization and trimming. It returns `null` for a
+mismatch, an unsupported chunk, or a range covering no body bytes.
+
+Line numbers are one-based and inclusive in the **supplied file**. The
+citation header does not count, and a newline belongs to the preceding line.
+Edits outside the window or changes to trimmed whitespace need not change
+its body. This is not a check of the whole file or of the claim it contains.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to

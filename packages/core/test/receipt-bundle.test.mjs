@@ -11,6 +11,7 @@ import {
   createKnowledgeImageV5,
   digestDomain,
   evaluateKnowledgeQueryPolicyV5,
+  locateKnoloReceiptLinesV1,
   mountPackFromBuffer,
   queryKnowledgeImageV5,
   queryWithReceipt,
@@ -293,6 +294,112 @@ test('a caller-redacted query bundle still replays the result', () => {
   const report = verifyKnoloReceiptBundleV1(bundle, image.bytes);
   assert.equal(report.redactedCaller, true);
   assert.equal(report.decision, 'allow');
+});
+
+function boxExcerpt(locator = 'lines 2-6') {
+  const path = 'docs/été.txt';
+  const source = {
+    path,
+    text: 'other\r\n \r\n  Café λ\rbilling\r\nbilling  \n\t\nother',
+  };
+  const header = `source: ${path}\nlocator: lines 2-6\n\n`;
+  const bytes = Buffer.from(`${header}Café λ\nbilling\nbilling`);
+  const image = createKnowledgeImageV5({
+    actor: 'knolo-box',
+    policy,
+    objects: [
+      { kind: 'chunk', bytes, meta: { scope: 'files', path, locator } },
+    ],
+  });
+  const bundle = queryBundle(image);
+  const objectId = image.objects[0].id;
+  const start = Buffer.byteLength(header);
+  const second = bytes.lastIndexOf('billing');
+  bundle.receipt = withDigest({
+    ...bundle.receipt,
+    returned: [
+      { objectId, start: 0, end: second },
+      { objectId, start: second, end: bytes.length },
+      { objectId, start: 0, end: start },
+      { objectId, start, end: start },
+    ],
+  });
+  return { bundle, image: image.bytes, source };
+}
+
+test('map verified Box receipt bytes to lines in the supplied file, not the whole locator', () => {
+  const { bundle, image, source } = boxExcerpt();
+  assert.equal(verifyKnoloReceiptBundleV1(bundle, image).ok, true);
+  assert.deepEqual(locateKnoloReceiptLinesV1(bundle, image, 0, source), {
+    startLine: 3,
+    endLine: 4,
+  });
+  assert.deepEqual(
+    locateKnoloReceiptLinesV1(redact(bundle), image, 1, source),
+    {
+      startLine: 5,
+      endLine: 5,
+    }
+  );
+  assert.equal(locateKnoloReceiptLinesV1(bundle, image, 2, source), null);
+  assert.equal(locateKnoloReceiptLinesV1(bundle, image, 3, source), null);
+});
+
+test('receipt lines require a matching Box label, locator and complete normalized window', () => {
+  const { bundle, image, source } = boxExcerpt();
+  const locate = (input) => locateKnoloReceiptLinesV1(bundle, image, 1, input);
+  assert.equal(locate({ ...source, path: 'other.txt' }), null);
+  assert.equal(
+    locate({ ...source, text: source.text.replace('Café', 'Tea') }),
+    null
+  );
+  assert.equal(
+    locate({ ...source, text: source.text.split('\n').slice(0, 4).join('\n') }),
+    null
+  );
+  assert.deepEqual(
+    locate({ ...source, text: source.text.replace('other', 'new') }),
+    {
+      startLine: 5,
+      endLine: 5,
+    }
+  );
+  const different = boxExcerpt('lines 1-6');
+  assert.equal(
+    locateKnoloReceiptLinesV1(different.bundle, different.image, 1, source),
+    null
+  );
+});
+
+test('receipt lines verify the query before reporting a location or mismatch', () => {
+  const { bundle, image, source } = boxExcerpt();
+  assert.throws(
+    () => locateKnoloReceiptLinesV1(bundle, image, 4, source),
+    /index/
+  );
+  assert.throws(
+    () => locateKnoloReceiptLinesV1(bundle, image, -1, source),
+    /index/
+  );
+  const plain = imageWith('billing');
+  assert.equal(
+    locateKnoloReceiptLinesV1(queryBundle(plain), plain.bytes, 0, source),
+    null
+  );
+  assert.throws(
+    () =>
+      locateKnoloReceiptLinesV1(evidenceBundle(plain), plain.bytes, 0, source),
+    /query receipt/
+  );
+  assert.throws(
+    () => locateKnoloReceiptLinesV1(bundle, plain.bytes, 0, source),
+    /byte digest/
+  );
+  bundle.receipt.returned[0].end = 1;
+  assert.throws(
+    () => locateKnoloReceiptLinesV1(bundle, image, 1, { ...source, text: '' }),
+    /record digest/
+  );
 });
 
 test('a changed chunk, plan, or stateRoot fails', () => {
