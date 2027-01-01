@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildPack,
   buildSystemPrompt,
+  createLivePack,
+  getAgent,
+  isToolAllowed,
+  mountPack,
   validateAgentDefinition,
   validateAgentRegistry,
 } from '../dist/index.js';
@@ -114,4 +119,57 @@ test('buildSystemPrompt rejects null/array patch cleanly and renders valid patch
     () => buildSystemPrompt(mdAgent, []),
     /patch must be an object/
   );
+});
+
+test('a misspelled field of an agent definition is an error when a pack is built', async () => {
+  const docs = [{ id: 'a', text: 'Refunds take five days.' }];
+  const { toolPolicy, retrievalDefaults } = validAgent();
+  const cases = [
+    [{ toolPolicy: undefined, toolPolcy: toolPolicy }, 'toolPolcy'],
+    [{ tool_policy: toolPolicy }, 'tool_policy'],
+    [{ tools: ['search'] }, 'tools'],
+    [
+      { retrievalDefaults: { ...retrievalDefaults, sources: ['a.md'] } },
+      'retrievalDefaults.sources',
+    ],
+    [
+      { toolPolicy: { ...toolPolicy, except: ['search'] } },
+      'toolPolicy.except',
+    ],
+  ];
+  for (const [change, field] of cases) {
+    const agent = validAgent(change);
+    const expected = {
+      message: new RegExp(
+        `^agent support-agent has an unknown field "${field.replaceAll('.', '\\.')}"\\. Known fields: `
+      ),
+    };
+    assert.throws(() => validateAgentDefinition(agent), expected);
+    assert.throws(
+      () => validateAgentRegistry({ version: 1, agents: [agent] }),
+      expected
+    );
+    await assert.rejects(buildPack(docs, { agents: [agent] }), expected);
+  }
+});
+
+test('a pack that already has an unknown agent field still loads and changes', async () => {
+  const docs = [{ id: 'a', text: 'Refunds take five days.' }];
+  const agents = [validAgent({ description: 'Answers support questions.' })];
+  const bytes = Buffer.from(await buildPack(docs, { agents, format: 3 }));
+  // Rename the field in the stored JSON, as if an older version had written it.
+  const at = bytes.indexOf('"description"');
+  assert.ok(at > 0);
+  bytes.write('"Description"', at);
+  const stored = await mountPack({ src: new Uint8Array(bytes) });
+  const live = await createLivePack(stored, [
+    { id: 'b', text: 'Returns are free.' },
+  ]);
+  const saved = await mountPack({ src: await live.serialize() });
+  for (const pack of [stored, saved]) {
+    const agent = getAgent(pack, 'support-agent');
+    assert.equal(agent.Description, 'Answers support questions.');
+    assert.equal(isToolAllowed(agent, 'search'), true);
+    assert.equal(isToolAllowed(agent, 'delete_account'), false);
+  }
 });

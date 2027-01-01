@@ -7,7 +7,7 @@
 
 import { getTextDecoder } from './utils/utf8.js';
 import type { AgentRegistry } from './agent.js';
-import { validateAgentRegistry } from './agent.js';
+import { validateStoredAgentRegistry } from './agent.js';
 import type { ClaimGraph } from './graph/claim_graph.js';
 import { validateClaimGraph } from './graph/claim_graph.js';
 import { isPackV4, parsePackV4 } from './pack.v4.js';
@@ -272,7 +272,7 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
     );
   const metaAgents = ownField(meta, 'agents');
   if (metaAgents !== undefined) {
-    validateAgentRegistry(metaAgents);
+    validateStoredAgentRegistry(metaAgents);
   }
 
   const lexLen = readLength(dv, offset, normalizedBuf.byteLength, 'lexicon');
