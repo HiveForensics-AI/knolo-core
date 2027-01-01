@@ -23,6 +23,8 @@ operational guides for Knolo.
 - [Portable receipt bundle](guides/receipt-bundle.md) — export a query or
   evidence receipt and verify it with the pinned image. A receipt is an
   integrity check.
+- [Offline pack cache handoff](guides/offline-pack-cache.md) — check, export,
+  and import the locked pack bytes between machines without a registry.
 - [Claim-level freshness receipt](guides/freshness-receipt.md) — audit
   `review_by`, `owner`, and `source` metadata before packing or on a V5 image
   with `knolo freshness`. A freshness receipt checks declared metadata and does

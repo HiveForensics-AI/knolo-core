@@ -93,6 +93,7 @@ const SUBCOMMANDS = new Set([
   'setup',
   'exchange',
   'research',
+  'cache',
 ]);
 const ICP_SUBCOMMANDS = new Set([
   'init',
@@ -264,6 +265,7 @@ Commands:
   research                Package local research files into a V5 Knowledge Image
   setup                   Prepare a local index and print the hub next steps
   exchange                Offer or pull a verified Knowledge Image from a peer or relay
+  cache                   Check, export, or import the locked offline pack cache
   icp                     Scaffold and operate an ICP-native knowledge canister
 
 Global options:
@@ -322,6 +324,14 @@ A receipt is an integrity check. It does not mean a claim is proven. SATISFIED m
 Evidence verify checks the record digest and the image pins. It does not replay the tool, and it does not mean the outcome is true.
 A failed cite prints nothing and writes nothing.
 V4 receipt-v1 stays on knolo explain. This command does not add an MCP tool.`,
+    cache: `Usage: knolo cache check [--lockfile <path>] [--json]
+       knolo cache export --pack <publisher/slug> [--pack <publisher/slug> ...] --out <new-dir> --confirm-redistribution [--lockfile <path>]
+       knolo cache import <bundle-dir> [--lockfile <path>] [--json]
+
+check reads the lockfile pins and the local content-addressed cache. It reports a status for every pin and exits 1 unless all pins are ready. It does not contact a registry.
+export copies only the packs you name into a new directory. Each image keeps its SHA-256 file name. The manifest lists pins, licenses, and file names. It has no local paths and no lockfile registry URL. Only packs with a redistribution license can be exported, and the caller must hold the rights to redistribute them. A license string alone does not prove content is public.
+import reads a bundle made by export. The receiver lockfile must already pin every entry with the same version, sha256, stateRoot, and license. Import never edits the lockfile or a mount config, and it never replaces an existing cache file. It exits 1 and writes nothing when any check fails.
+Only V5 Knowledge Images are supported. A V4 pack is reported as incompatible and is not exported or imported.`,
     diff: 'Usage: knolo diff <pack-a.knolo> <pack-b.knolo>',
     dev: 'Usage: knolo dev',
     v5: 'Usage: knolo v5 <info|health|studio|query|compress|decompress> <image.v5> [--out <file>] [--mode fast|balanced|max] [--attach-index]\n\nFor query: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>].',
@@ -2179,6 +2189,13 @@ async function main() {
       if (command === 'exchange') {
         const { runExchangeCli } = await import('./exchange.mjs');
         return await runExchangeCli(commandArgs);
+      }
+      if (command === 'cache') {
+        const core = await loadCore();
+        const { runCacheCli } = await import('./cache.mjs');
+        const result = await runCacheCli(commandArgs, { core });
+        if (result?.exitCode) process.exitCode = result.exitCode;
+        return;
       }
       if (command === 'setup') {
         const { runKnoloSetup } = await import('./setup.mjs');
