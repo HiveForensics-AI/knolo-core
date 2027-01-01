@@ -242,7 +242,9 @@ async function collectFiles(
     digest.update('\0');
     digest.update(text);
     digest.update('\0');
-    const markdown = file.abs.endsWith('.txt') === false;
+    const markdown = /\.mdx$/iu.test(file.abs)
+      ? 'mdx'
+      : !file.abs.endsWith('.txt');
     for (const slice of sliceText(text, markdown)) {
       chunks.push({
         scope,

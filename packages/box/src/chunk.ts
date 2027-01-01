@@ -6,13 +6,28 @@ export type TextSlice = {
   text: string;
 };
 
-export function sliceText(text: string, markdown: boolean): TextSlice[] {
+export function sliceText(
+  text: string,
+  markdown: boolean | 'mdx'
+): TextSlice[] {
   const lines = text.split(/\r\n|[\r\n]/u);
   const breaks = [0];
   if (markdown) {
-    // Shell comments and example headings inside a fence belong to the code.
+    let scanJsxComments = markdown === 'mdx';
     let fence: string | undefined;
-    for (const [index, line] of lines.entries()) {
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      if (scanJsxComments && !fence && /^\s*\{\s*\/\*/u.test(line)) {
+        if (line.includes('*/', line.indexOf('/*') + 2)) continue;
+        let end = index + 1;
+        while (end < lines.length && !lines[end].includes('*/')) end += 1;
+        if (end < lines.length) {
+          index = end;
+          continue;
+        }
+        // An unfinished comment must not hide headings or cause repeated scans to EOF.
+        scanJsxComments = false;
+      }
       const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
       if (match?.[1]) {
         const marker = match[1];
