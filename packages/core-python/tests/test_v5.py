@@ -125,6 +125,38 @@ def test_v5_eql_does_not_match_booleans_against_integers(image_bytes: bytes):
     assert run("FROM note JOIN note ON meta.published = meta.count") == []
 
 
+@pytest.mark.parametrize(
+    "ordered",
+    [
+        [("zero", 0), ("false", False)],
+        [("one", 1), ("true", True)],
+        [("two", 2), ("ten", 10), ("false", False), ("true", True), ("null", None), ("text", "a")],
+    ],
+)
+def test_v5_eql_orders_mounted_integers_before_booleans_and_null(image_bytes: bytes, ordered):
+    from knolo.v5 import _cbor_encode, _digest_domain
+
+    objects = []
+    for name, value in ordered:
+        body = {"kind": "note", "bytes": name.encode(), "meta": {"rank": value}}
+        objects.append({"id": _digest_domain("object", _cbor_encode(body)), **body})
+    objects.sort(key=lambda obj: obj["id"])
+    root = _digest_domain("object-root", _cbor_encode([obj["id"] for obj in objects]))
+    image = mount_knowledge_image_v5(_image_with_object_payload(image_bytes, _cbor_encode(objects), root))
+    labels = {obj.id: obj.bytes.decode() for obj in image.objects}
+
+    def run(order: str) -> list[str]:
+        result = query_knowledge_image_v5(image, f"FROM note ORDER BY meta.rank {order}")
+        return [labels[hit.object_id] for hit in result.hits]
+
+    # An accidental equality would fall back to ID order in both directions.
+    names = [name for name, _ in ordered]
+    assert run("ASC") == names
+    assert run("DESC") == names[::-1]
+    assert run("ASC LIMIT 1") == names[:1]
+    assert run("DESC LIMIT 1") == names[-1:]
+
+
 def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_bytes: bytes):
     # KIP-0018: missing values sort after present values. A list or map is not
     # a scalar, so it counts as missing for ORDER BY in ASC and in DESC.
