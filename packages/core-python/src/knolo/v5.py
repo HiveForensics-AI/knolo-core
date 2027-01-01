@@ -311,11 +311,12 @@ def _parse_literal(token: tuple[str, str]) -> Any:
         return _normalize_query_text(value)
     if kind != "word":
         raise ValueError("V5 EQL WHERE requires a scalar literal")
-    if value == "true":
+    keyword = value.lower()
+    if keyword == "true":
         return True
-    if value == "false":
+    if keyword == "false":
         return False
-    if value == "null":
+    if keyword == "null":
         return None
     if value.isdigit() or (value.startswith("-") and value[1:].isdigit()):
         number = int(value)

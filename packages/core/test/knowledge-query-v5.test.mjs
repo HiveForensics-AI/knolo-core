@@ -147,6 +147,42 @@ test('V5 EQL filters scalar metadata and normalize AND order', () => {
   assert.equal(first.hits[0].kind, 'chunk');
 });
 
+test('V5 EQL boolean and null literals are case-insensitive', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('enabled'), meta: { flag: true } },
+      { kind: 'chunk', bytes: new TextEncoder().encode('disabled'), meta: { flag: false } },
+      { kind: 'chunk', bytes: new TextEncoder().encode('unset'), meta: { flag: null } },
+    ],
+  });
+  for (const [upper, lower, expected] of [
+    ['TRUE', 'true', 'enabled'],
+    ['FALSE', 'false', 'disabled'],
+    ['NULL', 'null', 'unset'],
+  ]) {
+    const upperResult = queryKnowledgeImageV5(image, `FROM chunk WHERE meta.flag = ${upper}`);
+    const lowerResult = queryKnowledgeImageV5(image, `FROM chunk WHERE meta.flag = ${lower}`);
+    assert.deepEqual(upperResult, lowerResult);
+    assert.equal(
+      new TextDecoder().decode(image.objects.find((object) => object.id === upperResult.hits[0].objectId).bytes),
+      expected
+    );
+  }
+});
+
+test('V5 EQL normalizes negative-zero metadata literals to zero', () => {
+  const plan = parseKnowledgeQueryV5('FROM chunk WHERE meta.rank = -0');
+  assert.equal(plan.filters[0]?.value, 0);
+  assert.equal(Object.is(plan.filters[0]?.value, -0), false);
+
+  const image = createKnowledgeImageV5({
+    objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('ranked'), meta: { rank: 0 } }],
+  });
+  const zeroResult = queryKnowledgeImageV5(image, 'FROM chunk WHERE meta.rank = 0');
+  const negativeZeroResult = queryKnowledgeImageV5(image, 'FROM chunk WHERE meta.rank = -0');
+  assert.deepEqual(negativeZeroResult, zeroResult);
+});
+
 test('an executable plan object is validated before it runs', () => {
   const image = createKnowledgeImageV5({
     objects: [
