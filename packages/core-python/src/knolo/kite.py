@@ -115,11 +115,19 @@ class _World:
 
 
 def derive_kite_world(world_json: str) -> KiteDerivation:
+    if not isinstance(world_json, str):
+        raise ValueError("world_json must be a string")
     world = _parse_world(parse_json(world_json))
     return _derive_world(world)
 
 
 def replay_kite_certificate(world_json: str, certificate_json: str) -> KiteVerification:
+    if not isinstance(world_json, str):
+        return KiteVerification(False, "KITE_CERTIFICATE_MISMATCH", "world_json must be a string")
+    if not isinstance(certificate_json, str):
+        return KiteVerification(
+            False, "KITE_CERTIFICATE_MISMATCH", "certificate_json must be a string"
+        )
     try:
         derived = derive_kite_world(world_json)
     except (JsonError, ValueError) as error:
@@ -552,6 +560,8 @@ def _parse_certificate(value: Json) -> KiteDerivation:
 
 
 def certificate_json(derived: KiteDerivation) -> str:
+    if not isinstance(derived, KiteDerivation):
+        raise TypeError("derived must be a KiteDerivation")
     return stringify(
         Json.object(
             [
@@ -598,10 +608,11 @@ def _expect_keys(value: Json, expected: list[str]) -> None:
     raw = value.as_object()
     if raw is None:
         raise ValueError("expected an object")
-    actual = ",".join(sorted(key for key, _ in raw))
-    wanted = ",".join(expected)
+    actual = tuple(sorted(key for key, _ in raw))
+    wanted = tuple(expected)
     if actual != wanted:
-        raise ValueError(f"fields must be {wanted}")
+        wanted_text = ",".join(expected)
+        raise ValueError(f"fields must be {wanted_text}")
 
 
 def _get(value: Json, key: str) -> Json:
