@@ -30,6 +30,10 @@ agent id. The KAR graph path, KAR graph SHA-256, and source-tree fields are
 configuration too. n8n does not evaluate those fields as item expressions, so
 an item cannot change the caller or the pin.
 
+Instead of these fields, the node can read a `knolo-mcp.json` file. Set
+Configuration to Config File and enter its absolute path. The file is read each
+time the node runs, so new pins after a rebuild need no edit of the workflow.
+
 Caller identity is the Agent ID parameter. An item field named `agentId` is
 ignored. Search and get arguments cannot set the caller.
 

@@ -83,6 +83,7 @@ async function fixture(overrides = {}) {
   await writeFile(policyPath, JSON.stringify(policy));
   const parameters = {
     operation: overrides.operation ?? 'search',
+    configuration: 'fields',
     agentId: overrides.agentId ?? 'n8n',
     mountId: overrides.mountId ?? 'image',
     imagePath,
@@ -179,6 +180,8 @@ test('the node describes a read-only Knolo tool', () => {
     false
   );
   for (const name of [
+    'configuration',
+    'configFile',
     'agentId',
     'mountId',
     'imagePath',
@@ -705,4 +708,155 @@ test('Cortex verify uses the pinned graph for a trace from a bound session', asy
   assert.equal(verified.ok, true, JSON.stringify(verified));
   assert.equal(verified.traceRoot, found.receipt.traceRoot);
   assert.equal(verified.receipt.graphSha256, loaded.parameters.karGraphSha256);
+});
+
+const pinFields = [
+  'agentId',
+  'mountId',
+  'imagePath',
+  'sha256',
+  'stateRoot',
+  'policyPath',
+  'auditDir',
+  'principal',
+  'grokHome',
+  'builtAt',
+  'sourceDigest',
+  'sourceRoots',
+  'karGraphPath',
+  'karGraphSha256',
+];
+
+/** The same mount as the parameters, read from a knolo-mcp.json file. */
+async function configFileFixture(loaded, extra = {}) {
+  const { parameters, root } = loaded;
+  const configFile = path.join(root, 'knolo-mcp.json');
+  const mount = {
+    id: parameters.mountId,
+    path: parameters.imagePath,
+    sha256: parameters.sha256,
+    stateRoot: parameters.stateRoot,
+    policyPath: parameters.policyPath,
+    agents: ['reader'],
+    principal: parameters.principal,
+    ...extra,
+  };
+  const config = {
+    agentId: 'reader',
+    auditDir: parameters.auditDir,
+    mounts: [mount],
+  };
+  const write = () => writeFile(configFile, JSON.stringify(config));
+  await write();
+  const fields = Object.entries(parameters).filter(
+    ([name]) => !pinFields.includes(name)
+  );
+  return {
+    config,
+    write,
+    parameters: {
+      ...Object.fromEntries(fields),
+      configuration: 'file',
+      configFile,
+      mountId: '',
+    },
+  };
+}
+
+test('a config file supplies the mount, and a new pin needs no edit of the node', async () => {
+  const loaded = await fixture();
+  const { config, parameters, write } = await configFileFixture(loaded, {
+    kite: {},
+  });
+  const [output] = await execute(parameters, [item({ agentId: 'evil' }).data]);
+  const [hit] = output[0].json.hits;
+  assert.match(hit.excerpt, /Annual enterprise refunds/);
+  assert.equal(hit.imageId, 'image');
+  const receipt = JSON.parse(
+    await readFile(path.join(config.auditDir, `${hit.receiptId}.json`), 'utf8')
+  );
+  assert.deepEqual(receipt.caller, { agentId: 'reader' });
+
+  const [got] = await execute(
+    { ...parameters, operation: 'get', objectId: hit.objectId },
+    [{ json: {} }]
+  );
+  assert.equal(got[0].json.content, hit.excerpt);
+
+  const rebuilt = createKnowledgeImageV5({
+    policy: allowPolicy(),
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('Refunds are available within 60 days.'),
+        meta: {},
+      },
+    ],
+  });
+  await writeFile(loaded.parameters.imagePath, rebuilt.bytes);
+  await assert.rejects(
+    execute(parameters, [{ json: {} }]),
+    /IMAGE_INVALID: Image image does not match its SHA-256 pin\./
+  );
+  config.mounts[0].sha256 = hash(rebuilt.bytes);
+  config.mounts[0].stateRoot = rebuilt.stateRoot;
+  await write();
+  const [fresh] = await execute(parameters, [{ json: {} }]);
+  assert.match(fresh[0].json.hits[0].excerpt, /within 60 days/);
+});
+
+test('a config file supplies the KAR graph', async () => {
+  const loaded = await karFixture();
+  const { parameters } = await configFileFixture(loaded, {
+    kar: {
+      graphPath: loaded.parameters.karGraphPath,
+      graphSha256: loaded.parameters.karGraphSha256,
+    },
+  });
+  const [output] = await execute(parameters, [
+    { json: { proposition: loaded.proposition, plan: loaded.plan } },
+  ]);
+  assert.equal(output[0].json.status, 'SATISFIED');
+});
+
+test('Mount ID selects one of several mounts in a config file', async () => {
+  const { config, parameters, write } = await configFileFixture(
+    await fixture()
+  );
+  config.mounts.push({ ...config.mounts[0], id: 'legal' });
+  await write();
+  const [output] = await execute({ ...parameters, mountId: 'legal' }, [
+    { json: {} },
+  ]);
+  assert.equal(output[0].json.hits[0].imageId, 'legal');
+  for (const mountId of ['', 'files']) {
+    await assert.rejects(execute({ ...parameters, mountId }, [{ json: {} }]), {
+      message: `IMAGE_INVALID: Set Mount ID to a mount of ${parameters.configFile}: image, legal.`,
+    });
+  }
+});
+
+test('a config file that cannot be used names the file', async () => {
+  const { parameters } = await configFileFixture(await fixture());
+  const { configFile } = parameters;
+  const run = (options) => execute(parameters, [{ json: {} }], options);
+  for (const [text, reason] of [
+    ['{', /^IMAGE_INVALID: Could not read Knolo config .*knolo-mcp\.json: /],
+    ['{}', /^IMAGE_INVALID: Knolo config .*knolo-mcp\.json has no mounts\.$/],
+  ]) {
+    await writeFile(configFile, text);
+    await assert.rejects(run(), (error) => {
+      assert.ok(error instanceof NodeOperationError);
+      assert.match(error.message, reason);
+      return true;
+    });
+    const [output] = await run({ continueOnFail: true });
+    assert.match(output[0].json.error, reason);
+  }
+  parameters.configFile = path.join(path.dirname(configFile), 'missing.json');
+  await assert.rejects(run(), /Could not read Knolo config .*missing\.json: /);
+  parameters.configFile = 'knolo-mcp.json';
+  await assert.rejects(run(), {
+    message: 'QUERY_INVALID: Knolo config path must be absolute.',
+  });
 });

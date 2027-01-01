@@ -40,15 +40,28 @@ export N8N_CUSTOM_EXTENSIONS=/absolute/path/to/packages/n8n-nodes-knolo
 `package.json`. n8n reads the `n8n` field and loads
 `dist/nodes/Knolo/Knolo.node.js`.
 
+## Config file
+
+Set Configuration to Config File to read the mount from a `knolo-mcp.json`
+file, for example the one that `knolo mount` or `knolo-box build` writes. The
+node then needs only the absolute path of that file, and the Mount ID when the
+file has more than one mount. The caller is the `agentId` of the file, default
+`mcp`.
+
+The file is read each time the node runs. After a rebuild that writes new pins,
+such as `knolo-box build`, the workflow uses the new image without an edit. A
+`kar` block pins the KAR graph. An `autoRebuild` command is not run.
+
 ## Operations
 
-The node parameters hold the mount: image path, SHA-256, state root, policy
-path, audit directory, mount id, principal, and agent id. Optional KAR graph
-path and SHA-256, and optional source-tree fields (`grokHome`, `builtAt`,
+With Configuration set to Fields, the default, the node parameters hold the
+mount: image path, SHA-256, state root, policy path, audit directory, mount id,
+principal, and agent id. Optional KAR graph path and SHA-256, and optional source-tree fields (`grokHome`, `builtAt`,
 `sourceDigest`, `sourceRoots`), are configuration too. n8n does not evaluate
 those fields as item expressions, so an item cannot change the caller or the
-pin. An incoming item field named `agentId` is ignored. The caller is the
-Agent ID parameter, and the mount's agent list is that same id.
+pin. The same is true for the config file path. An incoming item field named
+`agentId` is ignored. The caller is the Agent ID parameter, and the mount's
+agent list is that same id.
 
 Search takes a query and an optional limit. The query description is the
 shared Knolo search description from `@knolo/tools`. An empty limit, or `0`,
