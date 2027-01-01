@@ -278,6 +278,7 @@ export {
   KNOLO_RECEIPT_BUNDLE_VERSION,
   OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
   verifyKnoloReceiptBundleV1,
+  verifyKnoloCitationV1,
 } from './receipt_bundle.js';
 export type {
   KnoloReceiptBundleReportV1,

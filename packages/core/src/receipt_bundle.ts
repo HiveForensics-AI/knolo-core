@@ -99,6 +99,70 @@ export type KnoloReceiptBundleReportV1 = {
 };
 
 /**
+ * Check a trusted knolo-verified-answer-v1 pointer (the CLI cite output or
+ * the answer field from Tools) against the exact bundle file and its image.
+ * The surrounding claim is outside the scope of this check.
+ */
+export function verifyKnoloCitationV1(
+  citation: unknown,
+  rawBundle: ArrayBufferLike | Uint8Array,
+  image: ArrayBufferLike | Uint8Array
+): KnoloReceiptBundleReportV1 {
+  const pointer = record(
+    snapshotBundleValue(citation, new Set(), ''),
+    'Citation'
+  );
+  rejectUnknown(pointer, ['version', 'bundleSha256', 'pack'], 'Citation');
+  if (
+    stringField(pointer, 'version', 'Citation') !== 'knolo-verified-answer-v1'
+  )
+    throw new Error('Unsupported citation version.');
+  requireFields(pointer, ['pack'], 'Citation');
+  const pack = record(pointer.pack, 'Citation pack');
+  rejectUnknown(
+    pack,
+    ['byteSha256', 'stateRoot', 'reference'],
+    'Citation pack'
+  );
+  const sha = stringField(pack, 'byteSha256', 'Citation pack');
+  const root = stringField(pack, 'stateRoot', 'Citation pack');
+  const reference = own(pack, 'reference')
+    ? stringField(pack, 'reference', 'Citation pack')
+    : undefined;
+
+  // Hash and parse the same snapshot. Whitespace and a UTF-8 BOM count
+  // towards the file digest even when they do not affect the JSON value.
+  const digest = stringField(pointer, 'bundleSha256', 'Citation');
+  let bytes: Uint8Array;
+  try {
+    bytes = asBytes(rawBundle);
+  } catch {
+    throw new Error(
+      'Expected receipt bundle bytes in a Uint8Array or ArrayBuffer.'
+    );
+  }
+  if (digest !== `sha256-${sha256Hex(bytes)}`)
+    throw new Error('Citation bundle digest mismatch.');
+  let bundle: KnoloReceiptBundleV1;
+  try {
+    bundle = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    );
+  } catch {
+    throw new Error('Expected a UTF-8 JSON receipt bundle.');
+  }
+  const report = verifyKnoloReceiptBundleV1(bundle, image);
+  if (report.byteSha256 !== sha || report.stateRoot !== root)
+    throw new Error('Citation pack pin mismatch.');
+  const actual = own(bundle.pack, 'reference')
+    ? bundle.pack.reference
+    : undefined;
+  if (actual !== reference)
+    throw new Error('Citation pack reference mismatch.');
+  return report;
+}
+
+/**
  * Verify a portable receipt bundle against image bytes.
  * The image hash and stateRoot are the keys. A local receipt id is not.
  * Evidence checks the record digest and the pins. It does not replay the tool.
