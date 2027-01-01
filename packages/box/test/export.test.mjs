@@ -162,6 +162,81 @@ function markdownRanges(lines) {
   ]);
 }
 
+test('Markdown list headings keep markers, line numbers and fenced examples', async () => {
+  await assertMarkdownCitations(
+    [
+      '+ # Accueil',
+      '  Bienvenue.',
+      '+ ## Exemple',
+      '  Démonstration.',
+      '```md',
+      '- ## Literal',
+      '1. ## Literal',
+      '```',
+      '## Fin',
+    ],
+    [
+      [1, 2],
+      [3, 8],
+      [9, 9],
+    ]
+  );
+});
+
+test('Markdown list headings respect marker, padding and heading limits', () => {
+  for (const marker of ['* ', '-    ', '   + ', '1)\t', '123456789. ']) {
+    assert.deepEqual(markdownRanges(['# Intro', `${marker}###### Title`]), [
+      [1, 1],
+      [2, 2],
+    ]);
+  }
+  const lines = [
+    '# Intro',
+    '- ordinary item',
+    '2. text ## not a heading',
+    '    - ## indented code',
+    '-     ## indented code',
+    '-\t\t## indented code',
+    '-## missing marker gap',
+    '* ##missing heading gap',
+    '+ ##\u00a0not a space or tab',
+    '1) ####### too many hashes',
+    '1234567890. ## too many digits',
+    '1. ##',
+  ];
+  assert.deepEqual(markdownRanges(lines), [[1, lines.length]]);
+  assert.equal(sliceText('Intro\n- ## Plain text', false).length, 1);
+});
+
+test('Markdown list headings restart the 80-line window', () => {
+  const lines = ['Intro', '- ## Guide', ...Array(80).fill('  Notes')];
+  assert.deepEqual(markdownRanges(lines), [
+    [1, 1],
+    [2, 81],
+    [82, 82],
+  ]);
+});
+
+test('Markdown list headings at existing boundaries keep the original pin digest', async (t) => {
+  const skill = [
+    '- ## First',
+    ...Array(79).fill('  Notes'),
+    '- ## Second',
+    '~~~',
+    '- ## Literal',
+    '~~~',
+  ].join('\n');
+  const { home, output } = await builtBox({ skill });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const pins = JSON.parse(
+    await readFile(path.join(output, 'pins.json'), 'utf8')
+  );
+  const original = createHash('sha256')
+    .update(`skills/refund-notes/SKILL.md\0${skill}\0`)
+    .digest('hex');
+  assert.equal(pins.scopes.skills.sourceDigest, original);
+});
+
 test('Markdown fences close only on a matching run with optional whitespace', () => {
   for (const marker of ['`', '~']) {
     const fence = marker.repeat(4);

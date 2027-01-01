@@ -2797,6 +2797,117 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
   }
 });
 
+for (const [style, first, second] of [
+  ['top-level', '', ''],
+  ['bullet list', '- ', '- '],
+  ['numbered list', '1. ', '2. '],
+]) {
+  test(`Markdown file search separates ${style} headings`, async (t) => {
+    const home = await tempHome();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const notes = path.join(home, 'notes');
+    const output = path.join(home, 'out');
+    const cafe = [`${first}## Café`, '   Brunch le dimanche.'];
+    const museum = [`${second}## Musée`, '   Visites le samedi.'];
+    await mkdir(notes);
+    await writeFile(
+      path.join(notes, 'guide.md'),
+      [...cafe, ...museum].join('\r\n')
+    );
+    await buildBox({
+      output,
+      grokHome: home,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [notes] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    });
+
+    const service = await openService(output);
+    const { hits } = await service.search(
+      { query: 'musée brunch', imageIds: ['files'] },
+      { agentId: 'box' }
+    );
+    assert.deepEqual(
+      hits
+        .map(({ match, excerpt }) => ({ match, excerpt }))
+        .sort((a, b) => a.excerpt.localeCompare(b.excerpt)),
+      [
+        {
+          match: 'partial',
+          excerpt: `source: notes/guide.md\nlocator: lines 1-2\n\n${cafe.join('\n')}`,
+        },
+        {
+          match: 'partial',
+          excerpt: `source: notes/guide.md\nlocator: lines 3-4\n\n${museum.join('\n')}`,
+        },
+      ]
+    );
+  });
+}
+
+test('Markdown list headings refresh file and bundled skill pins once', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const notes = path.join(home, 'notes');
+  const skills = path.join(home, 'skills');
+  const output = path.join(home, 'out');
+  const config = {
+    output,
+    grokHome: home,
+    agents: ['box'],
+    scopes: {
+      files: { roots: [notes] },
+      skills: { roots: [skills] },
+      memory: { roots: [] },
+      transcripts: { roots: [] },
+    },
+  };
+  const guide = '- ## Café\n  Brunch\n- ## Musée\n  Visites';
+  const policy = box.boxPolicy();
+  const { bytes } = createKnowledgeImageV5({
+    actor: 'publisher',
+    policy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from(guide),
+        meta: { source: 'guide.md' },
+      },
+    ],
+  });
+  await mkdir(notes);
+  await mkdir(skills);
+  await writeFile(path.join(notes, 'guide.md'), guide);
+  await writeFile(path.join(skills, 'SKILL.md'), 'Guide');
+  await writeFile(path.join(skills, 'knowledge.v5'), bytes);
+  await writeFile(path.join(skills, 'policy.json'), JSON.stringify(policy));
+
+  // Restore the old byte-only source fingerprints while keeping valid image pins.
+  const pins = await buildBox(config, new Date('2026-12-01T00:00:00Z'));
+  pins.scopes.files.sourceDigest = createHash('sha256')
+    .update(`notes/guide.md\0${guide}\0`)
+    .digest('hex');
+  pins.scopes.skills.sourceDigest = createHash('sha256')
+    .update('skills/SKILL.md\0Guide\0skills/knowledge.v5\0')
+    .update(bytes)
+    .update('\0')
+    .digest('hex');
+  await writeFile(path.join(output, 'pins.json'), JSON.stringify(pins));
+  const before = await box.verifyBox(config, { strict: true });
+  assert.equal(before.ok, false);
+  assert.ok(before.scopes.every((scope) => scope.pinMatches && scope.stale));
+
+  const refreshed = await box.rebuildChanged(config);
+  assert.equal(refreshed.ok, true);
+  assert.deepEqual(refreshed.scopes.sort(), ['files', 'skills']);
+  assert.equal((await box.verifyBox(config, { strict: true })).ok, true);
+  assert.equal(await box.rebuildChanged(config), null);
+});
+
 test('an intra-root file symlink and overlapping roots index a file once', async () => {
   const home = await tempHome();
   try {

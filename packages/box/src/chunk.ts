@@ -6,7 +6,24 @@ export type TextSlice = {
   text: string;
 };
 
-export function sliceText(text: string, markdown: boolean): TextSlice[] {
+function isListHeading(line: string): boolean {
+  const match =
+    /^( {0,3}(?:[-+*]|\d{1,9}[.)]))([ \t]{1,4})#{1,6}[ \t]+\S/u.exec(line);
+  if (!match) return false;
+  // List padding is one to four columns, with tabs advancing to a tab stop.
+  const start = match[1].length;
+  let column = start;
+  for (const char of match[2]) {
+    column += char === '\t' ? 4 - (column % 4) : 1;
+  }
+  return column - start <= 4;
+}
+
+export function sliceText(
+  text: string,
+  markdown: boolean,
+  onListSplit?: (line: number) => void
+): TextSlice[] {
   const lines = text.split(/\r\n|[\r\n]/u);
   const breaks = [0];
   if (markdown) {
@@ -26,7 +43,15 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
         }
         continue;
       }
-      if (!fence && index > 0 && /^#{1,6}\s+\S/u.test(line)) breaks.push(index);
+      if (fence || index === 0) continue;
+      if (/^#{1,6}\s+\S/u.test(line)) {
+        breaks.push(index);
+      } else if (isListHeading(line)) {
+        const previous = breaks.at(-1) ?? 0;
+        if ((index - previous) % WINDOW_LINES === 0) continue;
+        breaks.push(index);
+        onListSplit?.(index + 1);
+      }
     }
   }
   const slices: TextSlice[] = [];
