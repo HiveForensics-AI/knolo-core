@@ -55,11 +55,15 @@ async function mkdirTemp() {
   return dir;
 }
 
-async function publishPair(t, failFirstPin) {
+async function publishPair(t, { failFirstPin = false, alias = false } = {}) {
   const { default: fs } = await import('node:fs/promises');
   const { syncBuiltinESMExports } = await import('node:module');
-  const dir = await mkdirTemp();
+  const temp = await mkdirTemp();
+  const dir = path.join(temp, 'workspace');
+  const secondRoot = alias ? path.join(temp, 'alias') : dir;
+  await mkdir(dir);
   const output = path.join(dir, '.knolo');
+  const outputs = new Set([output, path.join(secondRoot, '.knolo')]);
   const source = path.join(dir, 'sample.ts');
   await writeFile(source, 'export const revision = 1;\n');
 
@@ -82,7 +86,7 @@ async function publishPair(t, failFirstPin) {
   let builds = 0;
   t.mock.method(fs, 'mkdir', async (folder, ...args) => {
     const result = await make(folder, ...args);
-    if (folder === output) {
+    if (outputs.has(folder)) {
       if (++builds === 1) scanned();
       else release();
       await gate;
@@ -90,7 +94,7 @@ async function publishPair(t, failFirstPin) {
     return result;
   });
   t.mock.method(fs, 'writeFile', (file, ...args) => {
-    if (path.dirname(file) === output) {
+    if (outputs.has(path.dirname(file))) {
       writes.push(
         path.basename(file).startsWith(code.PACK_NAME + '.') ? 'image' : 'pin'
       );
@@ -98,11 +102,18 @@ async function publishPair(t, failFirstPin) {
     return write(file, ...args);
   });
   try {
+    if (alias) {
+      await symlink(
+        dir,
+        secondRoot,
+        process.platform === 'win32' ? 'junction' : 'dir'
+      );
+    }
     syncBuiltinESMExports();
     const a = code.buildCodeImage(dir);
     await Promise.race([ready, a]);
     await writeFile(source, 'export const revision = 2;\n');
-    const b = code.buildCodeImage(dir).finally(release);
+    const b = code.buildCodeImage(secondRoot).finally(release);
     // Wait for both writers before restoring the mocks, even on failure.
     await Promise.allSettled([a, b]);
     assert.deepEqual(writes, ['image', 'pin', 'image', 'pin']);
@@ -124,16 +135,20 @@ async function publishPair(t, failFirstPin) {
     release();
     t.mock.restoreAll();
     syncBuiltinESMExports();
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(temp, { recursive: true, force: true });
   }
 }
 
 test('concurrent builds publish each workspace image and its pin together', async (t) => {
-  await publishPair(t, false);
+  await publishPair(t);
+});
+
+test('concurrent builds through a directory alias share one publication queue', async (t) => {
+  await publishPair(t, { alias: true });
 });
 
 test('concurrent builds recover from a failed pin without leaking temporary files', async (t) => {
-  await publishPair(t, true);
+  await publishPair(t, { failFirstPin: true });
 });
 
 test('a concurrent load cannot read between the image and pin renames', async (t) => {
