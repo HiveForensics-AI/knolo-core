@@ -8,6 +8,7 @@ import {
   recordKnowledgeRunToolCallV1,
   recordKnowledgeRunToolResultV1,
   resumeKnowledgeRunV1,
+  snapshotKnowledgeRunToolValueV1,
   startKnowledgeRunV1,
   verifyKnowledgeRunV1,
   type KnowledgeRunStateV1,
@@ -264,7 +265,8 @@ export async function executeKnowledgeAgentRunV1(
   const recordToolResult = async (
     result: ToolResultV1,
     outputDigest: ReturnType<typeof knowledgeRunToolValueDigestV1>,
-    errorCode?: string
+    errorCode?: string,
+    notify = true
   ): Promise<void> => {
     run = recordKnowledgeRunToolResultV1(
       run,
@@ -277,7 +279,7 @@ export async function executeKnowledgeAgentRunV1(
       timestamp(now)
     );
     run = await save(persist, run);
-    if (onToolEvent)
+    if (notify && onToolEvent)
       await onToolEvent({
         phase: 'result',
         callId: result.callId,
@@ -289,7 +291,8 @@ export async function executeKnowledgeAgentRunV1(
     call: ToolCallV1,
     code: string,
     message: string,
-    digested = code
+    digested = code,
+    notify = true
   ): Promise<void> =>
     recordToolResult(
       {
@@ -300,7 +303,8 @@ export async function executeKnowledgeAgentRunV1(
         error: { message, code },
       },
       toolErrorDigest(digested, code),
-      code
+      code,
+      notify
     );
   let steps = 0;
   while (steps < maxSteps) {
@@ -366,23 +370,37 @@ export async function executeKnowledgeAgentRunV1(
             `V5 agent execution has no host executor for tool: ${callSnapshot.tool}.`
           );
         if (recordToolCalls) {
+          const args = snapshotKnowledgeRunToolValueV1(callSnapshot.args);
+          callSnapshot.args = args.value as Record<string, CborValue>;
           run = recordKnowledgeRunToolCallV1(
             run,
             {
               callId: callSnapshot.callId,
               tool: callSnapshot.tool,
-              inputDigest: knowledgeRunToolValueDigestV1(callSnapshot.args),
+              inputDigest: args.digest,
             },
             timestamp(now)
           );
           run = await save(persist, run);
-          if (onToolEvent)
-            await onToolEvent({
-              phase: 'call',
-              callId: callSnapshot.callId,
-              tool: callSnapshot.tool,
-              value: cloneStateValue(callSnapshot.args as unknown as CborValue),
-            });
+          if (onToolEvent) {
+            try {
+              await onToolEvent({
+                phase: 'call',
+                callId: callSnapshot.callId,
+                tool: callSnapshot.tool,
+                value: cloneStateValue(args.value),
+              });
+            } catch (error) {
+              await recordToolFailure(
+                callSnapshot,
+                'not_executed',
+                formatErrorMessage(error),
+                'not_executed',
+                false
+              );
+              throw error;
+            }
+          }
         }
         let rawToolResult: ToolResultV1;
         try {
@@ -399,7 +417,18 @@ export async function executeKnowledgeAgentRunV1(
           }
           throw error;
         }
-        const resultSnapshot = snapshotOwnRecord(rawToolResult);
+        let resultSnapshot: Record<string, unknown> | null;
+        try {
+          resultSnapshot = snapshotOwnRecord(rawToolResult);
+        } catch (error) {
+          if (recordToolCalls)
+            await recordToolFailure(
+              callSnapshot,
+              'invalid_result',
+              formatErrorMessage(error)
+            );
+          throw error;
+        }
         if (
           !resultSnapshot ||
           !isToolResultV1(resultSnapshot) ||
@@ -414,10 +443,16 @@ export async function executeKnowledgeAgentRunV1(
         if (recordToolCalls) {
           const failed = resultSnapshot.ok !== true;
           const field = failed ? 'error' : 'output';
-          const value = resultSnapshot[field];
           let outputDigest: ReturnType<typeof knowledgeRunToolValueDigestV1>;
           try {
-            outputDigest = knowledgeRunToolValueDigestV1(value ?? null);
+            const snapshot = snapshotKnowledgeRunToolValueV1(
+              resultSnapshot[field] ?? null
+            );
+            outputDigest = snapshot.digest;
+            if (resultSnapshot[field] !== undefined)
+              Object.assign(resultSnapshot, { [field]: snapshot.value });
+            if (!isToolResultV1(resultSnapshot))
+              throw new Error(toolResultProblem(resultSnapshot, callSnapshot));
           } catch (error) {
             // The tool already ran, so the call must not stay open.
             const message = `V5 agent execution tool result cannot be recorded. ${formatErrorMessage(error)}`;
@@ -427,9 +462,13 @@ export async function executeKnowledgeAgentRunV1(
           await recordToolResult(
             {
               ...resultSnapshot,
-              ...(value === undefined
+              ...(resultSnapshot[field] === undefined
                 ? {}
-                : { [field]: cloneStateValue(value as CborValue) }),
+                : {
+                    [field]: cloneStateValue(
+                      resultSnapshot[field] as CborValue
+                    ),
+                  }),
             },
             outputDigest,
             failed ? (resultSnapshot.error?.code ?? 'tool_failed') : undefined

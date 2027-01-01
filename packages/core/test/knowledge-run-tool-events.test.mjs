@@ -563,3 +563,121 @@ test('run authority binds the recorded tool events', () => {
     /binding mismatch/
   );
 });
+
+test('tool args are read once for the digest, the callback and the tool', async () => {
+  let reads = 0;
+  let ran;
+  let reported;
+  const executed = await executeOneCall({
+    onToolEvent: (event) => {
+      if (event.phase === 'call') reported = event.value.q;
+    },
+    executeStep: ({ lastToolResult }) =>
+      lastToolResult
+        ? { kind: 'complete' }
+        : {
+            kind: 'tool',
+            call: {
+              type: 'tool_call',
+              callId: 'call-1',
+              tool: 'search',
+              args: {
+                get q() {
+                  return ++reads;
+                },
+              },
+            },
+          },
+    executeTool: (call) => {
+      ran = call.args.q;
+      return toolResult({ ok: true });
+    },
+  });
+  assert.equal(
+    executed.run.events[1].payload.inputDigest,
+    knowledgeRunToolValueDigestV1({ q: 1 })
+  );
+  assert.deepEqual([reported, ran, reads], [1, 1, 1]);
+});
+
+test('tool output is read once for the digest, the callback and the next step', async () => {
+  let reads = 0;
+  let reported;
+  const executed = await executeOneCall({
+    onToolEvent: (event) => {
+      if (event.phase === 'result') reported = event.value.output.v;
+    },
+    executeTool: () =>
+      toolResult({
+        ok: true,
+        output: {
+          get v() {
+            if (++reads > 1) throw new Error('second read');
+            return reads;
+          },
+        },
+      }),
+  });
+  assert.equal(executed.status, 'completed');
+  assert.equal(
+    executed.run.events[2].payload.outputDigest,
+    knowledgeRunToolValueDigestV1({ v: 1 })
+  );
+  assert.deepEqual([reported, executed.toolResults[0].output.v], [1, 1]);
+});
+
+test('an error code that becomes blank on a later read is a recorded failure', async () => {
+  let reads = 0;
+  const executed = await executeOneCall({
+    executeTool: () =>
+      toolResult({
+        ok: false,
+        error: {
+          message: 'no',
+          get code() {
+            return ++reads === 1 ? 'denied' : ' ';
+          },
+        },
+      }),
+  });
+  assert.equal(executed.run.events[2]?.kind, 'run.tool_completed');
+  assert.equal(executed.run.events[2].payload.errorCode, 'invalid_result');
+});
+
+test('a throwing onToolEvent call records that the tool did not run', async () => {
+  let ran = false;
+  const phases = [];
+  const executed = await executeOneCall({
+    onToolEvent: (event) => {
+      phases.push(event.phase);
+      throw new Error('log is full');
+    },
+    executeTool: () => {
+      ran = true;
+      return toolResult({ ok: true });
+    },
+  });
+  assert.equal(ran, false);
+  assert.deepEqual(phases, ['call']);
+  assert.deepEqual(
+    executed.run.events.map((event) => event.kind),
+    ['run.started', 'run.tool_called', 'run.tool_completed', 'run.failed']
+  );
+  assert.equal(executed.run.events[2].payload.errorCode, 'not_executed');
+  assert.equal(executed.run.events[3].payload.error, 'log is full');
+  verifyKnowledgeRunV1(executed.run);
+});
+
+test('a tool result with a throwing getter is a recorded failure', async () => {
+  const executed = await executeOneCall({
+    executeTool: () => ({
+      ...toolResult({}),
+      get ok() {
+        throw new Error('getter');
+      },
+    }),
+  });
+  assert.equal(executed.run.events[2]?.kind, 'run.tool_completed');
+  assert.equal(executed.run.events[2].payload.errorCode, 'invalid_result');
+  assert.match(executed.run.events[3].payload.error, /getter/);
+});

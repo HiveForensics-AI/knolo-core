@@ -92,7 +92,13 @@ export function failKnowledgeRunV1(run: KnowledgeRunV1, error: string, at: numbe
 }
 
 export function knowledgeRunToolValueDigestV1(value: unknown): Digest {
-  return digestDomain('run-tool-value', canonicalCbor(asToolCbor(value, 'V5 run tool value')));
+  return snapshotKnowledgeRunToolValueV1(value).digest;
+}
+
+/** Internal, for the agent runtime: reads `value` once, so the digest belongs to the returned copy. */
+export function snapshotKnowledgeRunToolValueV1(value: unknown): { value: CborValue; digest: Digest } {
+  const copy = asToolCbor(value, 'V5 run tool value');
+  return { digest: digestDomain('run-tool-value', canonicalCbor(copy)), value: cloneCborValue(copy) };
 }
 
 export function recordKnowledgeRunToolCallV1(run: KnowledgeRunV1, event: { callId: string; tool: string; inputDigest: Digest }, at: number): KnowledgeRunV1 {

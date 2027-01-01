@@ -46,20 +46,23 @@ With `recordToolCalls: true`, the runtime adds the KIP-0020 tool events. The
 call event is persisted before the tool runs. If its input has no digest or
 `persist` fails, the tool is not executed and the run fails.
 
-Every tool that ran gets a result event, unless writing that event fails:
+Every persisted call gets a result event, unless `persist` fails:
 
-| Outcome                                      | `status` | `errorCode`                           |
-| -------------------------------------------- | -------- | ------------------------------------- |
-| result with `ok: true`                       | `ok`     | absent                                |
-| result with `ok: false`                      | `error`  | the tool's own code, or `tool_failed` |
-| the tool throws                              | `error`  | `tool_threw`                          |
-| malformed, mismatched or undigestible result | `error`  | `invalid_result`                      |
+| Outcome                                                    | `status` | `errorCode`                           |
+| ---------------------------------------------------------- | -------- | ------------------------------------- |
+| result with `ok: true`                                     | `ok`     | absent                                |
+| result with `ok: false`                                    | `error`  | the tool's own code, or `tool_failed` |
+| the tool throws                                            | `error`  | `tool_threw`                          |
+| malformed, mismatched or undigestible result               | `error`  | `invalid_result`                      |
+| `onToolEvent` throws on the call, so the tool does not run | `error`  | `not_executed`                        |
 
-The last two rows also fail the run. `onToolEvent` receives the call and the
-result after each is persisted, and gets a failed `ToolResultV1` for those two
-rows. It receives copies, so it cannot change what was recorded or executed.
-It is called only when recording is on, and an error that it throws fails the
-run.
+The last three rows also fail the run. `onToolEvent` receives the call and the
+result after each is persisted. It gets a failed `ToolResultV1` when a tool
+throws or its result is not accepted, and is not called again after it throws.
+
+Inputs, outputs and errors are copied once. The digest, the tool, the callback
+and the next step all use that copy, and the callback cannot change it.
+`onToolEvent` is called only when recording is on.
 
 ## Scope boundary
 
