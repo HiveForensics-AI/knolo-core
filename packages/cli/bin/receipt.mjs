@@ -87,7 +87,7 @@ async function exportReceipt(args, options) {
     (options.print ?? console.log)(serialized.trimEnd());
     return bundle;
   }
-  const outPath = path.resolve(cwd, flags.out);
+  const outPath = resolveOutputFile(cwd, flags.out);
   await writeNewFile(outPath, serialized);
   (options.print ?? console.log)(
     JSON.stringify({
@@ -425,7 +425,9 @@ async function citeBundle(args, options) {
     },
   };
   const serialized = `${JSON.stringify(answer, null, 2)}\n`;
-  if (flags.out) await writeNewFile(path.resolve(cwd, flags.out), serialized);
+  if (flags.out) {
+    await writeNewFile(resolveOutputFile(cwd, flags.out), serialized);
+  }
   (options.print ?? console.log)(serialized.trimEnd());
   return answer;
 }
@@ -663,6 +665,22 @@ async function readLock(cwd) {
       ? value.packs
       : {};
   return { packs };
+}
+
+function resolveOutputFile(cwd, target) {
+  const name = path.basename(target);
+  if (
+    target.endsWith('/') ||
+    target.endsWith(path.sep) ||
+    !name ||
+    name === '.' ||
+    name === '..'
+  ) {
+    throw new Error(
+      '--out must name a file, not a directory. Nothing was written.'
+    );
+  }
+  return path.resolve(cwd, target);
 }
 
 async function writeNewFile(filePath, text, { batch = false } = {}) {

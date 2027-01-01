@@ -162,6 +162,71 @@ async function outputFixture() {
   return { cwd, home, exportArgs, run };
 }
 
+for (const action of ['export', 'cite']) {
+  test(`receipt ${action} rejects directory syntax in a file --out`, async () => {
+    const { cwd, home, exportArgs, run } = await outputFixture();
+    try {
+      let args = exportArgs;
+      if (action === 'cite') {
+        await run([...exportArgs, '--out', 'bundle.json']);
+        args = ['cite', 'bundle.json', '--pack', 'skills.v5'];
+      }
+      const before = (await readdir(cwd)).sort();
+      const targets = ['reports/', 'reports/.', 'reports/week/..'];
+      if (path.sep === '\\') targets.push('reports\\');
+      for (const target of targets) {
+        const result = spawnSync(
+          process.execPath,
+          [cliPath, 'receipt', ...args, '--out', target],
+          { cwd, encoding: 'utf8' }
+        );
+        assert.deepEqual((await readdir(cwd)).sort(), before, target);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /--out.*file/i);
+        assert.equal(result.stdout, '');
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+}
+
+test('receipt --out accepts nested filenames and a trailing slash for --all', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    await run([...exportArgs, '--out', 'reports/bundle']);
+    const answer = await run([
+      'cite',
+      'reports/bundle',
+      '--pack',
+      'skills.v5',
+      '--out',
+      'reports/answer',
+    ]);
+    assert.deepEqual(
+      JSON.parse(await readFile(path.join(cwd, 'reports/answer'), 'utf8')),
+      answer
+    );
+    const manifest = await run([
+      'export',
+      '--all',
+      ...exportArgs.slice(2),
+      '--out',
+      'batch/',
+    ]);
+    assert.equal(manifest.exportedCount, 1);
+    await access(path.join(cwd, 'batch/manifest.json'));
+    if (path.sep === '/') {
+      await run([...exportArgs, '--out', 'reports/backslash\\']);
+      await access(path.join(cwd, 'reports/backslash\\'));
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('receipt hard-link failures give a safe alternative without publishing', async () => {
   const { cwd, home, exportArgs, run } = await outputFixture();
   const original = fsPromises.link;

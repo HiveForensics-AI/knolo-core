@@ -348,6 +348,16 @@ artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
 availability and a management root. All variants are read-only.
 
+### Receipt output paths
+
+For `knolo receipt export <receipt-id>` and `knolo receipt cite`, give `--out`
+a filename such as `reports/bundle.json` or `reports/answer.json`. A trailing
+path separator or a final `.` or `..` component is rejected without writing a
+file. Omit `--out` to print JSON to stdout.
+
+`knolo receipt export --all` instead requires a directory. For example,
+`--out reports/` puts the bundles and `manifest.json` in `reports/`.
+
 ### ICP Canister Workflow (LIVE)
 
 Deploy a Knolo knowledge canister on a local ICP replica, upload a `.knolo` pack, and query it with no middleware.
