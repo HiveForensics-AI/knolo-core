@@ -21,6 +21,7 @@ export {
   isKnowledgeImageV5,
   migrateV4ToV5,
   mountKnowledgeImageV5,
+  mountPinnedKnowledgeImageV5,
   openKnowledgeImageV5,
   stateRoot,
   verifyKnowledgeImageV5,
@@ -68,6 +69,7 @@ export type {
 } from './knowledge_freshness_v5.js';
 export type {
   CompressKnowledgeImageV5Options,
+  KnowledgeImagePinV5,
   KnowledgeImageReaderV5,
   VqfCompressionMode,
 } from './knowledge_image_v5.js';

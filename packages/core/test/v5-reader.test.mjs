@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import {
   compressKnowledgeImageV5,
   createKnowledgeImageV5,
+  mountKnowledgeImageV5,
+  mountPinnedKnowledgeImageV5,
   openKnowledgeImageV5,
   queryKnowledgeImageV5,
 } from '../dist/index.js';
@@ -23,6 +26,109 @@ function image(source = 'alpha') {
     ],
   });
 }
+
+function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+test('pinned mounts distinguish encodings of the same V5 state', () => {
+  const original = image('orchard guide');
+  const compressed = compressKnowledgeImageV5(original.bytes);
+  const pin = { sha256: sha256(original.bytes), stateRoot: original.stateRoot };
+  assert.equal(
+    mountKnowledgeImageV5(compressed.bytes).stateRoot,
+    pin.stateRoot
+  );
+  assert.notEqual(sha256(compressed.bytes), pin.sha256);
+  assert.throws(
+    () => mountPinnedKnowledgeImageV5(compressed.bytes, pin),
+    /SHA-256 mismatch/
+  );
+  assert.throws(
+    () =>
+      mountPinnedKnowledgeImageV5(original.bytes, {
+        ...pin,
+        stateRoot: image('other').stateRoot,
+      }),
+    /state root mismatch/
+  );
+  assert.throws(
+    () =>
+      mountPinnedKnowledgeImageV5(original.bytes, {
+        ...pin,
+        bytes: original.bytes.length + 1,
+      }),
+    /byte length mismatch/
+  );
+  assert.deepEqual(mountPinnedKnowledgeImageV5(original.bytes, pin), original);
+});
+
+test('pinned mounts verify the same bytes they return and require both pins', () => {
+  const original = image();
+  const pin = {
+    sha256: sha256(original.bytes),
+    stateRoot: original.stateRoot,
+    bytes: original.bytes.length,
+  };
+  const padded = Buffer.alloc(pin.bytes + 8);
+  padded.set(original.bytes, 4);
+  const mounted = mountPinnedKnowledgeImageV5(padded.subarray(4, -4), pin);
+  padded.fill(0);
+  assert.deepEqual(mounted, original);
+  for (const missing of [
+    null,
+    {},
+    { sha256: pin.sha256 },
+    { stateRoot: pin.stateRoot },
+    Object.create(pin),
+  ]) {
+    assert.throws(
+      () => mountPinnedKnowledgeImageV5(original.bytes, missing),
+      /pin/
+    );
+  }
+  const truncated = original.bytes.slice(0, 8);
+  assert.throws(
+    () =>
+      mountPinnedKnowledgeImageV5(truncated.buffer, {
+        sha256: sha256(truncated),
+        stateRoot: pin.stateRoot,
+      }),
+    /truncated header/
+  );
+});
+
+test('pinned mounts report the pin error for a revoked proxy', () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  assert.throws(() => mountPinnedKnowledgeImageV5(image().bytes, proxy), {
+    name: 'Error',
+    message: 'V5 image pin requires sha256 and stateRoot.',
+  });
+});
+
+test('pinned mounts report the pin error when inspecting or reading a field throws', () => {
+  const { bytes, stateRoot } = image();
+  const pin = { sha256: sha256(bytes), stateRoot, bytes: bytes.length };
+  for (const field of Object.keys(pin)) {
+    for (const trap of ['getOwnPropertyDescriptor', 'get']) {
+      const proxy = new Proxy(pin, {
+        [trap](target, key) {
+          if (key === field) throw new Error('pin trap failed');
+          return Reflect[trap](target, key);
+        },
+      });
+      assert.throws(
+        () => mountPinnedKnowledgeImageV5(bytes, proxy),
+        {
+          name: 'Error',
+          message: 'V5 image pin requires sha256 and stateRoot.',
+        },
+        `${trap} on ${field}`
+      );
+    }
+  }
+});
 
 test('openKnowledgeImageV5 verifies once and selectively returns owned objects', () => {
   const original = image();
