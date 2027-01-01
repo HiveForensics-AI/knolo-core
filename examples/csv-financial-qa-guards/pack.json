@@ -1,0 +1,34 @@
+{
+  "name": "csv-financial-qa-guards",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "runtime": "python>=3.10 (stdlib only)",
+  "zero_pii": true,
+  "rules": [
+    {
+      "id": "FIN-DEC-001",
+      "title": "Decimal Exact Arithmetic",
+      "description": "Use Decimal with ROUND_HALF_UP to 2 decimal places; forbid binary float for currency reconciliation."
+    },
+    {
+      "id": "FIN-NEG-002",
+      "title": "Strict Negative Currency Preservation",
+      "description": "Accept ASCII minus, Unicode minus (U+2212), and single outer accounting parentheses; normalize -0.00 to 0.00; reject invalid tokens instead of coercing to 0."
+    },
+    {
+      "id": "SEC-CWE1236-003",
+      "title": "CSV Formula Injection Neutralization",
+      "description": "Prefix single quote on text cells matching ^[\\s\\t\\r]*[=+\\-@]|^[\\t\\r]; preserve valid numeric columns untouched so negative numbers stay numeric."
+    },
+    {
+      "id": "CSV-ATOMIC-004",
+      "title": "Atomic Batch CSV Validation",
+      "description": "Reject entire batch on unclosed quotes, stray quotes, empty/duplicate headers, missing required headers, column count mismatch, or any invalid numeric cell."
+    },
+    {
+      "id": "PRIV-ZEROPII-005",
+      "title": "Zero-PII Blocking Guard",
+      "description": "Block forbidden PII/tax-ID column headers (ssn, ein, tin, email, phone, passport, guest_name, address) and SSN/email value patterns."
+    }
+  ]
+}
