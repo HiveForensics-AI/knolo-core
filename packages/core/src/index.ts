@@ -276,12 +276,24 @@ export { queryWithReceipt, verifyReceipt, packDigest } from './receipt.js';
 export {
   KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
   KNOLO_RECEIPT_BUNDLE_VERSION,
+  KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1,
+  KNOLO_REDACTION_MODE_LEGACY,
   OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
+  REDACTABLE_FIELD_SALT_BYTES,
+  commitField,
+  computeKnoloEvidenceRecordDigestV1,
+  computeKnoloQueryRecordDigestV1,
+  redactField,
+  verifyFieldCommitment,
   verifyKnoloReceiptBundleV1,
 } from './receipt_bundle.js';
 export type {
   KnoloReceiptBundleReportV1,
   KnoloReceiptBundleV1,
+  KnoloReceiptDigestMode,
+  KnoloReceiptRedactionMode,
+  RedactableField,
+  VerifyKnoloReceiptBundleOptionsV1,
 } from './receipt_bundle.js';
 export { makeContextPatch } from './patch.js';
 export { buildPack } from './builder.js';

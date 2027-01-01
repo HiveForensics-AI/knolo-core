@@ -6,14 +6,21 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1,
+  KNOLO_REDACTION_MODE_LEGACY,
   buildPack,
   canonicalCbor,
+  commitField,
+  computeKnoloEvidenceRecordDigestV1,
+  computeKnoloQueryRecordDigestV1,
   createKnowledgeImageV5,
   digestDomain,
   evaluateKnowledgeQueryPolicyV5,
   mountPackFromBuffer,
   queryKnowledgeImageV5,
   queryWithReceipt,
+  redactField,
+  verifyFieldCommitment,
   verifyKnoloReceiptBundleV1,
 } from '../dist/index.js';
 
@@ -620,5 +627,233 @@ test('a query bundle with sorted object keys still verifies authorization', () =
   assert.throws(
     () => verifyKnoloReceiptBundleV1(tampered, image.bytes),
     /Receipt bundle authorization mismatch/
+  );
+});
+
+function saltedQueryBundle(image, saltByte = 0x11) {
+  const base = queryBundle(image);
+  const salt = new Uint8Array(32).fill(saltByte);
+  const committed = commitField('caller', base.receipt.caller, salt);
+  const receiptBody = {
+    ...base.receipt,
+    digestMode: KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1,
+    callerCommitment: committed.commitment,
+    callerSalt: committed.disclosure.salt,
+  };
+  const receipt = {
+    ...receiptBody,
+    recordDigest: computeKnoloQueryRecordDigestV1(receiptBody),
+  };
+  return { ...base, receipt };
+}
+
+function saltedEvidenceBundle(image, saltByte = 0x22) {
+  const base = evidenceBundle(image);
+  const salt = new Uint8Array(32).fill(saltByte);
+  const committed = commitField('caller', base.receipt.caller, salt);
+  const receiptBody = {
+    ...base.receipt,
+    digestMode: KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1,
+    callerCommitment: committed.commitment,
+    callerSalt: committed.disclosure.salt,
+  };
+  const receipt = {
+    ...receiptBody,
+    recordDigest: computeKnoloEvidenceRecordDigestV1(receiptBody),
+  };
+  return { ...base, receipt };
+}
+
+function redactSalted(bundle) {
+  const receipt = { ...bundle.receipt };
+  delete receipt.caller;
+  delete receipt.callerSalt;
+  return {
+    ...bundle,
+    redacted: { caller: true, mode: KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1 },
+    receipt,
+  };
+}
+
+test('commitField, redactField, and verifyFieldCommitment enforce 32-byte salts and tamper detection', () => {
+  const caller = { agentId: 'mcp', runId: 'run-42' };
+  const salt = new Uint8Array(32).fill(0x5a);
+  const committed = commitField('caller', caller, salt);
+  assert.match(committed.commitment, /^sha256-[a-f0-9]{64}$/);
+  assert.equal(committed.disclosure?.salt, '5a'.repeat(32));
+  assert.deepEqual(committed.disclosure?.value, caller);
+  verifyFieldCommitment('caller', committed);
+
+  const redacted = redactField(committed);
+  assert.deepEqual(redacted, { commitment: committed.commitment });
+  assert.equal('disclosure' in redacted, false);
+  verifyFieldCommitment('caller', redacted);
+
+  assert.throws(
+    () => commitField('caller', caller, new Uint8Array(16)),
+    /32-byte Uint8Array/
+  );
+  assert.throws(
+    () => commitField('Caller!', caller, salt),
+    /lowercase ASCII token/
+  );
+  assert.throws(
+    () =>
+      verifyFieldCommitment('caller', {
+        commitment: committed.commitment,
+        disclosure: {
+          salt: committed.disclosure.salt,
+          value: { agentId: 'evil' },
+        },
+      }),
+    /Disclosed caller commitment mismatch/
+  );
+});
+
+test('salted-v1 query and evidence bundles keep verifiable record digests after redaction and pass schemas', () => {
+  const image = imageWith('billing note');
+  const unredactedQuery = saltedQueryBundle(image);
+  const redactedQuery = redactSalted(unredactedQuery);
+  assert.equal(redactedQuery.receipt.caller, undefined);
+  assert.equal(redactedQuery.receipt.callerSalt, undefined);
+  assert.equal(
+    redactedQuery.receipt.recordDigest,
+    unredactedQuery.receipt.recordDigest
+  );
+
+  const unredactedQueryReport = verifyKnoloReceiptBundleV1(
+    unredactedQuery,
+    image.bytes,
+    { strict: true }
+  );
+  assert.equal(unredactedQueryReport.redactionMode, 'none');
+  assert.equal(unredactedQueryReport.recordDigestVerified, true);
+
+  const redactedQueryReport = verifyKnoloReceiptBundleV1(
+    redactedQuery,
+    image.bytes,
+    { strict: true }
+  );
+  assert.equal(redactedQueryReport.redactedCaller, true);
+  assert.equal(
+    redactedQueryReport.redactionMode,
+    KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1
+  );
+  assert.equal(redactedQueryReport.recordDigestVerified, true);
+
+  // Editing durationMs on a redacted salted-v1 query receipt now fails closed.
+  const tamperedDuration = structuredClone(redactedQuery);
+  tamperedDuration.receipt.durationMs = 999;
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(tamperedDuration, image.bytes),
+    /Receipt bundle record digest mismatch/
+  );
+
+  // Editing callerCommitment or recordDigest fails closed.
+  const tamperedCommitment = structuredClone(redactedQuery);
+  tamperedCommitment.receipt.callerCommitment = `sha256-${'00'.repeat(32)}`;
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(tamperedCommitment, image.bytes),
+    /Receipt bundle record digest mismatch/
+  );
+
+  // Disclosed caller mismatch, leftover caller/salt, and missing/unknown digestMode fail closed.
+  const wrongCaller = structuredClone(unredactedQuery);
+  wrongCaller.receipt.caller = { agentId: 'impostor' };
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(wrongCaller, image.bytes),
+    /Disclosed caller commitment mismatch/
+  );
+
+  const leakedSalt = structuredClone(redactedQuery);
+  leakedSalt.receipt.callerSalt = unredactedQuery.receipt.callerSalt;
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(leakedSalt, image.bytes),
+    /still contains callerSalt/
+  );
+
+  const leakedCaller = structuredClone(redactedQuery);
+  leakedCaller.receipt.caller = unredactedQuery.receipt.caller;
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(leakedCaller, image.bytes),
+    /still contains caller/
+  );
+
+  const missingMode = structuredClone(redactedQuery);
+  delete missingMode.receipt.digestMode;
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(missingMode, image.bytes),
+    /digestMode is missing or unsupported/
+  );
+
+  const unknownMode = structuredClone(redactedQuery);
+  unknownMode.receipt.digestMode = 'plain-v0';
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(unknownMode, image.bytes),
+    /digestMode is missing or unsupported/
+  );
+
+  // Evidence receipts (er_) behave identically under salted-v1 redaction.
+  const unredactedEvidence = saltedEvidenceBundle(image);
+  const redactedEvidence = redactSalted(unredactedEvidence);
+  assert.equal(redactedEvidence.receipt.caller, undefined);
+  assert.equal(redactedEvidence.receipt.callerSalt, undefined);
+  assert.equal(
+    redactedEvidence.receipt.recordDigest,
+    unredactedEvidence.receipt.recordDigest
+  );
+  const evReport = verifyKnoloReceiptBundleV1(redactedEvidence, image.bytes, {
+    strict: true,
+  });
+  assert.equal(evReport.redactionMode, KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1);
+  assert.equal(evReport.recordDigestVerified, true);
+
+  const tamperedCreatedAt = structuredClone(redactedEvidence);
+  tamperedCreatedAt.receipt.createdAt = '2026-12-02T00:00:00.000Z';
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(tamperedCreatedAt, image.bytes),
+    /Receipt bundle record digest mismatch/
+  );
+
+  // Legacy redacted v1 bundles are marked legacy-redacted and rejected in strict mode.
+  const legacyRedactedQuery = redact(queryBundle(image));
+  const legacyReport = verifyKnoloReceiptBundleV1(
+    legacyRedactedQuery,
+    image.bytes
+  );
+  assert.equal(legacyReport.redactionMode, KNOLO_REDACTION_MODE_LEGACY);
+  assert.equal(legacyReport.recordDigestVerified, false);
+  assert.throws(
+    () =>
+      verifyKnoloReceiptBundleV1(legacyRedactedQuery, image.bytes, {
+        strict: true,
+      }),
+    /Legacy redacted receipt bundle has no verifiable record digest/
+  );
+
+  // Schema checks for salted-v1 unredacted and redacted query & evidence bundles.
+  const bundleSchema = loadSchema('knolo-receipt-bundle-v1.schema.json');
+  const bundleFile = path.join(
+    schemaDir,
+    'knolo-receipt-bundle-v1.schema.json'
+  );
+  for (const candidate of [
+    unredactedQuery,
+    redactedQuery,
+    unredactedEvidence,
+    redactedEvidence,
+    {
+      ...legacyRedactedQuery,
+      redacted: { caller: true, mode: KNOLO_REDACTION_MODE_LEGACY },
+    },
+  ]) {
+    assert.equal(
+      matches(bundleSchema, candidate, bundleSchema, bundleFile),
+      true
+    );
+  }
+  assert.equal(
+    matches(bundleSchema, leakedSalt, bundleSchema, bundleFile),
+    false
   );
 });

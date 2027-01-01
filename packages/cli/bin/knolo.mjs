@@ -305,10 +305,10 @@ ${describeRegistryListPages('packs')}
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
     verify: 'Usage: knolo verify <pack.knolo>',
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
-    receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
-       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+    receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact] [--strict]
+       knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact] [--strict]
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--strict]
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>] [--strict]
 
 Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
@@ -318,7 +318,7 @@ cite prints a knolo-verified-answer-v1 object after that check succeeds. The obj
 A publisher/slug@version argument is not downloaded. Receipt verify does not contact a registry.
 The image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven. SATISFIED means evidence requirements were met. This object does not decide a claim.
---redact omits the caller and the record digest. The query text stays, because the plan is part of the proof. If the question is private, do not share the receipt.
+--redact omits the caller and its salt while keeping callerCommitment and recordDigest on salted-v1 receipts. Legacy receipts without a salted commitment export as legacy-redacted; --strict rejects legacy-redacted bundles. The query text stays, because the plan is part of the proof. If the question is private, do not share the receipt.
 Evidence verify checks the record digest and the image pins. It does not replay the tool, and it does not mean the outcome is true.
 A failed cite prints nothing and writes nothing.
 V4 receipt-v1 stays on knolo explain. This command does not add an MCP tool.`,

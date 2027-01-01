@@ -3,6 +3,7 @@ import {
   knowledgePolicyRootV5,
   mountKnowledgeImageV5,
   verifyKnowledgeImageV5,
+  type Digest,
   type KnowledgeImageV5,
   type KnowledgePolicyV1,
 } from './knowledge_image_v5.js';
@@ -21,8 +22,13 @@ export const KNOLO_RECEIPT_BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
 export const OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
 export const KNOLO_MCP_EVIDENCE_RECEIPT_VERSION =
   'knolo-mcp-evidence-receipt-v1';
+export const KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1 = 'salted-v1';
+export const KNOLO_REDACTION_MODE_LEGACY = 'legacy-redacted';
+export const REDACTABLE_FIELD_SALT_BYTES = 32;
 
 const QUERY_DIGEST_DOMAIN = 'openclaw-query-receipt';
+const FIELD_COMMITMENT_DOMAIN_PREFIX = 'receipt-field-';
+const FIELD_NAME_TOKEN = /^[a-z0-9][a-z0-9_-]*$/;
 const HEX_64 = /^[a-f0-9]{64}$/;
 const STATE_ROOT = /^sha256-[a-f0-9]{64}$/;
 const QUERY_ID = /^qr_[a-f0-9]{24}$/;
@@ -40,6 +46,9 @@ const QUERY_FIELDS = [
   'version',
   'receiptId',
   'recordDigest',
+  'digestMode',
+  'callerCommitment',
+  'callerSalt',
   'createdAt',
   'imageId',
   'byteSha256',
@@ -57,6 +66,9 @@ const EVIDENCE_FIELDS = [
   'version',
   'receiptId',
   'recordDigest',
+  'digestMode',
+  'callerCommitment',
+  'callerSalt',
   'createdAt',
   'imageId',
   'byteSha256',
@@ -66,6 +78,21 @@ const EVIDENCE_FIELDS = [
   'graphSha256',
   'outcome',
 ] as const;
+
+export type KnoloReceiptDigestMode = typeof KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1;
+export type KnoloReceiptRedactionMode =
+  | 'none'
+  | typeof KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1
+  | typeof KNOLO_REDACTION_MODE_LEGACY;
+
+export type RedactableField<T> = {
+  commitment: Digest;
+  disclosure?: { salt: string; value: T };
+};
+
+export type VerifyKnoloReceiptBundleOptionsV1 = {
+  strict?: boolean;
+};
 
 export type KnoloReceiptBundleV1 = {
   version: typeof KNOLO_RECEIPT_BUNDLE_VERSION;
@@ -79,7 +106,12 @@ export type KnoloReceiptBundleV1 = {
   };
   principal: string;
   policy: KnowledgePolicyV1;
-  redacted: { caller: true } | null;
+  redacted: {
+    caller: true;
+    mode?:
+      | typeof KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1
+      | typeof KNOLO_REDACTION_MODE_LEGACY;
+  } | null;
   receipt: Record<string, unknown>;
 };
 
@@ -92,11 +124,121 @@ export type KnoloReceiptBundleReportV1 = {
   stateRoot: string;
   principal: string;
   redactedCaller: boolean;
+  redactionMode: KnoloReceiptRedactionMode;
+  recordDigestVerified: boolean;
   integrity: 'record-and-replay' | 'record-and-pins';
   decision?: KnowledgeAuthorizationResultV1['decision'];
   tool?: string;
   toolReplayed?: false;
 };
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i]!.toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function assertFieldName(name: string): void {
+  if (typeof name !== 'string' || !FIELD_NAME_TOKEN.test(name)) {
+    throw new Error('Redactable field name must be a lowercase ASCII token.');
+  }
+}
+
+/**
+ * Commit to a redactable field using a fresh 32-byte random salt so removing
+ * the disclosure keeps the commitment and record digest verifiable without
+ * publishing an unsalted hash of a guessable value.
+ */
+export function commitField(
+  name: string,
+  value: CborValue,
+  salt: Uint8Array
+): RedactableField<CborValue> {
+  assertFieldName(name);
+  if (!isUint8Array(salt)) {
+    throw new Error(
+      `Redactable field salt must be a ${REDACTABLE_FIELD_SALT_BYTES}-byte Uint8Array.`
+    );
+  }
+  const copiedSalt = asBytes(salt);
+  if (copiedSalt.byteLength !== REDACTABLE_FIELD_SALT_BYTES) {
+    throw new Error(
+      `Redactable field salt must be a ${REDACTABLE_FIELD_SALT_BYTES}-byte Uint8Array.`
+    );
+  }
+  const saltHex = bytesToHex(copiedSalt);
+  const snapValue = snapshotBundleValue(
+    value,
+    new Set(),
+    `field.${name}`
+  ) as CborValue;
+  const commitment = digestDomain(
+    `${FIELD_COMMITMENT_DOMAIN_PREFIX}${name}`,
+    canonicalCbor({ salt: saltHex, value: snapValue })
+  );
+  return {
+    commitment,
+    disclosure: { salt: saltHex, value: snapValue },
+  };
+}
+
+/**
+ * Return a redacted copy of a committed field with `disclosure` removed.
+ */
+export function redactField<T>(field: RedactableField<T>): RedactableField<T> {
+  const rec = record(field, 'Redactable field');
+  rejectUnknown(rec, ['commitment', 'disclosure'], 'Redactable field');
+  const commitment = stringField(rec, 'commitment', 'Redactable field');
+  if (!STATE_ROOT.test(commitment)) {
+    throw new Error('Redactable field commitment is invalid.');
+  }
+  return { commitment: commitment as Digest };
+}
+
+/**
+ * Verify a `RedactableField<T>` structure and, when disclosed, recompute the
+ * salted commitment and fail closed on any mismatch.
+ */
+export function verifyFieldCommitment<T extends CborValue>(
+  name: string,
+  field: RedactableField<T>
+): void {
+  assertFieldName(name);
+  const rec = record(field, 'Redactable field');
+  rejectUnknown(rec, ['commitment', 'disclosure'], 'Redactable field');
+  const commitment = stringField(rec, 'commitment', 'Redactable field');
+  if (!STATE_ROOT.test(commitment)) {
+    throw new Error('Redactable field commitment is invalid.');
+  }
+  if (!own(rec, 'disclosure') || rec.disclosure === undefined) {
+    return;
+  }
+  const disclosure = record(rec.disclosure, 'Redactable field disclosure');
+  rejectUnknown(disclosure, ['salt', 'value'], 'Redactable field disclosure');
+  const salt = stringField(disclosure, 'salt', 'Redactable field disclosure');
+  if (!HEX_64.test(salt)) {
+    throw new Error(
+      'Redactable field salt must be 64 lowercase hex characters.'
+    );
+  }
+  if (!own(disclosure, 'value') || disclosure.value === undefined) {
+    throw new Error('Redactable field disclosure is missing value.');
+  }
+  const snapValue = snapshotBundleValue(
+    disclosure.value,
+    new Set(),
+    `field.${name}`
+  ) as CborValue;
+  const expected = digestDomain(
+    `${FIELD_COMMITMENT_DOMAIN_PREFIX}${name}`,
+    canonicalCbor({ salt, value: snapValue })
+  );
+  if (expected !== commitment) {
+    throw new Error(`Disclosed ${name} commitment mismatch.`);
+  }
+}
 
 /**
  * Verify a portable receipt bundle against image bytes.
@@ -105,8 +247,10 @@ export type KnoloReceiptBundleReportV1 = {
  */
 export function verifyKnoloReceiptBundleV1(
   bundle: unknown,
-  image: ArrayBufferLike | Uint8Array
+  image: ArrayBufferLike | Uint8Array,
+  options?: VerifyKnoloReceiptBundleOptionsV1
 ): KnoloReceiptBundleReportV1 {
+  const strict = parseVerifyOptions(options);
   const parsed = parseBundle(bundle);
   const bytes = asBytes(image);
   const byteSha256 = sha256Hex(bytes);
@@ -128,10 +272,30 @@ export function verifyKnoloReceiptBundleV1(
     throw new Error('Receipt bundle policy root mismatch.');
   }
   if (parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
-    return verifyQuery(parsed, mounted);
+    return verifyQuery(parsed, mounted, strict);
   }
-  return verifyEvidence(parsed, mounted);
+  return verifyEvidence(parsed, mounted, strict);
 }
+
+function parseVerifyOptions(
+  options: VerifyKnoloReceiptBundleOptionsV1 | undefined
+): boolean {
+  if (options === undefined) return false;
+  const rec = record(options, 'Receipt bundle verify options');
+  rejectUnknown(rec, ['strict'], 'Receipt bundle verify options');
+  if (own(rec, 'strict') && rec.strict !== undefined) {
+    if (typeof rec.strict !== 'boolean') {
+      throw new Error('Receipt bundle strict option must be a boolean.');
+    }
+    return rec.strict;
+  }
+  return false;
+}
+
+type DeclaredRedactionMode =
+  | typeof KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1
+  | typeof KNOLO_REDACTION_MODE_LEGACY
+  | null;
 
 type ParsedBundle = {
   type: KnoloReceiptBundleV1['type'];
@@ -139,14 +303,131 @@ type ParsedBundle = {
   principal: string;
   policy: KnowledgePolicyV1;
   redactedCaller: boolean;
+  declaredRedactionMode: DeclaredRedactionMode;
   receipt: Record<string, unknown>;
   receiptByteSha256: string;
   receiptStateRoot: string;
 };
 
+function verifyCallerAndRecordIntegrity(
+  bundle: ParsedBundle,
+  allowedFields: readonly string[],
+  label: 'Query receipt' | 'Evidence receipt',
+  expectedDigestFormat: RegExp,
+  computeDigest: (receipt: Record<string, unknown>) => string,
+  strict: boolean
+): { redactionMode: KnoloReceiptRedactionMode; recordDigestVerified: boolean } {
+  const receipt = bundle.receipt;
+  const redactedLabel = `Redacted ${label.toLowerCase()}`;
+  const hasSaltedMetadata =
+    own(receipt, 'digestMode') ||
+    own(receipt, 'callerCommitment') ||
+    own(receipt, 'callerSalt');
+
+  rejectUnknown(
+    receipt,
+    allowedFields,
+    bundle.redactedCaller ? redactedLabel : label
+  );
+
+  if (
+    hasSaltedMetadata ||
+    bundle.declaredRedactionMode === KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1
+  ) {
+    if (
+      !own(receipt, 'digestMode') ||
+      receipt.digestMode !== KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1
+    ) {
+      throw new Error('Receipt digestMode is missing or unsupported.');
+    }
+    if (bundle.declaredRedactionMode === KNOLO_REDACTION_MODE_LEGACY) {
+      throw new Error(
+        'Receipt bundle redaction mode conflicts with receipt digestMode.'
+      );
+    }
+    requireFields(
+      receipt,
+      ['callerCommitment', 'recordDigest'],
+      bundle.redactedCaller ? redactedLabel : label
+    );
+    const commitment = stringField(
+      receipt,
+      'callerCommitment',
+      bundle.redactedCaller ? redactedLabel : label
+    );
+    if (!STATE_ROOT.test(commitment)) {
+      throw new Error(`${label} callerCommitment is invalid.`);
+    }
+    if (bundle.redactedCaller) {
+      rejectFields(receipt, ['caller', 'callerSalt'], redactedLabel);
+    } else {
+      requireFields(receipt, ['caller', 'callerSalt'], label);
+      parseCaller(receipt.caller);
+      const salt = stringField(receipt, 'callerSalt', label);
+      if (!HEX_64.test(salt)) {
+        throw new Error(
+          `${label} callerSalt must be 64 lowercase hex characters.`
+        );
+      }
+      verifyFieldCommitment('caller', {
+        commitment: commitment as Digest,
+        disclosure: { salt, value: receipt.caller as CborValue },
+      });
+    }
+    const digest = stringField(receipt, 'recordDigest', label);
+    if (
+      !expectedDigestFormat.test(digest) ||
+      digest !== computeDigest(receipt)
+    ) {
+      throw new Error('Receipt bundle record digest mismatch.');
+    }
+    return {
+      redactionMode: bundle.redactedCaller
+        ? KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1
+        : 'none',
+      recordDigestVerified: true,
+    };
+  }
+
+  if (bundle.redactedCaller) {
+    rejectFields(
+      receipt,
+      [
+        'caller',
+        'callerSalt',
+        'callerCommitment',
+        'digestMode',
+        'recordDigest',
+      ],
+      redactedLabel
+    );
+    if (strict) {
+      throw new Error(
+        'Legacy redacted receipt bundle has no verifiable record digest (rejected in strict mode).'
+      );
+    }
+    return {
+      redactionMode: KNOLO_REDACTION_MODE_LEGACY,
+      recordDigestVerified: false,
+    };
+  }
+
+  requireFields(receipt, ['caller', 'recordDigest'], label);
+  const digest = stringField(receipt, 'recordDigest', label);
+  if (!expectedDigestFormat.test(digest) || digest !== computeDigest(receipt)) {
+    throw new Error('Receipt bundle record digest mismatch.');
+  }
+  parseCaller(receipt.caller);
+  return {
+    redactionMode: 'none',
+    recordDigestVerified: true,
+  };
+}
+
 function verifyQuery(
   bundle: ParsedBundle,
-  image: KnowledgeImageV5
+  image: KnowledgeImageV5,
+  strict: boolean
 ): KnoloReceiptBundleReportV1 {
   const receipt = bundle.receipt;
   requireFields(
@@ -154,18 +435,15 @@ function verifyQuery(
     ['query', 'queryResult', 'authorization', 'returned'],
     'Query receipt'
   );
-  if (bundle.redactedCaller) {
-    rejectFields(receipt, ['caller', 'recordDigest'], 'Redacted query receipt');
-    rejectUnknown(receipt, QUERY_FIELDS, 'Redacted query receipt');
-  } else {
-    requireFields(receipt, ['caller', 'recordDigest'], 'Query receipt');
-    rejectUnknown(receipt, QUERY_FIELDS, 'Query receipt');
-    const digest = stringField(receipt, 'recordDigest', 'Query receipt');
-    if (!STATE_ROOT.test(digest) || digest !== queryRecordDigest(receipt)) {
-      throw new Error('Receipt bundle record digest mismatch.');
-    }
-    parseCaller(receipt.caller);
-  }
+  const { redactionMode, recordDigestVerified } =
+    verifyCallerAndRecordIntegrity(
+      bundle,
+      QUERY_FIELDS,
+      'Query receipt',
+      STATE_ROOT,
+      queryRecordDigest,
+      strict
+    );
   const query = stringField(receipt, 'query', 'Query receipt');
   if (!query) throw new Error('Query receipt is missing the query text.');
   const queryResult = receipt.queryResult as KnowledgeQueryResultV1;
@@ -210,6 +488,8 @@ function verifyQuery(
     stateRoot: image.stateRoot,
     principal: bundle.principal,
     redactedCaller: bundle.redactedCaller,
+    redactionMode,
+    recordDigestVerified,
     integrity: 'record-and-replay',
     decision: expected.decision,
   };
@@ -217,7 +497,8 @@ function verifyQuery(
 
 function verifyEvidence(
   bundle: ParsedBundle,
-  image: KnowledgeImageV5
+  image: KnowledgeImageV5,
+  strict: boolean
 ): KnoloReceiptBundleReportV1 {
   const receipt = bundle.receipt;
   requireFields(
@@ -225,26 +506,21 @@ function verifyEvidence(
     ['tool', 'graphSha256', 'outcome'],
     'Evidence receipt'
   );
-  if (bundle.redactedCaller) {
-    rejectFields(
-      receipt,
-      ['caller', 'recordDigest'],
-      'Redacted evidence receipt'
+  const { redactionMode, recordDigestVerified } =
+    verifyCallerAndRecordIntegrity(
+      bundle,
+      EVIDENCE_FIELDS,
+      'Evidence receipt',
+      HEX_64,
+      evidenceRecordDigest,
+      strict
     );
-    rejectUnknown(receipt, EVIDENCE_FIELDS, 'Redacted evidence receipt');
+  if (bundle.redactedCaller) {
     rejectUnknown(
       record(receipt.outcome, 'Evidence outcome'),
       ['status', 'ok', 'code', 'roots'],
       'Redacted evidence outcome'
     );
-  } else {
-    requireFields(receipt, ['caller', 'recordDigest'], 'Evidence receipt');
-    rejectUnknown(receipt, EVIDENCE_FIELDS, 'Evidence receipt');
-    const digest = stringField(receipt, 'recordDigest', 'Evidence receipt');
-    if (!HEX_64.test(digest) || digest !== evidenceRecordDigest(receipt)) {
-      throw new Error('Receipt bundle record digest mismatch.');
-    }
-    parseCaller(receipt.caller);
   }
   const tool = stringField(receipt, 'tool', 'Evidence receipt');
   if (!EVIDENCE_TOOLS.has(tool)) {
@@ -267,6 +543,8 @@ function verifyEvidence(
     stateRoot: image.stateRoot,
     principal: bundle.principal,
     redactedCaller: bundle.redactedCaller,
+    redactionMode,
+    recordDigestVerified,
     integrity: 'record-and-pins',
     tool,
     toolReplayed: false,
@@ -327,7 +605,7 @@ function parseBundle(value: unknown): ParsedBundle {
   } catch (error) {
     throw new Error(`Receipt bundle policy is invalid: ${messageOf(error)}`);
   }
-  const redactedCaller = parseRedacted(
+  const { redactedCaller, declaredRedactionMode } = parseRedacted(
     own(bundle, 'redacted') ? bundle.redacted : undefined
   );
   const receipt = record(
@@ -366,20 +644,36 @@ function parseBundle(value: unknown): ParsedBundle {
     principal,
     policy,
     redactedCaller,
+    declaredRedactionMode,
     receipt,
     receiptByteSha256,
     receiptStateRoot,
   };
 }
 
-function parseRedacted(value: unknown): boolean {
-  if (value === null) return false;
+function parseRedacted(value: unknown): {
+  redactedCaller: boolean;
+  declaredRedactionMode: DeclaredRedactionMode;
+} {
+  if (value === null) {
+    return { redactedCaller: false, declaredRedactionMode: null };
+  }
   const redacted = record(value, 'Receipt bundle redaction');
-  rejectUnknown(redacted, ['caller'], 'Receipt bundle redaction');
+  rejectUnknown(redacted, ['caller', 'mode'], 'Receipt bundle redaction');
   if (!own(redacted, 'caller') || redacted.caller !== true) {
     throw new Error('Receipt bundle redaction must name the caller.');
   }
-  return true;
+  let declaredRedactionMode: DeclaredRedactionMode = null;
+  if (own(redacted, 'mode') && redacted.mode !== undefined) {
+    if (
+      redacted.mode !== KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1 &&
+      redacted.mode !== KNOLO_REDACTION_MODE_LEGACY
+    ) {
+      throw new Error('Unsupported receipt bundle redaction mode.');
+    }
+    declaredRedactionMode = redacted.mode;
+  }
+  return { redactedCaller: true, declaredRedactionMode };
 }
 
 function checkQueryExtras(
@@ -492,9 +786,25 @@ function checkQueryMatch(
   }
 }
 
+export function computeKnoloQueryRecordDigestV1(
+  receipt: Record<string, unknown>
+): string {
+  return queryRecordDigest(receipt);
+}
+
+export function computeKnoloEvidenceRecordDigestV1(
+  receipt: Record<string, unknown>
+): string {
+  return evidenceRecordDigest(receipt);
+}
+
 function queryRecordDigest(receipt: Record<string, unknown>): string {
   const body = { ...receipt };
   delete body.recordDigest;
+  if (body.digestMode === KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1) {
+    delete body.caller;
+    delete body.callerSalt;
+  }
   return digestDomain(
     QUERY_DIGEST_DOMAIN,
     canonicalCbor(body as never as CborValue)
@@ -504,6 +814,10 @@ function queryRecordDigest(receipt: Record<string, unknown>): string {
 function evidenceRecordDigest(receipt: Record<string, unknown>): string {
   const body = { ...receipt };
   delete body.recordDigest;
+  if (body.digestMode === KNOLO_RECEIPT_DIGEST_MODE_SALTED_V1) {
+    delete body.caller;
+    delete body.callerSalt;
+  }
   // Same bytes as the evidence writer: SHA-256 of sorted-key JSON, raw hex.
   return sha256Hex(
     getTextEncoder().encode(JSON.stringify(canonicalizeJson(body)))
@@ -520,7 +834,11 @@ function canonicalizeJson(
   if (depth > MAX_BUNDLE_NESTING_DEPTH) {
     throw new Error('Receipt bundle exceeds maximum nesting depth.');
   }
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
     return value;
   }
   if (typeof value === 'number') {
@@ -599,11 +917,7 @@ function parseCaller(value: unknown): void {
 
 function parseOutcome(value: unknown): void {
   const outcome = record(value, 'Evidence outcome');
-  rejectUnknown(
-    outcome,
-    ['status', 'ok', 'code', 'roots'],
-    'Evidence outcome'
-  );
+  rejectUnknown(outcome, ['status', 'ok', 'code', 'roots'], 'Evidence outcome');
   if (
     own(outcome, 'status') &&
     outcome.status !== undefined &&

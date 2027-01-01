@@ -69,9 +69,17 @@ async function fixture() {
 
 function redigest(receipt) {
   const { recordDigest: _recordDigest, ...body } = receipt;
+  const digestBody = { ...body };
+  if (digestBody.digestMode === 'salted-v1') {
+    delete digestBody.caller;
+    delete digestBody.callerSalt;
+  }
   return {
     ...body,
-    recordDigest: digestDomain('openclaw-query-receipt', canonicalCbor(body)),
+    recordDigest: digestDomain(
+      'openclaw-query-receipt',
+      canonicalCbor(digestBody)
+    ),
   };
 }
 
@@ -224,6 +232,35 @@ test('verifyReceipt rejects mismatched receiptId, forged version, non-string que
           error instanceof KnoloPluginError && error.code === 'IMAGE_INVALID'
       );
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('new query receipts store a 32-byte salted caller commitment and reject caller tampering', async () => {
+  const { root, service } = await fixture();
+  try {
+    const { receiptId, receiptPath, receipt } = await searchAndRead(
+      root,
+      service,
+      'enterprise refunds'
+    );
+    assert.equal(receipt.digestMode, 'salted-v1');
+    assert.match(receipt.callerCommitment, /^sha256-[a-f0-9]{64}$/);
+    assert.match(receipt.callerSalt, /^[a-f0-9]{64}$/);
+
+    // Mutating caller without updating callerCommitment must fail even though recordDigest excludes caller.
+    await writeFile(
+      receiptPath,
+      JSON.stringify({ ...receipt, caller: { agentId: 'spoofed-agent' } })
+    );
+    await assert.rejects(
+      service.verifyReceipt(receiptId),
+      (error) =>
+        error instanceof KnoloPluginError &&
+        error.code === 'IMAGE_INVALID' &&
+        /caller commitment mismatch/i.test(error.message)
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
