@@ -108,29 +108,72 @@ export function verifyKnoloReceiptBundleV1(
   image: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleReportV1 {
   const parsed = parseBundle(bundle);
+  return createImageVerifier(image)(parsed);
+}
+
+function createImageVerifier(image: ArrayBufferLike | Uint8Array) {
   const bytes = asBytes(image);
   const byteSha256 = sha256Hex(bytes);
-  if (
-    byteSha256 !== parsed.pack.byteSha256 ||
-    byteSha256 !== parsed.receiptByteSha256
-  ) {
-    throw new Error('Receipt bundle pack byte digest mismatch.');
+  let mounted: KnowledgeImageV5 | undefined;
+  return (parsed: ParsedBundle): KnoloReceiptBundleReportV1 => {
+    if (
+      byteSha256 !== parsed.pack.byteSha256 ||
+      byteSha256 !== parsed.receiptByteSha256
+    ) {
+      throw new Error('Receipt bundle pack byte digest mismatch.');
+    }
+    if (!mounted) {
+      verifyKnowledgeImageV5(bytes);
+      mounted = mountKnowledgeImageV5(bytes);
+    }
+    if (
+      mounted.stateRoot !== parsed.pack.stateRoot ||
+      mounted.stateRoot !== parsed.receiptStateRoot
+    ) {
+      throw new Error('Receipt bundle state root mismatch.');
+    }
+    if (knowledgePolicyRootV5(parsed.policy) !== mounted.commit.policyRoot) {
+      throw new Error('Receipt bundle policy root mismatch.');
+    }
+    return parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
+      ? verifyQuery(parsed, mounted)
+      : verifyEvidence(parsed, mounted);
+  };
+}
+
+type ReturnedSpan = { objectId: string; start: number; end: number };
+
+export function measureKnoloReceiptBytesV1(
+  bundles: readonly unknown[],
+  image: ArrayBufferLike | Uint8Array
+): { spanCount: number; returnedBytes: number; uniqueBytes: number } {
+  if (!Array.isArray(bundles) || bundles.length === 0) {
+    throw new Error('Expected a non-empty array of query receipt bundles.');
   }
-  verifyKnowledgeImageV5(bytes);
-  const mounted = mountKnowledgeImageV5(bytes);
-  if (
-    mounted.stateRoot !== parsed.pack.stateRoot ||
-    mounted.stateRoot !== parsed.receiptStateRoot
-  ) {
-    throw new Error('Receipt bundle state root mismatch.');
+  const verify = createImageVerifier(image);
+  const spans: ReturnedSpan[] = [];
+  for (let i = 0; i < bundles.length; i++) {
+    const parsed = parseBundle(bundles[i]);
+    if (parsed.type !== OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
+      throw new Error('Byte measurement requires query receipts.');
+    }
+    verify(parsed);
+    for (const span of parsed.receipt.returned as ReturnedSpan[]) {
+      spans.push(span);
+    }
   }
-  if (knowledgePolicyRootV5(parsed.policy) !== mounted.commit.policyRoot) {
-    throw new Error('Receipt bundle policy root mismatch.');
+
+  spans.sort((a, b) => a.start - b.start);
+  const ends = new Map<string, number>();
+  let returnedBytes = 0;
+  let uniqueBytes = 0;
+  for (const { objectId, start, end } of spans) {
+    const previous = ends.get(objectId) ?? 0;
+    returnedBytes += end - start;
+    uniqueBytes += Math.max(0, end - Math.max(previous, start));
+    ends.set(objectId, Math.max(previous, end));
   }
-  if (parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
-    return verifyQuery(parsed, mounted);
-  }
-  return verifyEvidence(parsed, mounted);
+  return { spanCount: spans.length, returnedBytes, uniqueBytes };
 }
 
 type ParsedBundle = {

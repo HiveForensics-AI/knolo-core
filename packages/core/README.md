@@ -56,6 +56,29 @@ Invalid packs reject with the parser or integrity error. The runtime-neutral
 Native applications should load local bytes with their host filesystem API and
 pass them to `mountPack({ src: bytes })`.
 
+## Count distinct bytes across query receipts
+
+To check how much source material several searches returned from the same
+V5 image, pass a non-empty array of portable query bundles and the image bytes:
+
+```js
+import { measureKnoloReceiptBytesV1 } from '@knolo/core';
+
+const { spanCount, returnedBytes, uniqueBytes } = measureKnoloReceiptBytesV1(
+  [firstBundle, secondBundle],
+  imageBytes
+);
+```
+
+Two excerpts `[0, 7)` and `[4, 10)` from one object count as two spans,
+13 returned bytes and 10 unique bytes. Equal offsets in different objects
+count separately. The totals describe recorded byte ranges, not tokens,
+search hits or the truth of an answer. No text or caller data is returned.
+
+The helper verifies every bundle against the same image, including
+caller-redacted queries. A failed verification or an evidence receipt stops
+measurement without returning a partial total.
+
 ## V5 Knowledge Image foundation
 
 The V5 foundation adds a read-only, verifiable Knowledge Image contract while
