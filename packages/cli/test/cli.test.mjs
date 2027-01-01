@@ -2966,6 +2966,51 @@ test('add updates existing source path', () => {
   assert.equal(config.sources[0].path, './knowledge-base');
 });
 
+for (const [name, target, scenario] of [
+  ['news', 'release.md', 'updates a unique source beside a shared namespace'],
+  ['release', 'release.md', 'appends a new source beside a shared namespace'],
+  ['docs', 'api.md', 'refuses to overwrite the first of two same-named sources'],
+  ['docs', 'release.md', 'refuses an ambiguous update to a new path'],
+]) {
+  test(`local add ${scenario}`, (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-add-sources-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const sources = [
+      { name: 'docs', path: './guide.md' },
+      { name: 'news', path: './news.md' },
+      { name: 'docs', path: './api.md' },
+    ];
+    for (const file of ['guide.md', 'news.md', 'api.md', 'release.md']) {
+      writeFileSync(path.join(cwd, file), `Public notes for ${file}\n`);
+    }
+    const config = { version: 1, sources, output: { path: './dist/notes.knolo' } };
+    const configPath = path.join(cwd, 'knolo.config.json');
+    const before = JSON.stringify(config);
+    writeFileSync(configPath, before);
+
+    const result = spawnSync(process.execPath, [cliPath, 'add', name, target], {
+      cwd,
+      encoding: 'utf8',
+    });
+    assert.ifError(result.error);
+    const after = readFileSync(configPath, 'utf8');
+    if (name === 'docs') {
+      assert.equal(after, before, `exit ${result.status}: ${result.stdout}`);
+      assert.equal(result.status, 1);
+      assert.match(
+        result.stderr,
+        /Multiple sources named "docs".*knolo\.config\.json/
+      );
+      assert.equal(result.stdout, '');
+      return;
+    }
+    assert.equal(result.status, 0, result.stderr);
+    if (name === 'news') sources[1].path = './release.md';
+    else sources.push({ name: 'release', path: './release.md' });
+    assert.deepEqual(JSON.parse(after), config);
+  });
+}
+
 test('icp init copies the bundled scaffold', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-init-'));
   const target = path.join(cwd, 'demo');

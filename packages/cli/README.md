@@ -295,6 +295,13 @@ be combined.
 
 ## 🚀 Commands
 
+### Add or update a local source
+
+`knolo add <name> <path>` appends a new source to `knolo.config.json` or
+updates the path of the one source with that name. If several sources share
+the requested name, the command exits with status 1 and leaves the file
+unchanged. Edit the intended entry in `sources` directly in that case.
+
 ### Build a Knowledge Pack
 
 ```bash
