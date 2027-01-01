@@ -250,6 +250,19 @@ export function registerKarTools(
               message: 'Provide exactly one of result or dossier.',
             });
           }
+        })
+        .meta({
+          // Zod does not export superRefine checks to the tools/list schema.
+          oneOf: [
+            {
+              required: ['result'],
+              properties: { result: { type: 'object' } },
+            },
+            {
+              required: ['dossier'],
+              properties: { dossier: { type: 'object' } },
+            },
+          ],
         }),
       annotations: readOnly,
     },

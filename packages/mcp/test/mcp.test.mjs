@@ -48,11 +48,12 @@ http.get = rejectNetwork;
 https.request = rejectNetwork;
 https.get = rejectNetwork;
 
-const [{ Client }, { InMemoryTransport }, mcp] = await Promise.all([
-  import('@modelcontextprotocol/client'),
-  import('@modelcontextprotocol/server'),
-  import('../dist/index.js'),
-]);
+const [{ Client, fromJsonSchema }, { InMemoryTransport }, mcp] =
+  await Promise.all([
+    import('@modelcontextprotocol/client'),
+    import('@modelcontextprotocol/server'),
+    import('../dist/index.js'),
+  ]);
 
 const { createKnoloMcp, openKnoloMcp } = mcp;
 const binPath = fileURLToPath(new URL('../bin/knolo-mcp.mjs', import.meta.url));
@@ -916,6 +917,65 @@ test('pinned graphs add read-only KAR and Cortex tools', async () => {
     await service.verifyReceipt(search.structuredContent.receipts[0].receiptId);
   } finally {
     await client.close();
+  }
+});
+
+test('knolo_kar_verify discovery requires exactly one non-null result or dossier', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-kar-verify-'));
+  const { mounts, cases } = await buildKarWorkspace(root, ['support']);
+  const { client } = await connected({
+    agentId: 'mcp',
+    auditDir: path.join(root, 'audit'),
+    mounts,
+  });
+  try {
+    const { tools } = await client.listTools();
+    const tool = tools.find((entry) => entry.name === 'knolo_kar_verify');
+    assert.equal(tool.inputSchema.type, 'object');
+    const { validate } = fromJsonSchema(tool.inputSchema)['~standard'];
+    const { image, graph, plan, proposition } = cases[0];
+    const base = { mountId: mounts[0].id, plan, proposition };
+    const result = evaluateKar(createKarSession({ image, graph }), {
+      plan,
+      proposition,
+    });
+    const { manifest, certificate } = createKarDossier({
+      image,
+      graph,
+      plan,
+      proposition,
+    });
+    const dossier = { manifest, certificate };
+    assert.ok((await validate({ ...base, result: 'not an object' })).issues);
+
+    for (const [label, fields, valid] of [
+      ['result only', { result }, true],
+      ['result with null dossier', { result, dossier: null }, true],
+      ['dossier only', { dossier }, true],
+      ['dossier with null result', { dossier, result: null }, true],
+      ['both omitted', {}, false],
+      ['only null result', { result: null }, false],
+      ['only null dossier', { dossier: null }, false],
+      ['both null', { result: null, dossier: null }, false],
+      ['both supplied', { result, dossier }, false],
+    ]) {
+      await t.test(label, async () => {
+        const args = { ...base, ...fields };
+        const { issues } = await validate(args);
+        const reply = await call(client, tool.name, args);
+        if (valid) {
+          assert.notEqual(reply.isError, true, textOf(reply));
+          assert.equal(reply.structuredContent.ok, true);
+        } else {
+          assert.equal(reply.isError, true);
+          assert.match(textOf(reply), /exactly one of result or dossier/);
+        }
+        assert.equal(!issues, valid, 'tools/list must agree with tools/call');
+      });
+    }
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
 
