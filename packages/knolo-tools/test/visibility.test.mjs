@@ -7,7 +7,11 @@ import test from 'node:test';
 
 import { createKnowledgeImageV5 } from '@knolo/core';
 
-import { KnoloOpenClawService, KnoloPluginError } from '../dist/index.js';
+import {
+  KnoloOpenClawService,
+  KnoloPluginError,
+  packSearchContext,
+} from '../dist/index.js';
 
 const policy = {
   version: 1,
@@ -236,6 +240,42 @@ test('a caller with zero visible mounts fails closed without revealing mount IDs
         return true;
       }
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('context entries resolve to visible hits, exact reads and replayable receipts', async () => {
+  const { root, service } = await mixedAudienceFixture();
+  try {
+    for (const agentId of ['helper', 'owner']) {
+      const caller = { agentId };
+      const result = await service.search({ query: 'refunds' }, caller);
+      const { json, coverage } = packSearchContext(result, 4096);
+      const items = JSON.parse(json);
+      const visible =
+        agentId === 'owner'
+          ? ['shared-skills', 'private-memory']
+          : ['shared-skills'];
+      assert.deepEqual(
+        items.map((e) => e.imageId),
+        visible
+      );
+      assert.deepEqual(
+        coverage.map((e) => e.imageId),
+        visible
+      );
+      for (const entry of items) {
+        const { imageId, objectId, stateRoot, start, end, receiptId } =
+          result.hits[entry.hit];
+        const record = await service.get(
+          { imageId, objectId, stateRoot, start, end },
+          caller
+        );
+        assert.equal(record.content, entry.excerpt);
+        await service.verifyReceipt(receiptId);
+      }
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -2074,6 +2074,9 @@ function safeErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'unknown error';
 }
 
+export { packSearchContext } from './search_context.js';
+export type { KnoloSearchContext } from './search_context.js';
+
 export {
   citeReceiptBundle,
   buildVerifiedAnswer,
