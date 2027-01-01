@@ -707,3 +707,102 @@ test('a non-enumerable error message and code are recorded and reported', async 
     knowledgeRunToolValueDigestV1(reported.error)
   );
 });
+
+function executeWithArgs(args, executeTool) {
+  return executeOneCall({
+    executeStep: ({ lastToolResult }) =>
+      lastToolResult
+        ? { kind: 'complete' }
+        : {
+            kind: 'tool',
+            call: { type: 'tool_call', callId: 'call-1', tool: 'search', args },
+          },
+    executeTool,
+  });
+}
+
+function bytesWithOwnIterator() {
+  const bytes = new Uint8Array([1, 2]);
+  bytes[Symbol.iterator] = function* () {
+    yield 9;
+    yield 8;
+  };
+  return bytes;
+}
+
+test('bytes with their own iterator are recorded, run and returned unchanged', async () => {
+  let ran;
+  const executed = await executeWithArgs(
+    { b: bytesWithOwnIterator() },
+    (call) => {
+      ran = call.args.b;
+      return toolResult({ ok: true, output: bytesWithOwnIterator() });
+    }
+  );
+  const expected = new Uint8Array([1, 2]);
+  assert.deepEqual(ran, expected);
+  assert.deepEqual(executed.toolResults[0].output, expected);
+  assert.equal(
+    executed.run.events[1].payload.inputDigest,
+    knowledgeRunToolValueDigestV1({ b: expected })
+  );
+  assert.equal(
+    executed.run.events[2].payload.outputDigest,
+    knowledgeRunToolValueDigestV1(expected)
+  );
+});
+
+test('an array with its own map is copied by index', async () => {
+  const list = [1, 2];
+  list.map = () => {
+    let reads = 0;
+    return Object.defineProperty([0], 0, {
+      enumerable: true,
+      get: () => ++reads,
+    });
+  };
+  let ran;
+  const executed = await executeWithArgs({ list }, (call) => {
+    ran = call.args.list;
+    return toolResult({ ok: true });
+  });
+  assert.deepEqual(ran, [1, 2]);
+  assert.equal(
+    executed.run.events[1].payload.inputDigest,
+    knowledgeRunToolValueDigestV1({ list: [1, 2] })
+  );
+  assert.throws(() => knowledgeRunToolValueDigestV1(new Array(2)));
+});
+
+for (const [name, outcome, code] of [
+  [
+    'returns',
+    () => toolResult({ ok: true, callId: 'other' }),
+    'invalid_result',
+  ],
+  [
+    'throws',
+    () => {
+      throw new Error('boom');
+    },
+    'tool_threw',
+  ],
+]) {
+  test(`a tool that renames its call and ${name} leaves a recorded failure`, async () => {
+    const executed = await executeWithArgs({ q: 1 }, (call) => {
+      call.callId = 'other';
+      return outcome();
+    });
+    assert.equal(executed.run.events[2]?.kind, 'run.tool_completed');
+    assert.equal(executed.run.events[2].payload.callId, 'call-1');
+    assert.equal(executed.run.events[2].payload.errorCode, code);
+  });
+}
+
+test('a tool cannot change the reported call', async () => {
+  const executed = await executeWithArgs({ q: 1 }, (call) => {
+    call.args.q = 2;
+    return toolResult({ ok: true });
+  });
+  assert.deepEqual(executed.toolCalls[0].args, { q: 1 });
+});

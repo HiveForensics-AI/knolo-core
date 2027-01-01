@@ -404,7 +404,17 @@ export async function executeKnowledgeAgentRunV1(
         }
         let rawToolResult: ToolResultV1;
         try {
-          rawToolResult = await executeTool(callSnapshot);
+          // A tool that changes its call must not change the recorded one.
+          rawToolResult = await executeTool(
+            recordToolCalls
+              ? {
+                  ...callSnapshot,
+                  args: cloneStateValue(
+                    callSnapshot.args as CborValue
+                  ) as Record<string, CborValue>,
+                }
+              : callSnapshot
+          );
         } catch (error) {
           if (recordToolCalls) {
             const message = formatErrorMessage(error);
