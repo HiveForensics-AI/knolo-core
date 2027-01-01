@@ -203,6 +203,9 @@ operational guides for Knolo.
   `~/.kimi-code/mcp.json` or `.kimi-code/mcp.json` for Kimi Code CLI. The
   server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
+- [Muse Code](integrations/muse-code.md) — a trusted project `.mcp.json`
+  with a local receipt check and an optional model-free check that Muse
+  discovers all four Knolo tools.
 - [OpenHands](integrations/openhands.md) — a local stdio server for OpenHands.
   The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. The config and the pinned image must be readable inside the sandbox.
