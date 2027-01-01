@@ -11,6 +11,7 @@ import { validateAgentRegistry } from './agent.js';
 import type { ClaimGraph } from './graph/claim_graph.js';
 import { validateClaimGraph } from './graph/claim_graph.js';
 import { isPackV4, parsePackV4 } from './pack.v4.js';
+import { refusePendingPack } from './utils/pending_pack.js';
 
 export type MountOptions = { src: string | ArrayBufferLike | Uint8Array };
 
@@ -153,6 +154,7 @@ function assertAttachedArrayBuffer(buf: ArrayBuffer, message: string): void {
 }
 
 export function hasSemantic(pack: Pack): boolean {
+  refusePendingPack(pack);
   if (!pack || typeof pack !== 'object' || Array.isArray(pack)) return false;
   const sem = ownField(pack, 'semantic');
   if (!isPlainObject(sem)) return false;

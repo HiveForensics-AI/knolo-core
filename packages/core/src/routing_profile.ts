@@ -1,3 +1,4 @@
+import { refusePendingPack } from './utils/pending_pack.js';
 import type { AgentDefinitionV1, AgentToolPolicy } from './agent.js';
 import type { Pack } from './pack.js';
 
@@ -207,6 +208,7 @@ export function getAgentRoutingProfileV1(
 }
 
 export function getPackRoutingProfilesV1(pack: Pack): AgentRoutingProfileV1[] {
+  refusePendingPack(pack);
   if (!isRecord(pack)) {
     throw new TypeError('Pack must be an object.');
   }
