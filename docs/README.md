@@ -23,9 +23,6 @@ operational guides for Knolo.
 - [Portable receipt bundle](guides/receipt-bundle.md) — export a query or
   evidence receipt and verify it with the pinned image. A receipt is an
   integrity check.
-- [MCP Apps receipt reader](../examples/mcp-app-receipt-reader/README.md)
-  shows the excerpts returned by a pinned query and lets the reader choose
-  a single quote for the next prompt.
 - [Claim-level freshness receipt](guides/freshness-receipt.md) — audit
   `review_by`, `owner`, and `source` metadata before packing or on a V5 image
   with `knolo freshness`. A freshness receipt checks declared metadata and does
@@ -75,6 +72,9 @@ operational guides for Knolo.
   verification, and Cortex trace checks. Pins, policy checks, and receipts
   come from [`@knolo/tools`](../packages/knolo-tools/README.md). Caller
   identity comes from the server config.
+- [MCP Apps receipt reader](../examples/mcp-app-receipt-reader/README.md)
+  shows the excerpts returned by a pinned query and lets the reader choose
+  a single quote for the next prompt.
 - [`@knolo/ai-sdk`](../packages/ai-sdk/README.md) — Vercel AI SDK tools over
   [`@knolo/tools`](../packages/knolo-tools/README.md). Knolo does not call a
   model. A search returns a query receipt. `SATISFIED` means evidence
