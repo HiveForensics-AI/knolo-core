@@ -32,6 +32,7 @@ export async function runKnoloSetup(
   {
     env = process.env,
     homeDir = homedir(),
+    platform = process.platform,
     spawnImpl = spawnBox,
     print = console.log,
     printError = console.error,
@@ -43,7 +44,10 @@ export async function runKnoloSetup(
     return { ok: true, help: true };
   }
   const registry = resolveRegistryUrl({ value: parsed.registry, env });
-  const box = await findOnPath('knolo-box', env.PATH);
+  const box = await findOnPath('knolo-box', envValue(env, 'PATH', platform), {
+    platform,
+    pathExt: envValue(env, 'PATHEXT', platform),
+  });
   const configPath = path.resolve(
     path.join(homeDir, '.knolo', 'box', 'box.config.json')
   );
@@ -57,7 +61,8 @@ export async function runKnoloSetup(
   const hubPresent =
     existing && (await configHasHubRoot(configPath, hubSkills, homeDir));
   const replace = !existing || parsed.reset === true;
-  const merge = existing && !parsed.reset && (requestsNewConfig(parsed) || !hubPresent);
+  const merge =
+    existing && !parsed.reset && (requestsNewConfig(parsed) || !hubPresent);
 
   let built = false;
   if (!box) {
@@ -89,7 +94,8 @@ export async function runKnoloSetup(
     if (parsed.agent) initArgs.push('--agent', parsed.agent);
     if (parsed.autoRebuild) initArgs.push('--auto-rebuild');
     if (parsed.skills) initArgs.push('--skills', parsed.skills);
-    if (parsed.managedSkills) initArgs.push('--managed-skills', parsed.managedSkills);
+    if (parsed.managedSkills)
+      initArgs.push('--managed-skills', parsed.managedSkills);
     if (parsed.memory) initArgs.push('--memory', parsed.memory);
     if (parsed.transcripts) initArgs.push('--transcripts', parsed.transcripts);
     const initStatus = await spawnImpl(box, initArgs, { env });
@@ -106,7 +112,9 @@ export async function runKnoloSetup(
     }
     built = true;
     if (existing && !parsed.reset) printError('Kept the existing config.');
-    if ((await skillRootsBesideHub(configPath, hubSkills, homeDir)).length === 0) {
+    if (
+      (await skillRootsBesideHub(configPath, hubSkills, homeDir)).length === 0
+    ) {
       printError('No Grok skill folder was found.');
       const scanned = roots.length > 0 ? roots.join(', ') : grokHome;
       printError(
@@ -123,33 +131,100 @@ export async function runKnoloSetup(
 }
 
 export function resolveGrokHome(env, homeDir) {
-  const configured = typeof env.GROK_HOME === 'string' ? env.GROK_HOME.trim() : '';
+  let rawValue;
+  try {
+    rawValue =
+      env &&
+      typeof env === 'object' &&
+      Object.prototype.hasOwnProperty.call(env, 'GROK_HOME')
+        ? env.GROK_HOME
+        : undefined;
+  } catch {
+    rawValue = undefined;
+  }
+  const configured = typeof rawValue === 'string' ? rawValue.trim() : '';
   const raw = configured || path.join(homeDir, '.grok');
-  if (raw === '~') return homeDir;
-  if (raw.startsWith('~/')) return path.resolve(path.join(homeDir, raw.slice(2)));
-  return path.resolve(raw);
+  return path.resolve(expandHome(raw, homeDir));
+}
+
+function envValue(env, name, platform = process.platform) {
+  if (!env || typeof env !== 'object') return undefined;
+  try {
+    if (Object.prototype.hasOwnProperty.call(env, name)) {
+      const exact = env[name];
+      if (exact !== undefined) return exact;
+    }
+    if (platform !== 'win32') return undefined;
+    const lower = name.toLowerCase();
+    for (const key of Object.keys(env)) {
+      if (key.toLowerCase() === lower) {
+        const candidate = env[key];
+        if (candidate !== undefined) return candidate;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function unquotePathDir(dir, platform) {
+  const trimmed = dir.trim();
+  if (
+    platform === 'win32' &&
+    trimmed.length >= 2 &&
+    trimmed.startsWith('"') &&
+    trimmed.endsWith('"')
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return dir;
 }
 
 // On Windows an npm-installed bin is a .cmd shim, not a POSIX script, so
 // look for the PATHEXT executables before the bare name. The bare name stays
 // last so a native executable still wins and directories still fail closed.
+function readOption(options, key, fallback) {
+  if (!options || typeof options !== 'object') return fallback;
+  try {
+    if (!Object.prototype.hasOwnProperty.call(options, key)) {
+      return fallback;
+    }
+    const value = options[key];
+    return value === undefined ? fallback : value;
+  } catch {
+    return fallback;
+  }
+}
+
 export function binCandidates(
   name,
   platform = process.platform,
   pathExt = process.env.PATHEXT
 ) {
+  if (typeof name !== 'string' || !name) return [];
   if (platform !== 'win32') return [name];
-  const extensions = String(pathExt || '.COM;.EXE;.BAT;.CMD')
-    .split(';')
-    .filter(Boolean);
+  const rawExt =
+    typeof pathExt === 'string' && pathExt.length > 0
+      ? pathExt
+      : '.COM;.EXE;.BAT;.CMD';
+  const extensions = rawExt.split(';').filter(Boolean);
   return [...extensions.map((extension) => `${name}${extension}`), name];
 }
 
-export async function findOnPath(name, pathEnv) {
-  const dirs = String(pathEnv ?? '')
-    .split(path.delimiter)
+export async function findOnPath(name, pathEnv, options = {}) {
+  if (typeof name !== 'string' || !name) return null;
+  const rawPlatform = readOption(options, 'platform', process.platform);
+  const platform =
+    typeof rawPlatform === 'string' ? rawPlatform : process.platform;
+  const pathExt = readOption(options, 'pathExt', process.env.PATHEXT);
+  const delimiter = platform === 'win32' ? ';' : ':';
+  const rawPath = typeof pathEnv === 'string' ? pathEnv : '';
+  const dirs = rawPath
+    .split(delimiter)
+    .map((dir) => unquotePathDir(dir, platform))
     .filter(Boolean);
-  const names = binCandidates(name);
+  const names = binCandidates(name, platform, pathExt);
   for (const dir of dirs) {
     for (const candidateName of names) {
       const candidate = path.join(dir, candidateName);
@@ -177,11 +252,94 @@ function requestsNewConfig(parsed) {
   );
 }
 
-function parseSetupArgs(args) {
+const MAX_SETUP_ARGS = 1024;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+
+function formatArg(value) {
+  if (typeof value === 'string') return value;
+  try {
+    return String(value);
+  } catch {
+    return typeof value;
+  }
+}
+
+function snapshotSetupArgs(args) {
+  let isArr = false;
+  let len = 0;
+  try {
+    isArr = ARRAY_IS_ARRAY(args);
+    if (isArr) len = args.length;
+  } catch {
+    throw new Error('Setup arguments must be a dense array of strings.');
+  }
+  if (
+    !isArr ||
+    typeof len !== 'number' ||
+    Object.is(len, -0) ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    len > MAX_SETUP_ARGS
+  ) {
+    throw new Error('Setup arguments must be a dense array of strings.');
+  }
+  if (len > 0) {
+    try {
+      if (
+        !REFLECT_APPLY(HAS_OWN, args, [0]) ||
+        !REFLECT_APPLY(HAS_OWN, args, [len - 1])
+      ) {
+        throw new Error('sparse');
+      }
+    } catch {
+      throw new Error('Setup arguments must be a dense array of strings.');
+    }
+  }
+  const snapped = [];
+  for (let index = 0; index < len; index += 1) {
+    let item;
+    try {
+      if (!Object.is(args.length, len)) {
+        throw new Error('mutated');
+      }
+      if (!REFLECT_APPLY(HAS_OWN, args, [index])) {
+        throw new Error('sparse');
+      }
+      item = args[index];
+    } catch {
+      throw new Error('Setup arguments must be a dense array of strings.');
+    }
+    if (typeof item !== 'string') {
+      throw new Error(`Unknown argument for setup: ${formatArg(item)}`);
+    }
+    snapped.push(item);
+  }
+  let endLen;
+  try {
+    endLen = args.length;
+  } catch {
+    throw new Error('Setup arguments must be a dense array of strings.');
+  }
+  if (!Object.is(endLen, len)) {
+    throw new Error('Setup arguments must be a dense array of strings.');
+  }
+  return snapped;
+}
+
+function parseSetupArgs(rawArgs) {
+  const args = snapshotSetupArgs(rawArgs);
   const parsed = { roots: [], autoRebuild: false, reset: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === '--help' || arg === '-h') return { help: true };
+    if (arg === '--help' || arg === '-h') {
+      if (args.length > 1) {
+        const extra = args.find((_, itemIndex) => itemIndex !== index);
+        throw new Error(`Unknown argument for setup: ${formatArg(extra)}`);
+      }
+      return { help: true };
+    }
     if (arg === '--auto-rebuild') {
       parsed.autoRebuild = true;
       continue;
@@ -204,7 +362,7 @@ function parseSetupArgs(args) {
       index += 1;
       continue;
     }
-    throw new Error(`Unknown argument for setup: ${arg}`);
+    throw new Error(`Unknown argument for setup: ${formatArg(arg)}`);
   }
   return parsed;
 }
@@ -220,8 +378,8 @@ function singleFlag(arg) {
 }
 
 function oneValue(args, index, arg) {
-  const value = args[index + 1];
-  if (value === undefined || value.startsWith('--')) {
+  const value = index + 1 < args.length ? args[index + 1] : undefined;
+  if (typeof value !== 'string' || !value.trim() || value.startsWith('--')) {
     throw new Error(`Missing value for ${arg}`);
   }
   return value;
@@ -278,7 +436,9 @@ async function skillRoots(configPath) {
 
 function expandHome(input, homeDir) {
   if (input === '~') return homeDir;
-  if (input.startsWith('~/')) return path.join(homeDir, input.slice(2));
+  if (input.startsWith('~/') || input.startsWith('~\\')) {
+    return path.join(homeDir, ...input.slice(2).split(/[\\/]/));
+  }
   return input;
 }
 

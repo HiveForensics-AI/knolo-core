@@ -14,7 +14,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { binCandidates } from '../bin/setup.mjs';
+import {
+  binCandidates,
+  findOnPath,
+  resolveGrokHome,
+  runKnoloSetup,
+} from '../bin/setup.mjs';
 
 const cliPath = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -140,7 +145,10 @@ exit 0
   assert.match(lines[1], /^build --config /);
   assert.doesNotMatch(result.stdout, /box-status/);
   const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
-  assert.match(result.stdout, new RegExp(`Config: ${escapeRegExp(configPath)}`));
+  assert.match(
+    result.stdout,
+    new RegExp(`Config: ${escapeRegExp(configPath)}`)
+  );
   assert.match(
     result.stdout,
     /First install: knolo skill install <publisher>\/<name>/
@@ -317,7 +325,11 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(boxBin)} "$@"
   assert.equal(config.autoRebuild, true);
   const hubStats = statSync(path.join(home, '.knolo', 'skills'));
   assert.ok(hubStats.isDirectory(), 'The hub skills root must be a directory.');
-  assert.notEqual(hubStats.ino, 0, 'File identity must be available for the hub root.');
+  assert.notEqual(
+    hubStats.ino,
+    0,
+    'File identity must be available for the hub root.'
+  );
   assert.ok(
     config.scopes.skills.roots.some((rootPath) => {
       try {
@@ -400,11 +412,14 @@ printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
 exit 0
 `
   );
-  const merged = runSetup(['--agent', 'grok-bot', '--root', path.join(root, 'agent-data')], {
-    PATH: bin,
-    HOME: home,
-    KNOLO_BOX_LOG: log,
-  });
+  const merged = runSetup(
+    ['--agent', 'grok-bot', '--root', path.join(root, 'agent-data')],
+    {
+      PATH: bin,
+      HOME: home,
+      KNOLO_BOX_LOG: log,
+    }
+  );
   assert.equal(merged.status, 0, merged.stderr);
   const calls = readFileSync(log, 'utf8');
   assert.match(calls, /init /);
@@ -454,10 +469,14 @@ test('setup errors stay on one line unless --debug is set', () => {
   assert.equal(plain.status, 1);
   assert.match(plain.stderr, /^knolo: Unknown argument for setup: --nope\n$/);
   assert.doesNotMatch(plain.stderr, /\bat /);
-  const debug = spawnSync(process.execPath, [cliPath, '--debug', 'setup', '--nope'], {
-    env: { PATH: '', HOME: home },
-    encoding: 'utf8',
-  });
+  const debug = spawnSync(
+    process.execPath,
+    [cliPath, '--debug', 'setup', '--nope'],
+    {
+      env: { PATH: '', HOME: home },
+      encoding: 'utf8',
+    }
+  );
   assert.equal(debug.status, 1);
   assert.match(debug.stderr, /\n {4}at /);
   rmSync(root, { recursive: true, force: true });
@@ -500,4 +519,370 @@ exit 0
   assert.match(lines[0], /^init /);
   assert.match(lines[1], /^build --config /);
   rmSync(root, { recursive: true, force: true });
+});
+
+test('setup findOnPath unquotes Windows PATH entries and runKnoloSetup resolves Path/PathExt case-insensitively', async () => {
+  const root = tempDir();
+  try {
+    const home = path.join(root, 'home');
+    const spacedBin = path.join(root, 'Program Files', 'knolo bin');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(spacedBin, { recursive: true });
+    const shim = path.join(spacedBin, 'knolo-box.CMD');
+    writeFileSync(shim, '@echo off\r\nexit /b 0\r\n');
+    if (process.platform !== 'win32') chmodSync(shim, 0o755);
+
+    const found = await findOnPath(
+      'knolo-box',
+      `"${spacedBin}";C:\\missing\\dir`,
+      {
+        platform: 'win32',
+        pathExt: '.CMD',
+      }
+    );
+    assert.equal(found, shim);
+
+    const spawned = [];
+    const errors = [];
+    const result = await runKnoloSetup(
+      ['--registry', 'https://hub.example.test'],
+      {
+        env: { Path: `"${spacedBin}"`, PathExt: '.CMD' },
+        homeDir: home,
+        platform: 'win32',
+        spawnImpl: async (cmd, args) => {
+          spawned.push({ cmd, args });
+          return 0;
+        },
+        print: () => {},
+        printError: (line) => errors.push(line),
+      }
+    );
+    assert.equal(result.built, true);
+    assert.equal(spawned.length, 2);
+    assert.equal(spawned[0].cmd, shim);
+    assert.equal(spawned[0].args[0], 'init');
+    assert.equal(spawned[1].args[0], 'build');
+    assert.equal(
+      errors.some((line) => /knolo-box is not on PATH/.test(line)),
+      false
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('setup expands Windows backslash tilde paths in GROK_HOME and existing box config', async () => {
+  const root = tempDir();
+  try {
+    const home = path.join(root, 'home');
+    const customGrok = path.join(home, 'custom', 'grok');
+    const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
+    const bin = path.join(root, 'bin');
+    mkdirSync(customGrok, { recursive: true });
+    mkdirSync(path.dirname(configPath), { recursive: true });
+    mkdirSync(bin, { recursive: true });
+
+    assert.equal(
+      resolveGrokHome({ GROK_HOME: '~\\custom\\grok' }, home),
+      path.resolve(customGrok)
+    );
+
+    // Existing config storing Windows tilde hub path should be recognized without forcing --merge.
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        scopes: {
+          skills: {
+            roots: ['~\\.knolo\\skills'],
+          },
+        },
+      })
+    );
+    const shim = path.join(bin, 'knolo-box.CMD');
+    writeFileSync(shim, '@echo off\r\nexit /b 0\r\n');
+    if (process.platform !== 'win32') chmodSync(shim, 0o755);
+
+    const spawned = [];
+    const result = await runKnoloSetup(
+      ['--registry', 'https://hub.example.test'],
+      {
+        env: { Path: bin, PathExt: '.CMD' },
+        homeDir: home,
+        platform: 'win32',
+        spawnImpl: async (cmd, args) => {
+          spawned.push({ cmd, args });
+          return 0;
+        },
+        print: () => {},
+        printError: () => {},
+      }
+    );
+    assert.equal(result.built, true);
+    assert.equal(spawned.length, 1);
+    assert.equal(spawned[0].args[0], 'build');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('setup env helpers fail closed on revoked Proxy env and throwing getters without leaking TypeError', async () => {
+  const root = tempDir();
+  try {
+    const home = path.join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    const { proxy: revokedEnv, revoke } = Proxy.revocable({}, {});
+    revoke();
+
+    assert.equal(
+      resolveGrokHome(revokedEnv, home),
+      path.resolve(path.join(home, '.grok'))
+    );
+    assert.equal(
+      await findOnPath('knolo-box', revokedEnv, {
+        platform: 'win32',
+        pathExt: revokedEnv,
+      }),
+      null
+    );
+    assert.deepEqual(binCandidates('knolo-box', 'win32', revokedEnv), [
+      'knolo-box.COM',
+      'knolo-box.EXE',
+      'knolo-box.BAT',
+      'knolo-box.CMD',
+      'knolo-box',
+    ]);
+
+    const errorsRevoked = [];
+    const resRevoked = await runKnoloSetup(
+      ['--registry', 'https://hub.example.test'],
+      {
+        env: revokedEnv,
+        homeDir: home,
+        platform: 'win32',
+        spawnImpl: async () => 0,
+        print: () => {},
+        printError: (line) => errorsRevoked.push(line),
+      }
+    );
+    assert.equal(resRevoked.ok, true);
+    assert.equal(resRevoked.built, false);
+    assert.equal(
+      errorsRevoked.some((line) => /knolo-box is not on PATH/.test(line)),
+      true
+    );
+
+    const throwingGetterEnv = {};
+    for (const key of ['PATH', 'Path', 'PATHEXT', 'GROK_HOME']) {
+      Object.defineProperty(throwingGetterEnv, key, {
+        enumerable: true,
+        get() {
+          throw new TypeError(`${key}-getter-boom`);
+        },
+      });
+    }
+    const errorsGetter = [];
+    const resGetter = await runKnoloSetup(
+      ['--registry', 'https://hub.example.test'],
+      {
+        env: throwingGetterEnv,
+        homeDir: home,
+        platform: 'win32',
+        spawnImpl: async () => 0,
+        print: () => {},
+        printError: (line) => errorsGetter.push(line),
+      }
+    );
+    assert.equal(resGetter.ok, true);
+    assert.equal(resGetter.built, false);
+
+    const throwingKeysEnv = new Proxy(
+      {},
+      {
+        ownKeys() {
+          throw new TypeError('env-ownKeys-boom');
+        },
+      }
+    );
+    const resKeys = await runKnoloSetup(
+      ['--registry', 'https://hub.example.test'],
+      {
+        env: throwingKeysEnv,
+        homeDir: home,
+        platform: 'win32',
+        spawnImpl: async () => 0,
+        print: () => {},
+        printError: () => {},
+      }
+    );
+    assert.equal(resKeys.ok, true);
+    assert.equal(resKeys.built, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('findOnPath and binCandidates fail closed on null/revoked options, inherited options, and non-string names', async () => {
+  const { proxy: revokedOpts, revoke } = Proxy.revocable({}, {});
+  revoke();
+
+  assert.equal(await findOnPath('knolo-box', '/nonexistent-dir', null), null);
+  assert.equal(
+    await findOnPath('knolo-box', '/nonexistent-dir', revokedOpts),
+    null
+  );
+  assert.equal(
+    await findOnPath(
+      'knolo-box',
+      '/nonexistent-dir',
+      Object.create({ platform: 'win32', pathExt: '.CMD' })
+    ),
+    null
+  );
+  assert.equal(
+    await findOnPath(Symbol('bin'), '/nonexistent-dir', { platform: 'win32' }),
+    null
+  );
+  assert.equal(
+    await findOnPath('', '/nonexistent-dir', { platform: 'win32' }),
+    null
+  );
+  assert.deepEqual(binCandidates(Symbol('bin'), 'win32'), []);
+  assert.deepEqual(binCandidates('', 'win32'), []);
+});
+
+test('runKnoloSetup skips undefined PATH/PATHEXT entries before matching case-insensitive Windows keys', async () => {
+  const root = tempDir();
+  try {
+    const home = path.join(root, 'home');
+    const bin = path.join(root, 'bin');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    const shim = path.join(bin, 'knolo-box.CMD');
+    writeFileSync(shim, '@echo off\r\nexit /b 0\r\n');
+    if (process.platform !== 'win32') chmodSync(shim, 0o755);
+
+    const spawned = [];
+    const result = await runKnoloSetup(
+      ['--registry', 'https://hub.example.test'],
+      {
+        env: {
+          PATH: undefined,
+          Path: bin,
+          PATHEXT: undefined,
+          PathExt: '.CMD',
+        },
+        homeDir: home,
+        platform: 'win32',
+        spawnImpl: async (cmd, args) => {
+          spawned.push({ cmd, args });
+          return 0;
+        },
+        print: () => {},
+        printError: () => {},
+      }
+    );
+    assert.equal(result.built, true);
+    assert.equal(spawned.length, 2);
+    assert.equal(spawned[0].cmd, shim);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('runKnoloSetup rejects stray args alongside --help/-h, whitespace flag values, and hostile arg arrays', async () => {
+  const helpResult = await runKnoloSetup(['--help'], {
+    print: () => {},
+    printError: () => {},
+  });
+  assert.deepEqual(helpResult, { ok: true, help: true });
+
+  const shortHelpResult = await runKnoloSetup(['-h'], {
+    print: () => {},
+    printError: () => {},
+  });
+  assert.deepEqual(shortHelpResult, { ok: true, help: true });
+
+  for (const stray of [
+    ['--help', '--bogus'],
+    ['--reset', '--help'],
+    ['-h', 'extra'],
+    ['--help', '-h'],
+  ]) {
+    await assert.rejects(
+      () => runKnoloSetup(stray, { print: () => {}, printError: () => {} }),
+      /Unknown argument for setup:/
+    );
+  }
+
+  for (const flag of [
+    '--registry',
+    '--root',
+    '--agent',
+    '--skills',
+    '--managed-skills',
+    '--memory',
+    '--transcripts',
+  ]) {
+    for (const blank of ['', '   ', '\t\n']) {
+      await assert.rejects(
+        () =>
+          runKnoloSetup([flag, blank], {
+            print: () => {},
+            printError: () => {},
+          }),
+        new RegExp(`Missing value for ${flag}`)
+      );
+    }
+  }
+
+  const { proxy: revokedArgs, revoke } = Proxy.revocable([], {});
+  revoke();
+  await assert.rejects(
+    () => runKnoloSetup(revokedArgs, { print: () => {}, printError: () => {} }),
+    /Setup arguments must be a dense array/
+  );
+
+  const sparse = [];
+  sparse.length = 10_000_000;
+  await assert.rejects(
+    () => runKnoloSetup(sparse, { print: () => {}, printError: () => {} }),
+    /Setup arguments must be a dense array/
+  );
+
+  let lenReads = 0;
+  const negZeroMutatingArgs = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') {
+        lenReads += 1;
+        return lenReads === 1 ? 0 : -0;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  await assert.rejects(
+    () =>
+      runKnoloSetup(negZeroMutatingArgs, {
+        print: () => {},
+        printError: () => {},
+      }),
+    /Setup arguments must be a dense array/
+  );
+
+  await assert.rejects(
+    () =>
+      runKnoloSetup([Symbol('bad')], {
+        print: () => {},
+        printError: () => {},
+      }),
+    /Unknown argument for setup:/
+  );
+  await assert.rejects(
+    () =>
+      runKnoloSetup([Object.create(null)], {
+        print: () => {},
+        printError: () => {},
+      }),
+    /Unknown argument for setup:/
+  );
 });
