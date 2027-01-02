@@ -97,6 +97,9 @@ test('skill help states the receipt limit', () => {
   const bare = run(['skill'], process.cwd());
   assert.equal(bare.status, 0, bare.stderr);
   assert.match(bare.stdout, /does not mean a claim is proven/);
+  for (const output of [help.stdout, bare.stdout]) {
+    assert.match(output, /knolo skill pack .*?\[--query <text>\]/);
+  }
 });
 
 test('skill names and guidance stay explicit', () => {
@@ -238,6 +241,74 @@ test('an empty skill checks and packs without an image', (t) => {
   assertNoHostLayout(
     readFileSync(path.join(root, 'empty-pack', 'policy.json'), 'utf8')
   );
+});
+
+test('skill check and pack keep vowel signs in Devanagari words', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const name = 'book-guide';
+  const created = run(['skill', 'init', name], root);
+  assert.equal(created.status, 0, created.stderr);
+  const word = 'किताब';
+  writeFileSync(path.join(root, name, 'knowledge', 'पुस्तक.md'), word);
+
+  const checked = run(['skill', 'check', name, '--json'], root);
+  assert.equal(checked.status, 0, checked.stderr);
+  const report = JSON.parse(checked.stdout);
+  assert.equal(report.hits, 1);
+  const packed = run(
+    ['skill', 'pack', name, '--query', word, '--out', 'pack', '--json'],
+    root
+  );
+  assert.equal(packed.status, 0, packed.stderr);
+  const summary = JSON.parse(packed.stdout);
+  assert.equal(summary.receiptId, report.receiptId);
+  assert.equal(summary.image.stateRoot, report.stateRoot);
+});
+
+test('an inferred skill query keeps a decomposed accent', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const name = 'coffee-guide';
+  const created = run(['skill', 'init', name], root);
+  assert.equal(created.status, 0, created.stderr);
+  const dir = path.join(root, name, 'knowledge');
+  const word = 'cafe\u0301';
+  writeFileSync(path.join(dir, '01-菜单.txt'), word + ' 2026');
+  writeFileSync(path.join(dir, '02-other.txt'), 'cafe 2026');
+
+  const checked = run(['skill', 'check', name, '--json'], root);
+  assert.equal(checked.status, 0, checked.stderr);
+  const report = JSON.parse(checked.stdout);
+  assert.equal(report.hits, 1);
+  const explicit = run(
+    ['skill', 'check', name, '--query', word + '  2026', '--json'],
+    root
+  );
+  assert.equal(explicit.status, 0, explicit.stderr);
+  assert.equal(JSON.parse(explicit.stdout).receiptId, report.receiptId);
+  const packed = run(['skill', 'pack', name, '--out', 'pack', '--json'], root);
+  assert.equal(packed.status, 0, packed.stderr);
+  assert.equal(JSON.parse(packed.stdout).receiptId, report.receiptId);
+});
+
+test('skill queries still reject unattached marks and non-word separators', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const name = 'word-guide';
+  const created = run(['skill', 'init', name], root);
+  assert.equal(created.status, 0, created.stderr);
+  writeFileSync(path.join(root, name, 'knowledge', 'guide.txt'), 'guide');
+  for (const query of [
+    '\u0301guide',
+    'guide \u0301',
+    'guide?',
+    'guide\tbook',
+  ]) {
+    const result = run(['skill', 'check', name, '--query', query], root);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /--query must be words separated by spaces/);
+  }
 });
 
 test('knowledge check, pack, publish, and install follow the pin', (t) => {
