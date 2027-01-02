@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "knolo": {
+      "command": "node",
+      "args": [
+        "/absolute/knolo-core/packages/mcp/bin/knolo-mcp.mjs",
+        "--config",
+        "/absolute/knolo-mcp.json"
+      ],
+      "exposure": "direct",
+      "description": "Search and read a pinned local Knolo Knowledge Image."
+    }
+  }
+}
