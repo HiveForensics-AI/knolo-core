@@ -330,6 +330,29 @@ test('frozen domain pack roots stay put when policyClass is optional', () => {
   }
 });
 
+test('a date right after a cue belongs to that cue only', () => {
+  const window = (text) => {
+    const result = runRuleProducer({
+      pack: domain('contracts').pack,
+      image: imageFrom('ceg-producers', [{ source: 'lease.md', text: `The tenant may terminate this lease. ${text}` }]).bytes,
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    const [binding] = result.run.fragment.bindings;
+    return [binding.validFrom, binding.validUntil, ...result.run.diagnostics.map((item) => item.code)];
+  };
+  const missing = 'CEG_PRODUCER_INCOMPLETE_REFERENCE';
+  assert.deepEqual(window('It is effective until 2026-12-31.'), [undefined, '2026-12-31', missing]);
+  assert.deepEqual(window('It is effective immediately and stays in force until (2026-12-31).'), [undefined, '2026-12-31', missing]);
+  assert.deepEqual(window('It runs until the amendment, effective 2026-01-01.'), ['2026-01-01', undefined, missing]);
+  assert.deepEqual(window('It is effective until 2026-12-31. The rent is effective 2026-01-01.'), ['2026-01-01', '2026-12-31', missing]);
+  assert.deepEqual(window('It is effective 2026-01-01 until 2026-12-31.'), ['2026-01-01', '2026-12-31']);
+  // This states a start, so it must not become an end date.
+  assert.deepEqual(window('It is not effective until 2026-03-01.'), [undefined, undefined, 'CEG_PRODUCER_INVALID_WINDOW']);
+  assert.deepEqual(window("It doesn't become effective until 2026-03-01."), [undefined, undefined, 'CEG_PRODUCER_INVALID_WINDOW']);
+  // No cue is right before the date, so neither gets it.
+  assert.deepEqual(window('It is effective until further notice from 2026-01-01.'), [undefined, undefined, 'CEG_PRODUCER_INVALID_WINDOW']);
+});
+
 test('clause match limits count only the requested heading', () => {
   const interpreted = interpretDomainPack({
     format: 'ceg-domain-1',

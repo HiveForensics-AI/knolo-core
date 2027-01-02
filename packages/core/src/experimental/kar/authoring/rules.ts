@@ -45,6 +45,8 @@ type Hit = {
   evidence: EvidenceObject;
   start: number;
   end: number;
+  /** End of the match itself. A captured date moves `end`, not this. */
+  cueEnd: number;
   excerpt: string;
   date?: string;
   authority?: number;
@@ -116,14 +118,16 @@ function produceRun(pack: DomainPackV1, catalog: EvidenceCatalog, limits: Produc
   const hits: Hit[] = [];
   for (const evidence of objects) {
     let ruleHits = 0;
+    const found: Hit[] = [];
     for (const rule of rules) {
       const matched = matchRule(rule, evidence, limits, diagnostics);
       if (matched.length > 0) ruleHits += 1;
-      hits.push(...matched);
+      found.push(...matched);
       if (ruleHits > limits.maxRulesPerEvidence) {
         return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_LIMIT', `evidence.${evidence.id}`, 'One evidence object matched too many rules.')] };
       }
     }
+    hits.push(...dropBorrowedDates(found, diagnostics));
   }
   const dates = new Map<string, { validFrom: Set<string>; validUntil: Set<string>; authority: Set<number> }>();
   for (const hit of hits) {
@@ -354,6 +358,38 @@ function missingDateCue(rule: DomainRule): CegDiagnostic {
   return diagnostic('warning', 'CEG_PRODUCER_INCOMPLETE_REFERENCE', `rules.${rule.id}`, `Rule "${rule.id}" found a date cue without an explicit date.`);
 }
 
+/** Text that ends in a negated clause, as before "effective" in "is not effective until 2026-03-01". */
+const NEGATED = /(?:\b(?:not|no|never|nor|neither|cannot)\b|n['’]t\b)[^.!?;,\n]{0,60}$/iu;
+
+/**
+ * A date right after a cue belongs to that cue. In "effective until 2026-12-31"
+ * it is the end, so "effective", which comes earlier, has no date of its own.
+ * "Not effective until 2026-03-01" states a start, so nothing is dropped there
+ * and the equal dates stay out as an impossible window.
+ */
+function dropBorrowedDates(hits: Hit[], diagnostics: CegDiagnostic[]): Hit[] {
+  const dateStart = (hit: Hit): number => hit.start + hit.excerpt.indexOf(hit.date ?? '');
+  const owners = new Map<number, Hit>();
+  for (const hit of hits) {
+    if (!hit.date || !hit.rule.dateField) continue;
+    const at = dateStart(hit);
+    if (!/^[\s:("']*$/.test(hit.evidence.text.slice(hit.cueEnd, at))) continue;
+    const owner = owners.get(at);
+    if (!owner || hit.start > owner.start) owners.set(at, hit);
+  }
+  const missing = new Set<DomainRule>();
+  const kept = hits.filter((hit) => {
+    if (!hit.date || !hit.rule.dateField) return true;
+    const owner = owners.get(dateStart(hit));
+    if (!owner || owner.rule.dateField === hit.rule.dateField || owner.start <= hit.start) return true;
+    if (owner.rule.dateField === 'validUntil' && NEGATED.test(hit.evidence.text.slice(Math.max(0, hit.start - 80), hit.start))) return true;
+    missing.add(hit.rule);
+    return false;
+  });
+  for (const rule of missing) diagnostics.push(missingDateCue(rule));
+  return kept;
+}
+
 const CLAUSE_MODAL_WORDS = new Set(['shall', 'must', 'will', 'may']);
 const CLAUSE_CUES = ['unless', 'notwithstanding', 'subject to', 'provided that', 'except as', 'except when'];
 
@@ -566,7 +602,7 @@ function makeProposal(hit: Hit, observation: string, fragment: CegSourceFragment
 }
 
 function hitOf(rule: DomainRule, evidence: EvidenceObject, start: number, end: number, excerpt: string): Hit {
-  return { rule, evidence, start, end, excerpt };
+  return { rule, evidence, start, end, cueEnd: end, excerpt };
 }
 
 function findExact(text: string, pattern: string, cap: number, excludePattern?: string): Array<{ start: number; end: number }> {
