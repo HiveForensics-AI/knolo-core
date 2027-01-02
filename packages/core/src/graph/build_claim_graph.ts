@@ -307,21 +307,14 @@ export function buildClaimGraph(
     const doc = snapshots[i];
     const text = doc.text;
     const docLabel = normalizeLabel(doc.id || doc.heading || `doc_${i}`);
-    const local: ClaimEdge[] = [];
+    const local: PendingEdge[] = [];
 
     for (const m of text.matchAll(MD_LINK_RE)) {
-      addEdge(
-        local,
-        nodeById,
-        normalizeLabel(m[1]),
-        'ref',
-        normalizeLabel(m[2]),
-        [i]
-      );
+      addEdge(local, normalizeLabel(m[1]), 'ref', normalizeLabel(m[2]), [i]);
     }
 
     for (const m of text.matchAll(WIKI_RE)) {
-      addEdge(local, nodeById, docLabel, 'mentions', normalizeLabel(m[1]), [i]);
+      addEdge(local, docLabel, 'mentions', normalizeLabel(m[1]), [i]);
     }
 
     const headingMatches = Array.from(text.matchAll(HEADING_RE));
@@ -332,7 +325,6 @@ export function buildClaimGraph(
       if (sentence) {
         addEdge(
           local,
-          nodeById,
           headingLabel,
           'defined_as',
           normalizeLabel(sentence),
@@ -347,11 +339,13 @@ export function buildClaimGraph(
       const subject = normalizeLabel(m[1]);
       if (!subject || isStopwordOnly(subject)) continue;
       const objectSnippet = normalizeLabel(m[3]);
-      addEdge(local, nodeById, subject, 'is', objectSnippet, [i]);
+      addEdge(local, subject, 'is', objectSnippet, [i]);
     }
 
-    local.sort((a, b) => cmpStr(a.id, b.id));
-    for (const edge of local.slice(0, maxEdgesPerDoc)) {
+    local.sort((a, b) => cmpStr(a.edge.id, b.edge.id));
+    for (const { edge, fromLabel, toLabel } of local.slice(0, maxEdgesPerDoc)) {
+      ensureNode(nodeById, fromLabel, edge.from);
+      ensureNode(nodeById, toLabel, edge.to);
       const existing = edgeById.get(edge.id);
       if (existing) {
         existing.evidence = canonicalEvidence([
@@ -371,24 +365,36 @@ export function buildClaimGraph(
   });
 }
 
+type PendingEdge = {
+  edge: ClaimEdge;
+  fromLabel: string;
+  toLabel: string;
+};
+
 function addEdge(
-  local: ClaimEdge[],
-  nodeById: Map<string, ClaimNode>,
+  local: PendingEdge[],
   fromLabel: string,
   p: string,
   toLabel: string,
   evidence: number[]
 ): void {
   if (!fromLabel || !toLabel) return;
-  const fromId = ensureNode(nodeById, fromLabel);
-  const toId = ensureNode(nodeById, toLabel);
+  const fromId = computeNodeId(fromLabel);
+  const toId = computeNodeId(toLabel);
   const edgeEvidence = canonicalEvidence(evidence);
   const id = computeEdgeId(fromId, p, toId, edgeEvidence);
-  local.push({ id, from: fromId, p, to: toId, evidence: edgeEvidence });
+  local.push({
+    edge: { id, from: fromId, p, to: toId, evidence: edgeEvidence },
+    fromLabel,
+    toLabel,
+  });
 }
 
-function ensureNode(nodeById: Map<string, ClaimNode>, label: string): string {
-  const id = computeNodeId(label);
+function ensureNode(
+  nodeById: Map<string, ClaimNode>,
+  label: string,
+  id: string = computeNodeId(label)
+): string {
   if (!nodeById.has(id)) nodeById.set(id, { id, label });
   return id;
 }
