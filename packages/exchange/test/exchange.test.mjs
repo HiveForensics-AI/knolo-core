@@ -745,6 +745,42 @@ test('a truncated download resumes from the partial and a range does not count a
   }
 });
 
+test('an interrupted download is dropped once its offer has expired', async () => {
+  let now = NOW;
+  const started = await boot('expired-partial', {
+    truncateAfter: 48,
+    now: () => now,
+  });
+  try {
+    const offered = await publish(
+      started,
+      imageBytes('e'.repeat(400)),
+      'expired-partial'
+    );
+    await assert.rejects(
+      () => pull(started, offered, { home: 'recipient' }),
+      /interrupted/
+    );
+    const partial = path.join(
+      started.dir,
+      'recipient',
+      'exchange',
+      'partial',
+      `${offered.offerId}.part`
+    );
+    assert.equal(readFileSync(partial).length, 48);
+
+    now = NOW + 300_000;
+    await assert.rejects(
+      () => pull(started, offered, { home: 'recipient', now }),
+      /validity window/
+    );
+    assert.equal(existsSync(partial), false);
+  } finally {
+    await started.close();
+  }
+});
+
 test('concurrent pulls claim one offer and keep every accepted offer', async () => {
   const started = await boot('claim');
   try {
@@ -1510,7 +1546,7 @@ async function boot(name, options = {}) {
   const senderConfig = loadExchangeConfig(senderFile);
   let server = await startExchangeServer(senderConfig, {
     homeDir: senderHome,
-    now: () => NOW,
+    now: options.now ?? (() => NOW),
     ...(options.truncateAfter === undefined
       ? {}
       : { truncateAfter: options.truncateAfter }),
