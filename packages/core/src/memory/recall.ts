@@ -404,6 +404,10 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
   .isError;
 const WEAK_PROBE: object = {};
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = (): void => {};
+const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER = typeof FinalizationRegistry === 'function' ? FinalizationRegistry.prototype.unregister : undefined;
 
 const BUILTIN_BRAND_CALLS: ReadonlyArray<
   readonly [Function, readonly unknown[]]
@@ -418,6 +422,9 @@ const BUILTIN_BRAND_CALLS: ReadonlyArray<
   [BOOLEAN_VALUE_OF, []],
   [SYMBOL_VALUE_OF, []],
   [BIGINT_VALUE_OF, []],
+  [PROMISE_THEN, [NOOP, NOOP]],
+  ...(WEAK_REF_DEREF ? ([[WEAK_REF_DEREF, []]] as const) : []),
+  ...(FINALIZATION_REGISTRY_UNREGISTER ? ([[FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]]] as const) : []),
 ];
 
 function hasBuiltinBrand(value: object): boolean {
