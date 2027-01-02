@@ -95,6 +95,227 @@ const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
   'detached'
 )?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const MAX_FETCH_PACK_BYTES = 128 * 1024 * 1024;
+const LONE_SURROGATE_RE =
+  /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/;
+const SCHEME_PREFIX_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):/u;
+const ARRAY_IS_ARRAY = Array.isArray;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const REFLECT_APPLY = Reflect.apply;
+
+type NodeUtilTypes = {
+  isNativeError(value: unknown): boolean;
+  isPromise(value: unknown): boolean;
+  isDate(value: unknown): boolean;
+  isRegExp(value: unknown): boolean;
+  isMap(value: unknown): boolean;
+  isSet(value: unknown): boolean;
+  isWeakMap(value: unknown): boolean;
+  isWeakSet(value: unknown): boolean;
+  isMapIterator(value: unknown): boolean;
+  isSetIterator(value: unknown): boolean;
+  isAnyArrayBuffer(value: unknown): boolean;
+  isArrayBufferView(value: unknown): boolean;
+  isBoxedPrimitive(value: unknown): boolean;
+  isArgumentsObject(value: unknown): boolean;
+  isModuleNamespaceObject(value: unknown): boolean;
+  isGeneratorObject(value: unknown): boolean;
+  isExternal(value: unknown): boolean;
+};
+
+const NODE_UTIL_TYPES: NodeUtilTypes | undefined = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: { getBuiltinModule?: (id: string) => unknown };
+      }
+    ).process;
+    if (typeof proc?.getBuiltinModule === 'function') {
+      const mod = proc.getBuiltinModule('node:util') as
+        { types?: NodeUtilTypes } | undefined;
+      return mod?.types;
+    }
+  } catch {
+    /* ignore non-Node runtimes */
+  }
+  return undefined;
+})();
+
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE_GET = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const DATA_VIEW_BYTE_LENGTH_GET = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const BOXED_BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BOXED_NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOXED_STRING_VALUE_OF = String.prototype.valueOf;
+const BOXED_BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const BOXED_SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const ARRAY_ITER_NEXT = OBJ_GET_PROTO([][Symbol.iterator]()).next;
+const STRING_ITER_NEXT = OBJ_GET_PROTO(''[Symbol.iterator]()).next;
+const REGEXP_ITER_NEXT =
+  typeof ''.matchAll === 'function'
+    ? OBJ_GET_PROTO(''.matchAll(/a/g)).next
+    : undefined;
+const MAP_ITER_NEXT = OBJ_GET_PROTO(new Map()[Symbol.iterator]()).next;
+const SET_ITER_NEXT = OBJ_GET_PROTO(new Set()[Symbol.iterator]()).next;
+const URLSP_TO_STRING =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.toString
+    : undefined;
+const SENTINEL_OBJ = {};
+const NOOP = (): void => {};
+
+function protoGetter(
+  ctorName: string,
+  prop: string
+): ((this: unknown) => unknown) | undefined {
+  const ctor = (globalThis as Record<string, unknown>)[ctorName];
+  if (typeof ctor !== 'function') return undefined;
+  const proto = (ctor as { prototype?: unknown }).prototype;
+  if (!proto || typeof proto !== 'object') return undefined;
+  return Object.getOwnPropertyDescriptor(proto, prop)?.get;
+}
+
+const FALLBACK_BRAND_PROBES: ReadonlyArray<
+  readonly [((...args: never[]) => unknown) | undefined, readonly unknown[]]
+> = [
+  [DATE_VALUE_OF, []],
+  [REGEXP_SOURCE_GET, []],
+  [MAP_SIZE_GET, []],
+  [SET_SIZE_GET, []],
+  [arrayBufferByteLengthGetter, []],
+  [sharedArrayBufferByteLengthGetter, []],
+  [DATA_VIEW_BYTE_LENGTH_GET, []],
+  [WEAK_MAP_HAS, [SENTINEL_OBJ]],
+  [WEAK_SET_HAS, [SENTINEL_OBJ]],
+  [MAP_ITER_NEXT, []],
+  [SET_ITER_NEXT, []],
+  [BOXED_BOOLEAN_VALUE_OF, []],
+  [BOXED_NUMBER_VALUE_OF, []],
+  [BOXED_STRING_VALUE_OF, []],
+  [BOXED_BIGINT_VALUE_OF, []],
+  [BOXED_SYMBOL_VALUE_OF, []],
+];
+
+const EXTRA_BRAND_PROBES: ReadonlyArray<
+  readonly [((...args: never[]) => unknown) | undefined, readonly unknown[]]
+> = [
+  [WEAK_REF_DEREF, []],
+  [FINALIZATION_REGISTRY_UNREGISTER, [SENTINEL_OBJ]],
+  [ARRAY_ITER_NEXT, []],
+  [STRING_ITER_NEXT, []],
+  [REGEXP_ITER_NEXT, []],
+  [URLSP_TO_STRING, []],
+  [protoGetter('URL', 'href'), []],
+  [protoGetter('AbortController', 'signal'), []],
+  [protoGetter('AbortSignal', 'aborted'), []],
+  [protoGetter('DOMException', 'name'), []],
+  [protoGetter('Blob', 'size'), []],
+  [protoGetter('TextEncoder', 'encoding'), []],
+  [protoGetter('TextDecoder', 'encoding'), []],
+];
+
+function hasExoticBrand(value: object): boolean {
+  if (NODE_UTIL_TYPES !== undefined) {
+    try {
+      if (
+        NODE_UTIL_TYPES.isNativeError(value) ||
+        NODE_UTIL_TYPES.isPromise(value) ||
+        NODE_UTIL_TYPES.isDate(value) ||
+        NODE_UTIL_TYPES.isRegExp(value) ||
+        NODE_UTIL_TYPES.isMap(value) ||
+        NODE_UTIL_TYPES.isSet(value) ||
+        NODE_UTIL_TYPES.isWeakMap(value) ||
+        NODE_UTIL_TYPES.isWeakSet(value) ||
+        NODE_UTIL_TYPES.isMapIterator(value) ||
+        NODE_UTIL_TYPES.isSetIterator(value) ||
+        NODE_UTIL_TYPES.isAnyArrayBuffer(value) ||
+        NODE_UTIL_TYPES.isArrayBufferView(value) ||
+        NODE_UTIL_TYPES.isBoxedPrimitive(value) ||
+        NODE_UTIL_TYPES.isArgumentsObject(value) ||
+        NODE_UTIL_TYPES.isModuleNamespaceObject(value) ||
+        NODE_UTIL_TYPES.isGeneratorObject(value) ||
+        NODE_UTIL_TYPES.isExternal(value)
+      ) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  } else {
+    try {
+      if (value instanceof Error) return true;
+    } catch {
+      return true;
+    }
+    if (typedArrayTagGetter !== undefined) {
+      try {
+        if (REFLECT_APPLY(typedArrayTagGetter, value, []) !== undefined) {
+          return true;
+        }
+      } catch {
+        /* not a TypedArray */
+      }
+    }
+    try {
+      REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+      return true;
+    } catch {
+      /* not a Promise */
+    }
+    for (const [probe, args] of FALLBACK_BRAND_PROBES) {
+      if (!probe) continue;
+      try {
+        REFLECT_APPLY(probe, value, args as unknown[]);
+        return true;
+      } catch {
+        /* not this exotic brand */
+      }
+    }
+  }
+  for (const [probe, args] of EXTRA_BRAND_PROBES) {
+    if (!probe) continue;
+    try {
+      REFLECT_APPLY(probe, value, args as unknown[]);
+      return true;
+    } catch {
+      /* not this exotic brand */
+    }
+  }
+  try {
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
@@ -121,9 +342,9 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 }
 
 function isTypedArrayWithTag(value: unknown, tag: string): boolean {
-  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value))
-    return false;
+  if (!value || typeof value !== 'object') return false;
   try {
+    if (!ArrayBuffer.isView(value)) return false;
     return typedArrayTagGetter?.call(value) === tag;
   } catch {
     return false;
@@ -153,52 +374,73 @@ function assertAttachedArrayBuffer(buf: ArrayBuffer, message: string): void {
 }
 
 export function hasSemantic(pack: Pack): boolean {
-  if (!pack || typeof pack !== 'object' || Array.isArray(pack)) return false;
-  const sem = ownField(pack, 'semantic');
-  if (!isPlainObject(sem)) return false;
-  const dims = ownField(sem, 'dims');
-  const vecs = ownField(sem, 'vecs');
-  if (!isNonNegativeSafeInt(dims) || dims < 1) return false;
-  if (!isTypedArrayWithTag(vecs, 'Int8Array')) return false;
-  const view = vecs as Int8Array;
-  if (isArrayBuffer(view.buffer) && !isAttachedArrayBuffer(view.buffer)) {
+  try {
+    if (!pack || typeof pack !== 'object' || ARRAY_IS_ARRAY(pack)) return false;
+    const sem = ownField(pack, 'semantic');
+    if (!isPlainObject(sem)) return false;
+    const dims = ownField(sem, 'dims');
+    const vecs = ownField(sem, 'vecs');
+    if (!isNonNegativeSafeInt(dims) || dims < 1) return false;
+    if (!isTypedArrayWithTag(vecs, 'Int8Array')) return false;
+    const view = vecs as Int8Array;
+    const viewBuf = typedArrayBufferGetter
+      ? (REFLECT_APPLY(typedArrayBufferGetter, view, []) as ArrayBufferLike)
+      : view.buffer;
+    if (isArrayBuffer(viewBuf) && !isAttachedArrayBuffer(viewBuf)) {
+      return false;
+    }
+    const viewLen = view.length;
+    if (viewLen === 0 || viewLen % dims !== 0) {
+      return false;
+    }
+    const perVectorScale = ownField(sem, 'perVectorScale');
+    if (perVectorScale !== undefined && typeof perVectorScale !== 'boolean') {
+      return false;
+    }
+    const scales = ownField(sem, 'scales');
+    if (scales === undefined) {
+      return perVectorScale !== true;
+    }
+    if (!isTypedArrayWithTag(scales, 'Uint16Array')) return false;
+    const scaleView = scales as Uint16Array;
+    const scaleBuf = typedArrayBufferGetter
+      ? (REFLECT_APPLY(
+          typedArrayBufferGetter,
+          scaleView,
+          []
+        ) as ArrayBufferLike)
+      : scaleView.buffer;
+    if (isArrayBuffer(scaleBuf) && !isAttachedArrayBuffer(scaleBuf)) {
+      return false;
+    }
+    return scaleView.length === viewLen / dims;
+  } catch {
     return false;
   }
-  if (view.length === 0 || view.length % dims !== 0) {
-    return false;
-  }
-  const perVectorScale = ownField(sem, 'perVectorScale');
-  if (perVectorScale !== undefined && typeof perVectorScale !== 'boolean') {
-    return false;
-  }
-  const scales = ownField(sem, 'scales');
-  if (scales === undefined) {
-    return perVectorScale !== true;
-  }
-  if (!isTypedArrayWithTag(scales, 'Uint16Array')) return false;
-  const scaleView = scales as Uint16Array;
-  if (
-    isArrayBuffer(scaleView.buffer) &&
-    !isAttachedArrayBuffer(scaleView.buffer)
-  ) {
-    return false;
-  }
-  return scaleView.length === view.length / dims;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  let proto: unknown;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    proto = OBJ_GET_PROTO(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !hasExoticBrand(value);
 }
 
 function ownField<T extends object, K extends keyof T>(
   value: T,
   key: K
 ): T[K] | undefined {
-  return Object.prototype.hasOwnProperty.call(value, key)
-    ? value[key]
-    : undefined;
+  try {
+    return REFLECT_APPLY(HAS_OWN, value, [key]) ? value[key] : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
@@ -220,15 +462,27 @@ function describeValue(value: unknown): string {
 }
 
 export async function mountPack(opts: MountOptions): Promise<Pack> {
-  if (
-    !isPlainObject(opts) ||
-    !Object.prototype.hasOwnProperty.call(opts, 'src')
-  ) {
+  if (!isPlainObject(opts)) {
     throw new TypeError(
       'mountPack requires an options object with an own src property.'
     );
   }
-  const buf = await resolveToBuffer(opts.src as MountOptions['src']);
+  let hasSrc = false;
+  let srcVal: unknown;
+  try {
+    hasSrc = REFLECT_APPLY(HAS_OWN, opts, ['src']);
+    if (hasSrc) srcVal = opts.src;
+  } catch {
+    throw new TypeError(
+      'mountPack requires an options object with an own src property.'
+    );
+  }
+  if (!hasSrc) {
+    throw new TypeError(
+      'mountPack requires an options object with an own src property.'
+    );
+  }
+  const buf = await resolveToBuffer(srcVal as MountOptions['src']);
   return mountPackFromBuffer(buf);
 }
 
@@ -591,29 +845,108 @@ function parseSemanticSection(
   };
 }
 
+function readResponseContentLength(res: Response): number | undefined {
+  try {
+    const raw = res.headers?.get?.('content-length');
+    if (typeof raw !== 'string') return undefined;
+    const trimmed = raw.trim();
+    if (!/^[0-9]+$/u.test(trimmed)) return undefined;
+    const n = Number(trimmed);
+    if (!Number.isSafeInteger(n)) return Number.POSITIVE_INFINITY;
+    return n >= 0 ? n : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function cancelResponseBody(res: Response): Promise<void> {
+  try {
+    if (res.body && typeof res.body.cancel === 'function') {
+      await res.body.cancel();
+    }
+  } catch {
+    /* ignore cancel error */
+  }
+}
+
+async function readBoundedResponseBuffer(
+  res: Response,
+  maxBytes: number
+): Promise<ArrayBuffer> {
+  const contentLength = readResponseContentLength(res);
+  if (contentLength !== undefined && contentLength > maxBytes) {
+    await cancelResponseBody(res);
+    throw new Error(
+      `Failed to fetch pack: response exceeds ${maxBytes} byte limit.`
+    );
+  }
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const step = await reader.read();
+        if (step.done) break;
+        const chunk = step.value;
+        if (!(chunk instanceof Uint8Array) || chunk.byteLength === 0) continue;
+        if (total + chunk.byteLength > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error(
+            `Failed to fetch pack: response exceeds ${maxBytes} byte limit.`
+          );
+        }
+        chunks.push(Uint8Array.from(chunk));
+        total += chunk.byteLength;
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        /* ignore releaseLock error */
+      }
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out.buffer;
+  }
+  const buf = await res.arrayBuffer();
+  if (!isArrayBuffer(buf)) {
+    throw new TypeError('Failed to fetch pack: expected ArrayBuffer response.');
+  }
+  if (buf.byteLength > maxBytes) {
+    throw new Error(
+      `Failed to fetch pack: response exceeds ${maxBytes} byte limit.`
+    );
+  }
+  return buf;
+}
+
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
     if (
       !src.trim() ||
       src.includes('\0') ||
-      /[\u0000-\u001f\u007f]/.test(src)
+      /[\u0000-\u001f\u007f]/.test(src) ||
+      LONE_SURROGATE_RE.test(src)
     ) {
       throw new TypeError(
-        'mountPack({src}) URL must be a non-empty string without NUL or control characters.'
+        'mountPack({src}) URL must be a non-empty string without NUL, control characters, or lone surrogates.'
       );
     }
+    const trimmed = src.trim();
     let parsedUrl: URL | undefined;
     try {
-      parsedUrl = new URL(src);
+      parsedUrl = new URL(trimmed);
     } catch {
       parsedUrl = undefined;
     }
     if (parsedUrl) {
-      if (
-        parsedUrl.protocol === 'javascript:' ||
-        parsedUrl.protocol === 'vbscript:' ||
-        parsedUrl.protocol === 'file:'
-      ) {
+      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
         throw new TypeError(
           `Unsupported mountPack URL protocol: ${parsedUrl.protocol}`
         );
@@ -623,19 +956,35 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
           'mountPack URL must not include embedded credentials.'
         );
       }
+    } else {
+      const schemeMatch = SCHEME_PREFIX_RE.exec(trimmed);
+      if (schemeMatch) {
+        const scheme = `${schemeMatch[1]!.toLowerCase()}:`;
+        if (scheme !== 'http:' && scheme !== 'https:') {
+          throw new TypeError(`Unsupported mountPack URL protocol: ${scheme}`);
+        }
+      }
     }
     let res: Response;
     try {
-      res = await fetch(src);
+      res = await fetch(src, { redirect: 'error' });
     } catch {
       throw new Error(
-        'mountPack({src: string}) expects a URL in React Native. For local files, load bytes in your app and pass Uint8Array/ArrayBuffer.'
+        'mountPack({src: string}) expects an http(s) URL without redirects. For local files, load bytes in your app and pass Uint8Array/ArrayBuffer.'
       );
     }
+    if (
+      res.type === 'opaqueredirect' ||
+      (res.status >= 300 && res.status < 400)
+    ) {
+      await cancelResponseBody(res);
+      throw new Error('Failed to fetch pack: HTTP redirects are not allowed.');
+    }
     if (!res.ok) {
+      await cancelResponseBody(res);
       throw new Error(`Failed to fetch pack: HTTP ${res.status}.`);
     }
-    return await res.arrayBuffer();
+    return await readBoundedResponseBuffer(res, MAX_FETCH_PACK_BYTES);
   }
   return toArrayBuffer(src);
 }
