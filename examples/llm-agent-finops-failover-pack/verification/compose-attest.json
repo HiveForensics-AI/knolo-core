@@ -1,0 +1,8 @@
+{
+  "compositionRoot": "sha256-cb7de543a6f7df0e3c26a0020c8ab01dc4144eca7ab527b96cb4d548c73c7115",
+  "hostStateRoot": "sha256-572a7812ca01427e5cf8384cbe66b5fb468bcded1dce03d32142012934f895b4",
+  "upstreamStateRoot": "sha256-61a005dc4ae6fb2b716692df637d1ab3d617b36df79f0dae49b278a064d75e7c",
+  "statement": "cited",
+  "composeVerifyOutput": "VERIFIED",
+  "attestVerifyOutput": "VERIFIED"
+}

@@ -1,0 +1,19 @@
+{
+  "license": "Apache-2.0",
+  "images": [
+    {
+      "scope": "upstream",
+      "path": "verification/upstream.v5",
+      "sha256": "19edd42cc33b3567b8c3b0e7b73d3d1ec70e9b99655a2fbdeb55bf0afa682a18",
+      "stateRoot": "sha256-61a005dc4ae6fb2b716692df637d1ab3d617b36df79f0dae49b278a064d75e7c",
+      "privateExcluded": true
+    },
+    {
+      "scope": "derived",
+      "path": "verification/derived.v5",
+      "sha256": "0ef6b97c694ce5bb9074a0f79308812c766304e2f387d3ac80dddf00b4d04e82",
+      "stateRoot": "sha256-572a7812ca01427e5cf8384cbe66b5fb468bcded1dce03d32142012934f895b4",
+      "privateExcluded": true
+    }
+  ]
+}
