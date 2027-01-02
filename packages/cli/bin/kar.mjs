@@ -1,8 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { KAR_CLI_MAX_IMAGE_BYTES, readBounded, readBoundedJson, readBoundedText } from './kar-limits.mjs';
+import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
+import {
+  KAR_CLI_MAX_IMAGE_BYTES,
+  KAR_CLI_MAX_TEXT_BYTES,
+  readBounded,
+  readBoundedJson,
+  readBoundedText,
+} from './kar-limits.mjs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -243,7 +251,7 @@ function dossierCommand(kar, args, flags, argv = []) {
 
 function buildDossier(kar, flags) {
   const out = path.resolve(process.cwd(), required(flags, 'out'));
-  if (existsSync(path.join(out, 'manifest.json'))) {
+  if (lstatSync(path.join(out, 'manifest.json'), { throwIfNoEntry: false })) {
     throw new Error(`Refusing to overwrite ${out}`);
   }
   const imagePath = path.resolve(process.cwd(), required(flags, 'image'));
@@ -251,17 +259,19 @@ function buildDossier(kar, flags) {
   const planPath = path.resolve(process.cwd(), required(flags, 'plan'));
   const proposition = required(flags, 'query');
   const image = readBytes(imagePath);
-  const graph = readJson(graphPath);
-  const plan = readJson(planPath);
+  const graphBytes = readBounded(graphPath, KAR_CLI_MAX_TEXT_BYTES);
+  const planBytes = readBounded(planPath, KAR_CLI_MAX_TEXT_BYTES);
+  const graph = parseUtf8JsonBytes(graphBytes, graphPath);
+  const plan = parseUtf8JsonBytes(planBytes, planPath);
   const dossier = kar.createKarDossier({ image, graph, plan, proposition });
   mkdirSync(out, { recursive: true });
-  copyFileSync(imagePath, path.join(out, 'knowledge.knolo'));
-  copyFileSync(graphPath, path.join(out, 'knowledge.kar.json'));
-  copyFileSync(planPath, path.join(out, 'plan.json'));
-  writeFileSync(path.join(out, 'manifest.json'), `${JSON.stringify(dossier.manifest, null, 2)}\n`);
-  writeFileSync(path.join(out, 'certificate.json'), `${JSON.stringify(dossier.certificate, null, 2)}\n`);
-  writeFileSync(path.join(out, 'result.json'), `${JSON.stringify(dossier.evaluation, null, 2)}\n`);
-  writeFileSync(path.join(out, 'evidence.md'), kar.renderKarDossier(dossier));
+  writeExclusive(path.join(out, 'knowledge.knolo'), image, out);
+  writeExclusive(path.join(out, 'knowledge.kar.json'), graphBytes, out);
+  writeExclusive(path.join(out, 'plan.json'), planBytes, out);
+  writeExclusive(path.join(out, 'manifest.json'), `${JSON.stringify(dossier.manifest, null, 2)}\n`, out);
+  writeExclusive(path.join(out, 'certificate.json'), `${JSON.stringify(dossier.certificate, null, 2)}\n`, out);
+  writeExclusive(path.join(out, 'result.json'), `${JSON.stringify(dossier.evaluation, null, 2)}\n`, out);
+  writeExclusive(path.join(out, 'evidence.md'), kar.renderKarDossier(dossier), out);
   if (flags.json) console.log(JSON.stringify(dossier.manifest, null, 2));
   else console.log(`${dossier.statusStatement}\n${out}`);
 }
@@ -276,7 +286,13 @@ function verifyDossier(kar, directory) {
   const certificate = readJson(path.join(dir, 'certificate.json'));
   const evaluation = readJson(path.join(dir, 'result.json'));
   const evidenceMarkdown = readBoundedText(path.join(dir, 'evidence.md'));
-  const proposition = evaluation && typeof evaluation.proposition === 'string' ? evaluation.proposition : '';
+  const proposition =
+    evaluation &&
+    typeof evaluation === 'object' &&
+    Object.prototype.hasOwnProperty.call(evaluation, 'proposition') &&
+    typeof evaluation.proposition === 'string'
+      ? evaluation.proposition
+      : '';
   if (!proposition) {
     console.log('KAR_RESULT_INVALID');
     console.log('The dossier result has no proposition.');
@@ -320,13 +336,14 @@ async function coverageCommand(kar, args, flags, argv = []) {
 
 async function buildCoverage(kar, flags) {
   const out = path.resolve(process.cwd(), required(flags, 'out'));
-  if (existsSync(path.join(out, 'manifest.json'))) {
+  if (lstatSync(path.join(out, 'manifest.json'), { throwIfNoEntry: false })) {
     throw new Error(`Refusing to overwrite ${out}`);
   }
   const imagePath = path.resolve(process.cwd(), required(flags, 'image'));
   const graphPath = path.resolve(process.cwd(), required(flags, 'graph'));
   const image = readBytes(imagePath);
-  const graph = readJson(graphPath);
+  const graphBytes = readBounded(graphPath, KAR_CLI_MAX_TEXT_BYTES);
+  const graph = parseUtf8JsonBytes(graphBytes, graphPath);
   const prepared = await coverageInputs(flags);
   if (!prepared.ok) {
     console.log(prepared.code);
@@ -353,13 +370,13 @@ async function buildCoverage(kar, flags) {
   }
   const ordered = [...prepared.cases].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
   mkdirSync(out, { recursive: true });
-  copyFileSync(imagePath, path.join(out, 'knowledge.knolo'));
-  copyFileSync(graphPath, path.join(out, 'knowledge.kar.json'));
+  writeExclusive(path.join(out, 'knowledge.knolo'), image, out);
+  writeExclusive(path.join(out, 'knowledge.kar.json'), graphBytes, out);
   const casesFile = { format: 'kar-coverage-cases-1', domainPack: report.domainPack, cases: ordered };
-  writeFileSync(path.join(out, 'cases.json'), `${JSON.stringify(casesFile, null, 2)}\n`);
-  writeFileSync(path.join(out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
-  writeFileSync(path.join(out, 'coverage.md'), kar.renderKarCoverage(report));
-  writeFileSync(path.join(out, 'manifest.json'), `${JSON.stringify(report.manifest, null, 2)}\n`);
+  writeExclusive(path.join(out, 'cases.json'), `${JSON.stringify(casesFile, null, 2)}\n`, out);
+  writeExclusive(path.join(out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, out);
+  writeExclusive(path.join(out, 'coverage.md'), kar.renderKarCoverage(report), out);
+  writeExclusive(path.join(out, 'manifest.json'), `${JSON.stringify(report.manifest, null, 2)}\n`, out);
   if (flags.json) console.log(JSON.stringify(report.manifest, null, 2));
   else {
     for (const row of report.cases) console.log(`${row.id} ${row.disposition} ${row.statement}`);
@@ -589,11 +606,48 @@ const KAR_VALUE_FLAGS = new Set([
   'template',
 ]);
 
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function parseArgs(argv) {
-  const flags = { planList: [], queryList: [], templateList: [] };
+  if (!isArraySafe(argv)) {
+    throw new Error('KAR arguments must be an array of strings.');
+  }
+  let len;
+  try {
+    len = argv.length;
+  } catch {
+    throw new Error('KAR arguments must be an array of strings.');
+  }
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new Error('KAR arguments must be an array of strings.');
+  }
+  const flags = Object.assign(Object.create(null), {
+    planList: [],
+    queryList: [],
+    templateList: [],
+  });
   const positionals = [];
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
+  for (let index = 0; index < len; index += 1) {
+    let hasArg;
+    let arg;
+    try {
+      hasArg = Object.prototype.hasOwnProperty.call(argv, index);
+      arg = hasArg ? argv[index] : undefined;
+    } catch {
+      throw new Error('KAR arguments must be strings.');
+    }
+    if (!hasArg || typeof arg !== 'string') {
+      throw new Error('KAR arguments must be strings.');
+    }
+    if (arg.includes('\u0000')) {
+      throw new Error('KAR arguments must not contain NUL bytes.');
+    }
     if (arg === '--json') flags.json = true;
     else if (arg === '--auto') flags.auto = true;
     else if (arg === '--help' || arg === '-h') flags.help = true;
@@ -602,21 +656,76 @@ function parseArgs(argv) {
       if (!KAR_VALUE_FLAGS.has(key)) {
         throw new Error(`Unknown kar option "${arg}".\n${USAGE}`);
       }
-      const value = argv[index + 1];
-      if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
+      let hasVal = false;
+      let value;
+      try {
+        hasVal =
+          index + 1 < len &&
+          Object.prototype.hasOwnProperty.call(argv, index + 1);
+        value = hasVal ? argv[index + 1] : undefined;
+      } catch {
+        throw new Error(`Missing value for --${key}`);
+      }
+      if (!hasVal || typeof value !== 'string') {
+        throw new Error(`Missing value for --${key}`);
+      }
+      if (value.includes('\u0000')) {
+        throw new Error('KAR arguments must not contain NUL bytes.');
+      }
+      if (value.startsWith('--')) throw new Error(`Missing value for --${key}`);
       if (key === 'plan') flags.planList.push(value);
       else if (key === 'query') flags.queryList.push(value);
       else if (key === 'template') flags.templateList.push(value);
       flags[key] = value;
       index += 1;
+    } else if (arg.startsWith('-') && arg.length > 1) {
+      throw new Error(`Unknown kar option "${arg}".\n${USAGE}`);
     } else positionals.push(arg);
+  }
+  let endLen;
+  try {
+    endLen = argv.length;
+  } catch {
+    throw new Error('KAR arguments must not mutate during parsing.');
+  }
+  if (endLen !== len) {
+    throw new Error('KAR arguments must not mutate during parsing.');
   }
   return { command: positionals[0] ?? '', positionals, flags };
 }
 
 function required(flags, name) {
-  if (!flags[name]) throw new Error(`Missing --${name}`);
+  if (!Object.prototype.hasOwnProperty.call(flags, name) || !flags[name]) {
+    throw new Error(`Missing --${name}`);
+  }
   return flags[name];
+}
+
+function parseUtf8JsonBytes(bytes, file) {
+  let text;
+  try {
+    text = UTF8_DECODER.decode(bytes);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error(`KAR_INPUT_NOT_UTF8: ${file} is not valid UTF-8.`, {
+      cause: error,
+    });
+  }
+  return JSON.parse(text);
+}
+
+function writeExclusive(targetPath, data, label) {
+  if (lstatSync(targetPath, { throwIfNoEntry: false })) {
+    throw new Error(`Refusing to overwrite ${label}`);
+  }
+  try {
+    writeFileSync(targetPath, data, { flag: 'wx' });
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'EEXIST') {
+      throw new Error(`Refusing to overwrite ${label}`);
+    }
+    throw error;
+  }
 }
 
 function readBytes(file) {

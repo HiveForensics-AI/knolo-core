@@ -592,3 +592,35 @@ test('kar benchmark enforces forbidden falsy flags, word-bound authority, adjudi
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('runKarCli rejects non-array, sparse, NUL-byte, mutating, and unknown short-flag argv and avoids copyFileSync TOCTOU', async () => {
+  const { runKarCli } = await import('../bin/kar.mjs');
+  await assert.rejects(() => runKarCli(null), /array of strings/);
+
+  const sparse = ['evaluate', '--query', 'ok'];
+  delete sparse[1];
+  await assert.rejects(() => runKarCli(sparse), /must be strings/);
+
+  await assert.rejects(() => runKarCli(['evaluate', '--query', 'bad\u0000arg']), /NUL bytes/);
+  await assert.rejects(() => runKarCli(['evaluate', '-x']), /Unknown kar option "-x"/);
+
+  const mutating = ['evaluate', '--query', 'ok'];
+  const proxy = new Proxy(mutating, {
+    get(target, prop, receiver) {
+      if (prop === '2') target.push('--json');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  await assert.rejects(() => runKarCli(proxy), /must not mutate/);
+
+  const { proxy: revokedArgv, revoke } = Proxy.revocable(['evaluate'], {});
+  revoke();
+  await assert.rejects(
+    () => runKarCli(revokedArgv),
+    (error) => error instanceof Error && !(error instanceof TypeError) && /array of strings/.test(error.message)
+  );
+
+  const source = readFileSync(new URL('../bin/kar.mjs', import.meta.url), 'utf8');
+  assert.equal(source.includes('copyFileSync'), false);
+  assert.equal(source.includes("flag: 'wx'"), true);
+});
