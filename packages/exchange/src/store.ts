@@ -4,7 +4,6 @@ import {
   lstat,
   mkdir,
   open,
-  readFile,
   rename,
   unlink,
   writeFile,
@@ -16,6 +15,7 @@ import { endpointPath } from './paths.js';
 const SHA256 = /^[0-9a-f]{64}$/;
 const ID = /^sha256-[0-9a-f]{64}$/;
 const MAX_ENDPOINT_BYTES = 64 * 1024;
+const MAX_BLOB_BYTES = 512 * 1024 * 1024;
 const READ_CHUNK_BYTES = 65_536;
 const OPEN_NONBLOCK_RDONLY =
   fsConstants.O_RDONLY |
@@ -88,7 +88,12 @@ export async function readBlobFile(
   store: string,
   sha256: string
 ): Promise<Uint8Array> {
-  return new Uint8Array(await readFile(blobPath(store, sha256)));
+  return readBoundedRegularFile(
+    blobPath(store, sha256),
+    MAX_BLOB_BYTES,
+    'V5 exchange blob exceeds size limit.',
+    'V5 exchange blob must be a regular file.'
+  );
 }
 
 export async function writeEndpoint(store: string, url: string): Promise<void> {
