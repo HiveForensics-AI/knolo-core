@@ -56,6 +56,9 @@ Invalid packs reject with the parser or integrity error. The runtime-neutral
 Native applications should load local bytes with their host filesystem API and
 pass them to `mountPack({ src: bytes })`.
 
+The package is an ES module. A CommonJS project can load every entry with
+`require('@knolo/core')` on Node.js 20.19, 22.12, or newer.
+
 ## V5 Knowledge Image foundation
 
 The V5 foundation adds a read-only, verifiable Knowledge Image contract while
