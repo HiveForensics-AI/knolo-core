@@ -111,6 +111,10 @@ npm run test:rust
 If you only changed documentation, `npm run docs:check` is the quickest check
 that every relative link still resolves.
 
+A pull request runs the CI jobs that read a file it changes. To see them, run
+`node scripts/ci-plan.mjs --base origin/staging`. [CI routing](docs/CI_ROUTING.md)
+explains the plan and how to add a job.
+
 ## Rules for format changes
 
 Changes to byte formats, digest domains, identity rules or required sections

@@ -43,6 +43,7 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
   `knolo persona`.
 - [V5 roadmap](ROADMAP.md) — delivered foundation, release hardening, and the
   next implementation waves.
+- [CI routing](CI_ROUTING.md) — which jobs a pull request runs, and how to add one.
 - [Release guide](RELEASE.md) — preflight checks and publication commands for
   npm and crates.io, plus legacy runtime boundaries.
 - [V5 host deployment boundary](V5_HOST_DEPLOYMENT.md) — adapter ownership,

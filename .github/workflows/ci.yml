@@ -4,7 +4,26 @@ on:
   push:
   pull_request:
 
+# A new push to a pull request replaces its older run. Branch pushes all finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The pull request merge commit and its parents.
+          fetch-depth: 2
+      - id: plan
+        run: node scripts/ci-plan.mjs --workflow ci
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -16,6 +35,8 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - run: npm ci
+      - name: Check the CI plan against the workflows
+        run: node --test scripts/ci-plan.test.mjs
       - name: Run V5 release gate
         run: npm run release:check
       - name: Verify EU AI Act challenge pack receipts
@@ -36,6 +57,8 @@ jobs:
         run: npm run smoke:v5
 
   knolo-verify-action:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['knolo-verify-action']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -47,6 +70,8 @@ jobs:
           packs: conformance/packs/verified-v4.knolo
 
   adk-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['adk-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -75,6 +100,8 @@ jobs:
           python examples/google_adk_python/smoke.py
 
   agent-framework-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['agent-framework-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -103,6 +130,8 @@ jobs:
           python examples/microsoft_agent_framework_python/smoke.py
 
   adk-js-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['adk-js-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -128,6 +157,8 @@ jobs:
           node --experimental-strip-types examples/google_adk_js/smoke.ts
 
   openai-agents-js-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['openai-agents-js-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -153,6 +184,8 @@ jobs:
           node --experimental-strip-types examples/openai_agents_js/smoke.ts
 
   openai-agents-python-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['openai-agents-python-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -181,6 +214,8 @@ jobs:
           python examples/openai_agents_python/smoke.py
 
   strands-agents-js-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['strands-agents-js-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -206,6 +241,8 @@ jobs:
           node --experimental-strip-types examples/strands_agents_js/smoke.ts
 
   strands-agents-python-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['strands-agents-python-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -234,6 +271,8 @@ jobs:
           python examples/strands_agents_python/smoke.py
 
   pydantic-ai-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['pydantic-ai-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -262,6 +301,8 @@ jobs:
           python examples/pydantic_ai/smoke.py
 
   langflow-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['langflow-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -290,6 +331,8 @@ jobs:
           python examples/langflow/smoke.py
 
   dify-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['dify-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -318,6 +361,8 @@ jobs:
           python examples/dify/smoke.py
 
   agno-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['agno-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -346,6 +391,8 @@ jobs:
           python examples/agno/smoke.py
 
   agentscope-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['agentscope-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -374,6 +421,8 @@ jobs:
           python examples/agentscope/smoke.py
 
   open-webui-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['open-webui-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -402,6 +451,8 @@ jobs:
           python examples/open-webui/smoke.py
 
   haystack-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['haystack-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -430,6 +481,8 @@ jobs:
           python examples/haystack/smoke.py
 
   smolagents-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['smolagents-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -458,6 +511,8 @@ jobs:
           python examples/smolagents/smoke.py
 
   crewai-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['crewai-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -486,6 +541,8 @@ jobs:
           python examples/crewai/smoke.py
 
   docker-smoke:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['docker-smoke']
     runs-on: ubuntu-latest
     permissions:
       contents: read

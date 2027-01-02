@@ -4,8 +4,29 @@ on:
   push:
   pull_request:
 
+# A new push to a pull request replaces its older run. Branch pushes all finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The pull request merge commit and its parents.
+          fetch-depth: 2
+      - id: plan
+        run: node scripts/ci-plan.mjs --workflow icp-ci
+
   icp-unit:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['icp-unit']
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
