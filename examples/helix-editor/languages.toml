@@ -1,0 +1,7 @@
+# Helix Editor (~/.config/helix/languages.toml) example wiring an MCP-capable
+# LSP/AI bridge (such as lsp-ai or helix-gpt) to a pinned local @knolo/mcp@0.2.6
+# Knowledge Image over stdio.
+
+[language-server.knolo-mcp-bridge]
+command = "npx"
+args = ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
