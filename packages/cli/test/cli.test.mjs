@@ -3498,3 +3498,24 @@ test('registry http rejects CRLF headers, non-JSON bodies, non-Headers iterables
   );
   assert.equal(uploaded.url, 'https://blob.example/p.knolo');
 });
+
+test('build names a source file it cannot read', () => {
+  // Root can read anything, so the permission case only means something as a regular user.
+  if (typeof process.getuid === 'function' && process.getuid() === 0) return;
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-unreadable-'));
+  runCli(['init'], cwd);
+  writeFileSync(path.join(cwd, 'docs', 'a.md'), 'readable text', 'utf8');
+  writeFileSync(path.join(cwd, 'docs', 'locked.md'), 'locked text', 'utf8');
+  chmodSync(path.join(cwd, 'docs', 'locked.md'), 0o000);
+  try {
+    assert.throws(
+      () => runCli(['build'], cwd),
+      /Source file docs\/locked\.md could not be read: .*permission denied/
+    );
+  } finally {
+    chmodSync(path.join(cwd, 'docs', 'locked.md'), 0o600);
+  }
+  // The same tree builds once the file is readable again.
+  chmodSync(path.join(cwd, 'docs', 'locked.md'), 0o600);
+  assert.match(runCli(['build'], cwd), /wrote dist\/knowledge\.knolo/);
+});

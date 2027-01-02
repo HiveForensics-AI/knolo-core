@@ -884,7 +884,14 @@ function buildDocsFromFiles(files, rootDir) {
   });
   ordered.sort((a, b) => Buffer.compare(a.key, b.key));
   for (const { file, rel } of ordered) {
-    const text = readFileSync(file.absolutePath, 'utf8');
+    let text;
+    try {
+      text = readFileSync(file.absolutePath, 'utf8');
+    } catch (error) {
+      throw createError(
+        `Source file ${rel} could not be read: ${error.message}.`
+      );
+    }
     if (!text.trim()) {
       skipped.push(rel);
       continue;
