@@ -1072,6 +1072,8 @@ fn evidence_reason(status: &str, necessary: Option<bool>, requirements: &[String
 
 fn decode_object_text(bytes: &[u8]) -> String {
     // `TextDecoder` is non-fatal. Invalid UTF-8 becomes U+FFFD.
+    // It also drops one leading byte order mark.
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     String::from_utf8_lossy(bytes).into_owned()
 }
 
@@ -1132,6 +1134,21 @@ mod tests {
         assert_eq!(
             decode_object_text(&[0xed, 0xa0, 0x80]),
             "\u{FFFD}\u{FFFD}\u{FFFD}"
+        );
+    }
+
+    #[test]
+    fn object_text_drops_one_leading_byte_order_mark() {
+        assert_eq!(decode_object_text(b"\xEF\xBB\xBFpolicy"), "policy");
+        assert_eq!(decode_object_text(b"\xEF\xBB\xBF"), "");
+        // Only the first mark is a signature. Later marks are text.
+        assert_eq!(
+            decode_object_text(b"\xEF\xBB\xBF\xEF\xBB\xBFpolicy"),
+            "\u{FEFF}policy"
+        );
+        assert_eq!(
+            decode_object_text(b"policy\xEF\xBB\xBF"),
+            "policy\u{FEFF}"
         );
     }
 
