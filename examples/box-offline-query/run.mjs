@@ -80,7 +80,7 @@ function runNode(script, args, env) {
       stderr += chunk;
     });
     child.on('error', reject);
-    child.on('exit', (code) => resolve({ code, stdout, stderr }));
+    child.on('exit', (code, signal) => resolve({ code, signal, stdout, stderr }));
   });
 }
 
@@ -88,8 +88,12 @@ function runNode(script, args, env) {
 async function mustRun(label, script, args, env) {
   const result = await runNode(script, args, env);
   if (result.code !== 0) {
+    const detail =
+      result.code === null && result.signal
+        ? `signal ${result.signal}`
+        : `exit ${result.code}`;
     throw new Error(
-      `${label} failed with exit ${result.code}\n${result.stderr || result.stdout}`
+      `${label} failed with ${detail}\n${result.stderr || result.stdout}`
     );
   }
   return result;
@@ -115,7 +119,13 @@ function startMcpServer(configPath, env) {
     while ((newline = buffer.indexOf('\n')) !== -1) {
       const line = buffer.slice(0, newline).trim();
       buffer = buffer.slice(newline + 1);
-      if (line) messages.push(JSON.parse(line));
+      if (line) {
+        try {
+          messages.push(JSON.parse(line));
+        } catch {
+          // Ignore non-JSON log lines on stdout
+        }
+      }
     }
   });
 
