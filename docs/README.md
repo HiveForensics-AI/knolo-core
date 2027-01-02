@@ -191,6 +191,9 @@ operational guides for Knolo.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
+- [Roo Code](integrations/roo.md) — a `.roo/mcp.json` project-level stdio
+  server for Roo Code. The server does not listen on a port. `@knolo/mcp@0.2.7`
+  is the published command. A missing config fails closed.
 - [LibreChat](integrations/librechat.md) — a stdio block in `librechat.yaml`.
   The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. One process is shared by every chat. A missing config fails closed.
