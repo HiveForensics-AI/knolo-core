@@ -22,8 +22,469 @@ const MAX_BLOCK_ID = 4_294_967_294;
 const MAX_TOKEN_POS = 4_294_967_294;
 const MAX_BLOCKS = 1_000_000;
 
-const hasOwn = Object.prototype.hasOwnProperty;
-const reflectApply = Reflect.apply;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const NON_EXOTIC_CACHE = new WeakSet<object>();
+const REGISTRY_TOKEN: object = {};
+const NOOP = (): void => {};
+
+const NODE_UTIL_TYPES:
+  Record<string, ((value: unknown) => boolean) | undefined> | undefined =
+  (() => {
+    try {
+      const proc = (
+        globalThis as {
+          process?: { getBuiltinModule?: (id: string) => unknown };
+        }
+      ).process;
+      if (typeof proc?.getBuiltinModule === 'function') {
+        const mod = proc.getBuiltinModule('node:util') as
+          | {
+              types?: Record<string, ((value: unknown) => boolean) | undefined>;
+            }
+          | undefined;
+        return mod?.types;
+      }
+    } catch {
+      /* non-Node or Node < 20.16 without getBuiltinModule */
+    }
+    return undefined;
+  })();
+
+const TYPED_ARRAY_PROTO = OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER_GET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_COPY_WITHIN = TYPED_ARRAY_PROTO?.copyWithin as
+  ((target: number, start: number, end?: number) => unknown) | undefined;
+const ARRAY_BUFFER_BYTE_LENGTH_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH_GET = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE_GET = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINAL_REG_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const BOOL_VALUE_OF = Boolean.prototype.valueOf;
+const NUM_VALUE_OF = Number.prototype.valueOf;
+const STR_VALUE_OF = String.prototype.valueOf;
+const SYM_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+
+const URL_HREF_GET =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_TO_STRING =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.toString
+    : undefined;
+const DOM_EXCEPTION_NAME_GET =
+  typeof DOMException === 'function'
+    ? Object.getOwnPropertyDescriptor(DOMException.prototype, 'name')?.get
+    : undefined;
+const ABORT_CONTROLLER_SIGNAL_GET =
+  typeof AbortController === 'function'
+    ? Object.getOwnPropertyDescriptor(AbortController.prototype, 'signal')?.get
+    : undefined;
+const ABORT_SIGNAL_ABORTED_GET =
+  typeof AbortSignal === 'function'
+    ? Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')?.get
+    : undefined;
+const EVENT_TYPE_GET =
+  typeof Event === 'function'
+    ? Object.getOwnPropertyDescriptor(Event.prototype, 'type')?.get
+    : undefined;
+const READABLE_STREAM_LOCKED_GET =
+  typeof ReadableStream === 'function'
+    ? Object.getOwnPropertyDescriptor(ReadableStream.prototype, 'locked')?.get
+    : undefined;
+const WRITABLE_STREAM_LOCKED_GET =
+  typeof WritableStream === 'function'
+    ? Object.getOwnPropertyDescriptor(WritableStream.prototype, 'locked')?.get
+    : undefined;
+const TRANSFORM_STREAM_READABLE_GET =
+  typeof TransformStream === 'function'
+    ? Object.getOwnPropertyDescriptor(TransformStream.prototype, 'readable')
+        ?.get
+    : undefined;
+const BLOB_SIZE_GET =
+  typeof Blob === 'function'
+    ? Object.getOwnPropertyDescriptor(Blob.prototype, 'size')?.get
+    : undefined;
+const TEXT_ENCODER_ENCODING_GET =
+  typeof TextEncoder === 'function'
+    ? Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding')?.get
+    : undefined;
+const TEXT_DECODER_ENCODING_GET =
+  typeof TextDecoder === 'function'
+    ? Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding')?.get
+    : undefined;
+
+const ARRAY_ITER_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF([][Symbol.iterator]())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const STRING_ITER_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF(''[Symbol.iterator]())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const REGEXP_ITER_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF('a'.matchAll(/a/g))?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const MAP_ITER_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF(new Map()[Symbol.iterator]())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const SET_ITER_NEXT = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF(new Set()[Symbol.iterator]())?.next as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const GENERATOR_RETURN = (() => {
+  try {
+    return OBJ_GET_PROTOTYPE_OF((function* () {})())?.return as
+      ((...args: unknown[]) => unknown) | undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
+const INTL_BRAND_PROBES: ReadonlyArray<() => unknown> = (() => {
+  const probes: Array<() => unknown> = [];
+  if (typeof Intl !== 'object' || Intl === null) return Object.freeze(probes);
+  const intlObj = Intl as unknown as Record<
+    string,
+    { prototype?: Record<string, unknown> } | undefined
+  >;
+  for (const name of [
+    'DateTimeFormat',
+    'NumberFormat',
+    'Collator',
+    'PluralRules',
+    'RelativeTimeFormat',
+    'ListFormat',
+    'Segmenter',
+    'DisplayNames',
+  ]) {
+    const fn = intlObj[name]?.prototype?.resolvedOptions;
+    if (typeof fn === 'function') probes.push(fn as () => unknown);
+  }
+  const localeProto = intlObj.Locale?.prototype;
+  if (localeProto) {
+    const baseNameGet = Object.getOwnPropertyDescriptor(
+      localeProto,
+      'baseName'
+    )?.get;
+    if (typeof baseNameGet === 'function') probes.push(baseNameGet);
+  }
+  return Object.freeze(probes);
+})();
+
+const PRIVATE_BRAND_SYMBOLS: ReadonlyArray<symbol> = (() => {
+  const syms = new Set<symbol>();
+  const makers: Array<() => unknown> = [
+    () => (typeof EventTarget === 'function' ? new EventTarget() : null),
+    () => (typeof Event === 'function' ? new Event('x') : null),
+    () => (typeof FormData === 'function' ? new FormData() : null),
+    () =>
+      typeof Request === 'function'
+        ? new Request('https://example.invalid')
+        : null,
+    () => (typeof Response === 'function' ? new Response() : null),
+  ];
+  for (const make of makers) {
+    try {
+      const sample = make();
+      if (!sample || typeof sample !== 'object') continue;
+      for (const sym of Object.getOwnPropertySymbols(sample)) {
+        if (Symbol.keyFor(sym) === undefined) syms.add(sym);
+      }
+    } catch {
+      /* unavailable in runtime */
+    }
+  }
+  return Object.freeze([...syms]);
+})();
+
+const HEADERS_BRAND_GETTERS: ReadonlyArray<() => unknown> = (() => {
+  const getters: Array<() => unknown> = [];
+  if (typeof Headers !== 'function') return Object.freeze(getters);
+  try {
+    const stripped = Object.setPrototypeOf(new Headers(), null);
+    const plain = {};
+    const nullObj = Object.create(null);
+    for (const sym of Object.getOwnPropertySymbols(Headers.prototype)) {
+      const desc = Object.getOwnPropertyDescriptor(Headers.prototype, sym);
+      if (typeof desc?.get !== 'function') continue;
+      let okStripped = false;
+      try {
+        desc.get.call(stripped);
+        okStripped = true;
+      } catch {
+        /* ignore */
+      }
+      if (!okStripped) continue;
+      let throwsPlain = false;
+      try {
+        desc.get.call(plain);
+      } catch {
+        throwsPlain = true;
+      }
+      let throwsNull = false;
+      try {
+        desc.get.call(nullObj);
+      } catch {
+        throwsNull = true;
+      }
+      if (throwsPlain && throwsNull) getters.push(desc.get);
+    }
+  } catch {
+    /* ignore */
+  }
+  return Object.freeze(getters);
+})();
+
+const UTIL_TYPE_CHECKS: ReadonlyArray<(value: unknown) => boolean> =
+  Object.freeze(
+    [
+      'isNativeError',
+      'isDate',
+      'isRegExp',
+      'isMap',
+      'isSet',
+      'isWeakMap',
+      'isWeakSet',
+      'isPromise',
+      'isAnyArrayBuffer',
+      'isArrayBufferView',
+      'isArgumentsObject',
+      'isBoxedPrimitive',
+      'isGeneratorObject',
+      'isMapIterator',
+      'isSetIterator',
+      'isModuleNamespaceObject',
+      'isExternal',
+      'isCryptoKey',
+      'isKeyObject',
+    ]
+      .map((name) => NODE_UTIL_TYPES?.[name])
+      .filter(
+        (fn): fn is (value: unknown) => boolean => typeof fn === 'function'
+      )
+  );
+
+const FALLBACK_CALL_PROBES: ReadonlyArray<(...args: unknown[]) => unknown> =
+  Object.freeze(
+    [
+      DATE_VALUE_OF,
+      REGEXP_SOURCE_GET,
+      MAP_SIZE_GET,
+      SET_SIZE_GET,
+      ARRAY_BUFFER_BYTE_LENGTH_GET,
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET,
+      DATA_VIEW_BYTE_LENGTH_GET,
+      BOOL_VALUE_OF,
+      NUM_VALUE_OF,
+      STR_VALUE_OF,
+      SYM_VALUE_OF,
+      BIGINT_VALUE_OF,
+      WEAK_REF_DEREF,
+      URL_HREF_GET,
+      URL_SEARCH_PARAMS_TO_STRING,
+      DOM_EXCEPTION_NAME_GET,
+      ABORT_CONTROLLER_SIGNAL_GET,
+      ABORT_SIGNAL_ABORTED_GET,
+      EVENT_TYPE_GET,
+      READABLE_STREAM_LOCKED_GET,
+      WRITABLE_STREAM_LOCKED_GET,
+      TRANSFORM_STREAM_READABLE_GET,
+      BLOB_SIZE_GET,
+      TEXT_ENCODER_ENCODING_GET,
+      TEXT_DECODER_ENCODING_GET,
+      ARRAY_ITER_NEXT,
+      STRING_ITER_NEXT,
+      REGEXP_ITER_NEXT,
+      MAP_ITER_NEXT,
+      SET_ITER_NEXT,
+      GENERATOR_RETURN,
+      ...INTL_BRAND_PROBES,
+      ...HEADERS_BRAND_GETTERS,
+    ].filter(
+      (fn): fn is (...args: unknown[]) => unknown => typeof fn === 'function'
+    )
+  );
+
+function withSuppressedStackTrace<T>(fn: () => T): T {
+  const desc = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
+  const canAdjust =
+    desc !== undefined &&
+    HAS_OWN.call(desc, 'value') &&
+    HAS_OWN.call(desc, 'writable') &&
+    desc.writable === true;
+  const previous = canAdjust ? (desc.value as number) : undefined;
+  if (canAdjust) {
+    (Error as { stackTraceLimit: number }).stackTraceLimit = 0;
+  }
+  try {
+    return fn();
+  } finally {
+    if (canAdjust && previous !== undefined) {
+      (Error as { stackTraceLimit: number }).stackTraceLimit = previous;
+    }
+  }
+}
+
+function hasExoticBrand(value: object): boolean {
+  for (let i = 0; i < UTIL_TYPE_CHECKS.length; i += 1) {
+    try {
+      if (UTIL_TYPE_CHECKS[i]!(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  for (let i = 0; i < PRIVATE_BRAND_SYMBOLS.length; i += 1) {
+    try {
+      if (HAS_OWN.call(value, PRIVATE_BRAND_SYMBOLS[i]!)) return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    if (
+      value instanceof Array ||
+      value instanceof Error ||
+      value instanceof Date ||
+      value instanceof RegExp ||
+      value instanceof Map ||
+      value instanceof Set ||
+      value instanceof Promise ||
+      ArrayBuffer.isView(value)
+    ) {
+      return true;
+    }
+    if (
+      TYPED_ARRAY_TAG_GET !== undefined &&
+      REFLECT_APPLY(TYPED_ARRAY_TAG_GET, value, []) !== undefined
+    ) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return withSuppressedStackTrace(() => {
+    for (let i = 0; i < FALLBACK_CALL_PROBES.length; i += 1) {
+      try {
+        REFLECT_APPLY(FALLBACK_CALL_PROBES[i]!, value, []);
+        return true;
+      } catch {
+        /* not this brand */
+      }
+    }
+    try {
+      REFLECT_APPLY(WEAK_MAP_HAS, value, [REGISTRY_TOKEN]);
+      return true;
+    } catch {
+      /* not WeakMap */
+    }
+    try {
+      REFLECT_APPLY(WEAK_SET_HAS, value, [REGISTRY_TOKEN]);
+      return true;
+    } catch {
+      /* not WeakSet */
+    }
+    try {
+      REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+      return true;
+    } catch {
+      /* not Promise */
+    }
+    if (FINAL_REG_UNREGISTER !== undefined) {
+      try {
+        REFLECT_APPLY(FINAL_REG_UNREGISTER, value, [REGISTRY_TOKEN]);
+        return true;
+      } catch {
+        /* not FinalizationRegistry */
+      }
+    }
+    return false;
+  });
+}
+
+function canCacheNonExotic(value: object): boolean {
+  if (NODE_UTIL_TYPES === undefined) return false;
+  const isProxy = NODE_UTIL_TYPES.isProxy;
+  if (typeof isProxy !== 'function') return false;
+  try {
+    return !isProxy(value);
+  } catch {
+    return false;
+  }
+}
 
 type OwnReadResult =
   | { ok: true; present: false; value: undefined }
@@ -32,106 +493,28 @@ type OwnReadResult =
 
 function isArraySafe(value: unknown): value is unknown[] {
   try {
-    return Array.isArray(value);
+    return ARRAY_IS_ARRAY(value);
   } catch {
     return false;
   }
-}
-
-
-const NOOP = (): void => {};
-const OBJECT_TO_STRING = Object.prototype.toString;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
-const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
-    : undefined;
-const DATA_VIEW_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'byteLength'
-)?.get;
-const TYPED_ARRAY_TAG_PROBE = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag
-)?.get;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const ERROR_IS_ERROR = (
-  Error as unknown as { isError?: (value: unknown) => boolean }
-).isError;
-
-function hasExoticBrand(value: object): boolean {
-  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) return true;
-  if (typeof ERROR_IS_ERROR === 'function') {
-    if (ERROR_IS_ERROR(value)) return true;
-  } else {
-    try {
-      if (OBJECT_TO_STRING.call(value) === '[object Error]') return true;
-    } catch {
-      return true;
-    }
-  }
-  try {
-    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
-  } catch {
-    return true;
-  }
-  if (TYPED_ARRAY_TAG_PROBE) {
-    try {
-      if (TYPED_ARRAY_TAG_PROBE.call(value) !== undefined) return true;
-    } catch {
-      // Non-TypedArray throws or returns undefined.
-    }
-  }
-  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
-  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
-  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
-  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
-  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
-  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
-  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
-  if (ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
-    try { ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not ArrayBuffer */ }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
-    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not SharedArrayBuffer */ }
-  }
-  if (DATA_VIEW_BYTE_LENGTH_PROBE) {
-    try { DATA_VIEW_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not DataView */ }
-  }
-  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
-  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
-  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
-  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
-  if (BIGINT_VALUE_OF) {
-    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
-  }
-  return false;
 }
 
 function isUsableBlockObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
-    if (Array.isArray(value)) return false;
-    Object.getPrototypeOf(value);
-    return !hasExoticBrand(value);
+    if (ARRAY_IS_ARRAY(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (HAS_OWN.call(value, Symbol.toStringTag)) return false;
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
   } catch {
     return false;
   }
+  const cacheable = canCacheNonExotic(value);
+  if (cacheable && NON_EXOTIC_CACHE.has(value)) return true;
+  if (hasExoticBrand(value)) return false;
+  if (cacheable) NON_EXOTIC_CACHE.add(value);
+  return true;
 }
 
 function readOwnProperty(target: object, key: PropertyKey): OwnReadResult {
@@ -142,7 +525,7 @@ function readOwnProperty(target: object, key: PropertyKey): OwnReadResult {
     return { ok: false };
   }
   if (!desc) return { ok: true, present: false, value: undefined };
-  if (reflectApply(hasOwn, desc, ['value'])) {
+  if (REFLECT_APPLY(HAS_OWN, desc, ['value'])) {
     return { ok: true, present: true, value: desc.value };
   }
   if (typeof desc.get === 'function') {
@@ -150,7 +533,7 @@ function readOwnProperty(target: object, key: PropertyKey): OwnReadResult {
       return {
         ok: true,
         present: true,
-        value: reflectApply(desc.get, target, []),
+        value: REFLECT_APPLY(desc.get, target, []),
       };
     } catch {
       return { ok: false };
@@ -229,6 +612,10 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
     if (!entryRead.present) {
       throw new TypeError('Blocks must be a dense array.');
     }
+    const afterEntryLen = readSafeArrayLength(blocks);
+    if (!afterEntryLen.ok || !Object.is(afterEntryLen.value, blockCount)) {
+      throw new TypeError('Blocks array length changed during indexing.');
+    }
     const block = entryRead.value;
     if (!isUsableBlockObject(block)) {
       throw new TypeError('Each block must be an object.');
@@ -242,7 +629,7 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
       throw new TypeError('Each block must have own id and text properties.');
     }
     const afterLen = readSafeArrayLength(blocks);
-    if (!afterLen.ok || afterLen.value !== blockCount) {
+    if (!afterLen.ok || !Object.is(afterLen.value, blockCount)) {
       throw new TypeError('Blocks array length changed during indexing.');
     }
     // Block IDs are stored as id + 1 in a Uint32Array with 0 as the
@@ -294,6 +681,10 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
       blockMap.set(blockId, positions);
     }
   }
+  const finalLen = readSafeArrayLength(blocks);
+  if (!finalLen.ok || !Object.is(finalLen.value, blockCount)) {
+    throw new TypeError('Blocks array length changed during indexing.');
+  }
 
   // Pre-compute exact postings length so we can fill Uint32Array directly
   // without intermediate array growth or call-stack overflow from spreading
@@ -312,7 +703,7 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
     for (const [bid, positions] of blockMap) {
       postings[offset++] = bid + 1;
       for (let i = 0; i < positions.length; i++) {
-        postings[offset++] = positions[i] + 1;
+        postings[offset++] = positions[i]! + 1;
       }
       postings[offset++] = 0;
     }
