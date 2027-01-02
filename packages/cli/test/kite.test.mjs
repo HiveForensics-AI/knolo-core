@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -374,6 +376,73 @@ test('loadCoreModule falls back on missing node: builtin, fails closed on transi
         ),
       (err) => err?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('knolo kite evaluate refuses a dangling symlink at --out without writing through it', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kite-symlink-'));
+  try {
+    const image = createKnowledgeImageV5({
+      actor: 'kite-cli',
+      sequence: 1,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: Buffer.from(
+            'The security policy forbids contractor access.\n'
+          ),
+          meta: { source: 'policy.md' },
+        },
+        {
+          kind: 'chunk',
+          bytes: Buffer.from(
+            'The contractor exception allows restricted access.\n'
+          ),
+          meta: { source: 'exception.md' },
+        },
+      ],
+    });
+    const imagePath = path.join(dir, 'policy.knolo');
+    writeFileSync(imagePath, Buffer.from(image.bytes));
+
+    const target = path.join(dir, 'outside-kite.json');
+    const link = path.join(dir, 'dangling-kite.json');
+    try {
+      symlinkSync(target, link, 'file');
+    } catch (error) {
+      if (
+        error?.code === 'EPERM' ||
+        error?.code === 'EACCES' ||
+        error?.code === 'ENOSYS'
+      ) {
+        t.skip('symlink privilege unavailable');
+        return;
+      }
+      throw error;
+    }
+
+    const res = run([
+      'kite',
+      'evaluate',
+      '--image',
+      imagePath,
+      '--contract',
+      path.join(example, 'contract.json'),
+      '--rules',
+      path.join(example, 'rules.json'),
+      '--completeness',
+      path.join(example, 'completeness.json'),
+      '--as-of',
+      '2026-11-10',
+      '--out',
+      link,
+    ]);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /Refusing to overwrite/);
+    assert.equal(existsSync(target), false);
+    assert.equal(lstatSync(link).isSymbolicLink(), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

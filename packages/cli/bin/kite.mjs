@@ -5,7 +5,7 @@
  * It does not call a model and it does not download an image.
  * A certificate is an integrity check. It does not mean a claim is true.
  */
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -145,17 +145,27 @@ function readJson(file) {
 
 function writeNew(file, body) {
   const resolved = path.resolve(process.cwd(), file);
-  if (existsSync(resolved)) throw new Error(`Refusing to overwrite ${file}`);
+  if (lstatSync(resolved, { throwIfNoEntry: false })) {
+    throw new Error(`Refusing to overwrite ${file}`);
+  }
   try {
     writeFileSync(resolved, body, { flag: 'wx' });
   } catch (error) {
     if (error && error.code === 'EEXIST') {
       throw new Error(`Refusing to overwrite ${file}`);
     }
-    try {
-      unlinkSync(resolved);
-    } catch {
-      // The file was not created.
+    if (
+      error &&
+      error.code !== 'EACCES' &&
+      error.code !== 'EISDIR' &&
+      error.code !== 'ELOOP' &&
+      error.code !== 'EPERM'
+    ) {
+      try {
+        unlinkSync(resolved);
+      } catch {
+        // The file was not created.
+      }
     }
     throw error;
   }
