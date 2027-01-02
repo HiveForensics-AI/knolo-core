@@ -7,6 +7,7 @@ const CBOR_UTF8_DECODER = new TextDecoder('utf-8', {
   fatal: true,
   ignoreBOM: true,
 });
+const UTF8_ENCODER = getTextEncoder();
 export const V5_MAX_CBOR_DEPTH = 32;
 
 export type Digest = string;
@@ -92,9 +93,38 @@ function isPlainCborObject(value: unknown): value is Record<string, CborValue> {
 }
 
 export function canonicalCbor(value: CborValue): Uint8Array {
-  const out: number[] = [];
+  const out = new ByteWriter();
   encodeCbor(value, out, 1, new Set<object>());
-  return Uint8Array.from(out);
+  return out.finish();
+}
+
+/** Growing byte buffer. Large images encode millions of bytes. */
+class ByteWriter {
+  private bytes = new Uint8Array(256);
+  private length = 0;
+
+  push(byte: number): void {
+    if (this.length === this.bytes.length) this.grow(1);
+    this.bytes[this.length++] = byte;
+  }
+
+  append(bytes: Uint8Array): void {
+    if (this.length + bytes.length > this.bytes.length) this.grow(bytes.length);
+    this.bytes.set(bytes, this.length);
+    this.length += bytes.length;
+  }
+
+  finish(): Uint8Array {
+    return this.bytes.slice(0, this.length);
+  }
+
+  private grow(extra: number): void {
+    const grown = new Uint8Array(
+      Math.max(this.bytes.length * 2, this.length + extra)
+    );
+    grown.set(this.bytes);
+    this.bytes = grown;
+  }
 }
 
 export function digestDomain(domain: string, payload: Uint8Array): Digest {
@@ -109,7 +139,7 @@ export function digestDomain(domain: string, payload: Uint8Array): Digest {
     );
   }
   const view = toUint8ArrayView(payload, 'V5 digest payload');
-  return `${SHA256_PREFIX}${sha256Hex(concat(getTextEncoder().encode(`knolo:${domain}:v1\0`), view))}`;
+  return `${SHA256_PREFIX}${sha256Hex(concat(UTF8_ENCODER.encode(`knolo:${domain}:v1\0`), view))}`;
 }
 
 // String() throws for a null-prototype object; keep the intended error.
@@ -139,7 +169,7 @@ function isCborContainer(value: CborValue): boolean {
 
 function encodeCbor(
   value: CborValue,
-  out: number[],
+  out: ByteWriter,
   depth = 1,
   active: Set<object> = new Set<object>()
 ): void {
@@ -155,18 +185,23 @@ function encodeCbor(
     return;
   }
   if (typeof value === 'string') {
+    if (isAscii(value)) {
+      encodeLength(3, value.length, out);
+      for (let i = 0; i < value.length; i++) out.push(value.charCodeAt(i));
+      return;
+    }
     if (hasLoneSurrogate(value)) {
       throw new Error('V5 CBOR strings must not contain lone surrogates.');
     }
-    const bytes = getTextEncoder().encode(value);
+    const bytes = UTF8_ENCODER.encode(value);
     encodeLength(3, bytes.length, out);
-    appendBytes(out, bytes);
+    out.append(bytes);
     return;
   }
   if (isUint8ArrayValue(value)) {
     const view = toUint8ArrayView(value, 'V5 CBOR byte string');
     encodeLength(2, view.length, out);
-    appendBytes(out, view);
+    out.append(view);
     return;
   }
   if (typeof value === 'number' || typeof value === 'bigint') {
@@ -175,9 +210,8 @@ function encodeCbor(
       (!Number.isSafeInteger(value) || Object.is(value, -0))
     )
       throw new Error('V5 CBOR numbers must be safe integers.');
-    const n = typeof value === 'number' ? BigInt(value) : value;
-    if (n >= 0n) encodeLength(0, n, out);
-    else encodeLength(1, -1n - n, out);
+    if (value >= 0) encodeLength(0, value, out);
+    else encodeLength(1, -1n - BigInt(value), out);
     return;
   }
   if (Array.isArray(value)) {
@@ -228,44 +262,57 @@ function encodeCbor(
   }
 }
 
-// Spreading into push() passes one argument per byte and overflows the call
-// stack for large payloads.
-function appendBytes(out: number[], bytes: Uint8Array): void {
-  for (let i = 0; i < bytes.length; i++) out.push(bytes[i]);
+function isAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) > 0x7f) return false;
+  }
+  return true;
 }
 
 function encodeLength(
   major: number,
   length: number | bigint,
-  out: number[]
+  out: ByteWriter
 ): void {
-  const n = BigInt(length);
-  if (n < 0n || n > 0xffffffffffffffffn) {
+  if (length < 0 || length > 0xffffffffffffffffn) {
     throw new Error('V5 CBOR integer exceeds 64-bit range.');
   }
-  if (n < 24n) {
-    out.push((major << 5) | Number(n));
-  } else if (n <= 0xffn) {
-    out.push((major << 5) | 24, Number(n));
-  } else if (n <= 0xffffn) {
-    out.push((major << 5) | 25, Number(n >> 8n), Number(n & 0xffn));
-  } else if (n <= 0xffffffffn) {
-    out.push(
-      (major << 5) | 26,
-      Number((n >> 24n) & 0xffn),
-      Number((n >> 16n) & 0xffn),
-      Number((n >> 8n) & 0xffn),
-      Number(n & 0xffn)
-    );
-  } else {
-    out.push((major << 5) | 27);
+  const type = major << 5;
+  if (length > 0xffffffff) {
+    const n = BigInt(length);
+    out.push(type | 27);
     for (let shift = 56n; shift >= 0n; shift -= 8n)
       out.push(Number((n >> shift) & 0xffn));
+    return;
   }
+  const n = Number(length);
+  if (n < 24) {
+    out.push(type | n);
+    return;
+  }
+  const size = n <= 0xff ? 1 : n <= 0xffff ? 2 : 4;
+  out.push(type | (size === 1 ? 24 : size === 2 ? 25 : 26));
+  for (let shift = (size - 1) * 8; shift >= 0; shift -= 8)
+    out.push((n >>> shift) & 0xff);
 }
+
+/** Orders by UTF-8 bytes. UTF-16 units agree with that below the surrogates. */
 export function compareUtf8(a: string, b: string): number {
-  const aa = getTextEncoder().encode(a),
-    bb = getTextEncoder().encode(b);
+  const shorter = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < shorter && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  const highest = Math.max(
+    i > 0 ? a.charCodeAt(i - 1) : 0,
+    i < a.length ? a.charCodeAt(i) : 0,
+    i < b.length ? b.charCodeAt(i) : 0
+  );
+  if (highest < 0xd800) {
+    return i < shorter
+      ? a.charCodeAt(i) - b.charCodeAt(i)
+      : a.length - b.length;
+  }
+  const aa = UTF8_ENCODER.encode(a),
+    bb = UTF8_ENCODER.encode(b);
   for (let i = 0; i < Math.min(aa.length, bb.length); i++)
     if (aa[i] !== bb[i]) return aa[i] - bb[i];
   return aa.length - bb.length;
@@ -405,5 +452,7 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   return out;
 }
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
