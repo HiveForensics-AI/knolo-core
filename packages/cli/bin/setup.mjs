@@ -7,7 +7,7 @@
  */
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, readFile, realpath, stat } from 'node:fs/promises';
+import { access, open, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { resolveRegistryUrl } from './registry/config.mjs';
@@ -264,16 +264,56 @@ async function skillRootsBesideHub(configPath, hubSkills, homeDir) {
   return others;
 }
 
+const MAX_SETUP_CONFIG_BYTES = 1024 * 1024;
+const FATAL_UTF8 = new TextDecoder('utf-8', { fatal: true });
+const OPEN_NONBLOCK_RDONLY =
+  constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
+
 async function skillRoots(configPath) {
   let config;
   try {
-    config = JSON.parse(await readFile(configPath, 'utf8'));
+    const handle = await open(configPath, OPEN_NONBLOCK_RDONLY);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > MAX_SETUP_CONFIG_BYTES) return [];
+      const chunks = [];
+      let total = 0;
+      for (;;) {
+        const want = Math.min(65_536, MAX_SETUP_CONFIG_BYTES - total + 1);
+        const buf = Buffer.allocUnsafe(want);
+        const { bytesRead } = await handle.read(buf, 0, want, null);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+        if (total > MAX_SETUP_CONFIG_BYTES) return [];
+        chunks.push(buf.subarray(0, bytesRead));
+      }
+      config = JSON.parse(FATAL_UTF8.decode(Buffer.concat(chunks, total)));
+    } finally {
+      await handle.close().catch(() => {});
+    }
   } catch {
     return [];
   }
-  const roots = config?.scopes?.skills?.roots;
+  const scopes =
+    config && typeof config === 'object' && Object.hasOwn(config, 'scopes')
+      ? config.scopes
+      : undefined;
+  const skills =
+    scopes && typeof scopes === 'object' && Object.hasOwn(scopes, 'skills')
+      ? scopes.skills
+      : undefined;
+  const roots =
+    skills && typeof skills === 'object' && Object.hasOwn(skills, 'roots')
+      ? skills.roots
+      : undefined;
   if (!Array.isArray(roots)) return [];
-  return roots.filter((root) => typeof root === 'string' && root.length > 0);
+  const out = [];
+  for (let i = 0; i < roots.length; i += 1) {
+    if (!Object.hasOwn(roots, i)) continue;
+    const root = roots[i];
+    if (typeof root === 'string' && root.length > 0) out.push(root);
+  }
+  return out;
 }
 
 function expandHome(input, homeDir) {
