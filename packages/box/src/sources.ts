@@ -29,6 +29,10 @@ export type IndexedChunk = {
 export type SkippedPath = {
   path: string;
   reason: 'missing-root' | 'too-large' | 'unreadable-image';
+  // Which scope left this path out. Optional so pins.json files written
+  // before this field existed still parse; export treats a missing scope
+  // as not shareable.
+  scope?: BoxScopeName;
 };
 
 export type ScopeCorpus = {
@@ -208,12 +212,12 @@ async function collectFiles(
     try {
       const info = await lstat(root);
       if (!info.isDirectory()) {
-        skipped.push({ path: root, reason: 'missing-root' });
+        skipped.push({ path: root, reason: 'missing-root', scope });
         continue;
       }
       realRoot = await realpath(root);
     } catch {
-      skipped.push({ path: root, reason: 'missing-root' });
+      skipped.push({ path: root, reason: 'missing-root', scope });
       continue;
     }
     await walk(realRoot, async (abs) => {
@@ -225,6 +229,7 @@ async function collectFiles(
         skipped.push({
           path: displayPath(abs, config, realRoot),
           reason: 'too-large',
+          scope,
         });
         return;
       }
@@ -298,7 +303,7 @@ async function bundledSkillChunks(
   seenImages.add(imageFile.realPath);
   const imageSource = displayPath(imageFile.realPath, config, scopeRoot);
   if (imageFile.size > FILE_BYTE_CAP) {
-    skipped.push({ path: imageSource, reason: 'too-large' });
+    skipped.push({ path: imageSource, reason: 'too-large', scope: 'skills' });
     return [];
   }
   let bytes: Buffer;
@@ -319,7 +324,11 @@ async function bundledSkillChunks(
   try {
     objects = openKnowledgeImageV5(bytes).materialize().objects;
   } catch {
-    skipped.push({ path: imageSource, reason: 'unreadable-image' });
+    skipped.push({
+      path: imageSource,
+      reason: 'unreadable-image',
+      scope: 'skills',
+    });
     return [];
   }
   for (const object of objects) {
@@ -367,12 +376,12 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
     try {
       const info = await lstat(root);
       if (!info.isDirectory()) {
-        skipped.push({ path: root, reason: 'missing-root' });
+        skipped.push({ path: root, reason: 'missing-root', scope: 'transcripts' });
         continue;
       }
       realRoot = await realpath(root);
     } catch {
-      skipped.push({ path: root, reason: 'missing-root' });
+      skipped.push({ path: root, reason: 'missing-root', scope: 'transcripts' });
       continue;
     }
     await walk(realRoot, async (abs) => {
@@ -432,6 +441,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
         skipped.push({
           path: chatSource,
           reason: 'too-large',
+          scope: 'transcripts',
         });
       } else {
         try {

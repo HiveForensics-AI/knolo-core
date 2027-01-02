@@ -764,3 +764,52 @@ test('rejects whitespace-only --out directory with BOX_EXPORT', async () => {
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('export report never leaks skipped paths from private scopes', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-export-'));
+  try {
+    const skills = path.join(home, 'skills', 'refund-notes');
+    await mkdir(skills, { recursive: true });
+    await writeFile(path.join(skills, 'SKILL.md'), CLEAN);
+    const config = {
+      output: path.join(home, 'box'),
+      grokHome: path.join(home, 'grok'),
+      agents: ['publisher', 'box'],
+      agentId: 'publisher',
+      scopes: {
+        files: { roots: [] },
+        // One real root plus a missing one, so the exported scope itself
+        // contributes a skipped entry to the report.
+        skills: {
+          roots: [path.join(home, 'skills'), path.join(home, 'skills-gone')],
+        },
+        memory: { roots: [path.join(home, 'private-memory-gone')] },
+        transcripts: { roots: [path.join(home, 'private-transcripts-gone')] },
+      },
+    };
+    const pins = await buildBox(config);
+    // The local pins file still records every scope's skipped paths.
+    assert.deepEqual(
+      pins.skipped.map((item) => item.scope).sort(),
+      ['memory', 'skills', 'transcripts']
+    );
+    const out = path.join(home, 'export');
+    const report = await exportBox({
+      config,
+      out,
+      license: 'Apache-2.0',
+      scopes: [],
+    });
+    assert.equal(report.ok, true);
+    // Only the exported scope appears, with the absolute missing-root path
+    // reduced to its name so the publisher's home directory stays private.
+    assert.deepEqual(report.skipped, [
+      { path: 'skills-gone', reason: 'missing-root', scope: 'skills' },
+    ]);
+    const written = await readFile(path.join(out, 'export-report.json'), 'utf8');
+    assert.equal(written.includes('private-memory-gone'), false);
+    assert.equal(written.includes('private-transcripts-gone'), false);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

@@ -28,6 +28,7 @@ export type BoxPins = {
   skipped: Array<{
     path: string;
     reason: 'missing-root' | 'too-large' | 'unreadable-image';
+    scope?: BoxScopeName;
   }>;
   emptyDigests?: Partial<Record<BoxScopeName, string>>;
 };
@@ -104,7 +105,9 @@ async function buildBoxUnlocked(
   const policyPath = path.join(config.output, 'policy.json');
   const scopes: BoxPins['scopes'] = {};
   const emptyDigests: Partial<Record<BoxScopeName, string>> = {};
-  const skipped = corpora.flatMap((corpus) => corpus.skipped);
+  const skipped = corpora.flatMap((corpus) =>
+    corpus.skipped.map((item) => ({ ...item, scope: item.scope ?? corpus.scope }))
+  );
   const artifacts: StagedArtifact[] = [
     stagedFile(policyPath, `${JSON.stringify(policy, null, 2)}\n`),
   ];
