@@ -792,9 +792,12 @@ function parseJson(text: string, path: string): unknown {
   try {
     return JSON.parse(text);
   } catch (error) {
+    // Engines quote the input in this message, and KiteError refuses NUL bytes.
+    const message =
+      error instanceof Error ? error.message : 'Graph JSON is invalid.';
     throw new KiteError(
       'KITE_GRAPH_INVALID',
-      error instanceof Error ? error.message : 'Graph JSON is invalid.',
+      message.replace(/\0/g, '\\0'),
       path,
       error
     );
