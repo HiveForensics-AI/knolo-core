@@ -43,11 +43,25 @@ export function validateMemoryLabels(
     return normalized ? [normalized] : [];
   }
 
-  if (!Array.isArray(labels)) {
+  let isArray: boolean;
+  try {
+    isArray = Array.isArray(labels);
+  } catch {
+    throw new Error('Memory labels must be a string or an array of strings.');
+  }
+  if (!isArray) {
     throw new Error('Memory labels must be a string or an array of strings.');
   }
 
   const len = labels.length;
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
+    throw new Error('Memory labels array has invalid length.');
+  }
   const seen = new Set<string>();
   const out: string[] = [];
 
