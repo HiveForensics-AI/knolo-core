@@ -21,6 +21,31 @@ const results = await retriever.retrieve('billing policy');
 relative paths, Windows paths, file URLs, and loading errors. For browser or React
 Native applications, pass an already mounted `pack` instead.
 
+## Use it in a LlamaIndex engine
+
+`KnoLoRetriever` has no LlamaIndex dependency. For query and chat engines,
+install `llamaindex` and import the engine retriever:
+
+```bash
+npm install @knolo/llamaindex @knolo/core llamaindex
+```
+
+```js
+import { KnoLoLlamaIndexRetriever } from '@knolo/llamaindex/retriever';
+import { RetrieverQueryEngine, Settings } from 'llamaindex';
+
+Settings.llm = model; // any LlamaIndex model, set before the engine
+
+const engine = new RetrieverQueryEngine(
+  new KnoLoLlamaIndexRetriever({ packPath: './dist/knowledge.knolo', topK: 5 })
+);
+const response = await engine.query({ query: 'billing policy' });
+```
+
+The retriever takes the same options as `KnoLoRetriever` and returns `TextNode`
+objects with the same metadata. Prompts include only the source and namespace. A node from a V5 image has its object ID
+as `id_`.
+
 This package is `6.2.1` and depends on `@knolo/core` `^6.0.0`. It does not
 implement composition. The adapter preserves Knolo’s deterministic V4 retrieval
 API. V5 Knowledge Image inspection, verification, migration, and runtime
