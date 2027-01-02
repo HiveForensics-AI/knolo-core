@@ -1,0 +1,13 @@
+{
+  "name": "langgraph-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node index.mjs",
+    "test": "node --test smoke.mjs"
+  },
+  "dependencies": {
+    "@knolo/core": "file:../../packages/core",
+    "@knolo/langchain": "file:../../packages/langchain"
+  }
+}
