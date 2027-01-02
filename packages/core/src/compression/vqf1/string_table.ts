@@ -32,6 +32,13 @@ export class VqfStringTable {
     input: Iterable<string>,
     options: VqfTableLimits = {}
   ): VqfStringTable {
+    if (
+      input === null ||
+      typeof input !== 'object' ||
+      typeof (input as Iterable<string>)[Symbol.iterator] !== 'function'
+    ) {
+      throw new TypeError('Expected VQF string input to be an iterable collection.');
+    }
     const limits = tableLimits(options);
     const candidates = new Map<
       string,
@@ -77,6 +84,9 @@ export class VqfStringTable {
     bytes: Uint8Array,
     options: VqfTableLimits = {}
   ): VqfStringTable {
+    if (!(bytes instanceof Uint8Array)) {
+      throw new TypeError('Expected VQF string table bytes to be a Uint8Array.');
+    }
     const limits = tableLimits(options);
     const reader = new VqfByteReader(bytes, limits.maxBytes);
     const count = reader.readUVarintNumber(limits.maxEntries);
@@ -111,6 +121,9 @@ export class VqfStringTable {
     return this.values[ordinal];
   }
   ordinalOf(value: string): number | undefined {
+    if (typeof value !== 'string') {
+      throw new TypeError('Expected VQF string lookup value.');
+    }
     return this.ordinals.get(value);
   }
 
@@ -121,6 +134,9 @@ export class VqfStringTable {
   }
 
   writeValue(value: string, writer: VqfByteWriter): void {
+    if (!(writer instanceof VqfByteWriter)) {
+      throw new TypeError('Expected VqfByteWriter instance.');
+    }
     const ordinal = this.ordinalOf(value);
     const bytes = encodeString(value, this.maxBytes);
     if (
@@ -137,6 +153,9 @@ export class VqfStringTable {
   }
 
   decodeValue(bytes: Uint8Array): string {
+    if (!(bytes instanceof Uint8Array)) {
+      throw new TypeError('Expected VQF string value bytes to be a Uint8Array.');
+    }
     const reader = new VqfByteReader(bytes, this.maxBytes);
     const value = this.readValue(reader);
     reader.assertFinished();
@@ -144,6 +163,9 @@ export class VqfStringTable {
   }
 
   readValue(reader: VqfByteReader): string {
+    if (!(reader instanceof VqfByteReader)) {
+      throw new TypeError('Expected VqfByteReader instance.');
+    }
     const tag = reader.readByte();
     let value: string;
     if (tag === 0)
