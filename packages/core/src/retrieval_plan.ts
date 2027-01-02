@@ -1,3 +1,4 @@
+import { hasBuiltInSlot } from './utils/builtin_slots.js';
 import { getTextEncoder } from './utils/utf8.js';
 import { sha256Hex } from './utils/sha256.js';
 
@@ -19,66 +20,12 @@ export type RetrievalPlan = {
 
 const MAX_PLAN_DEPTH = 64;
 
-const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
-const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
-  TYPED_ARRAY_PROTO,
-  Symbol.toStringTag
-)?.get;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'byteLength'
-)?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get
-    : undefined;
-const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
-const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
-  RegExp.prototype,
-  'source'
-)?.get;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const WEAK_REF_DEREF =
-  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
-const FINALIZATION_REGISTRY_UNREGISTER =
-  typeof FinalizationRegistry === 'function'
-    ? FinalizationRegistry.prototype.unregister
-    : undefined;
-const PROMISE_THEN = Promise.prototype.then;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
 const OBJECT_TO_STRING = Object.prototype.toString;
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
   .isError;
-const NOOP = (): void => {};
 
 function hasOwn(record: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
-}
-
-function hasInternalSlot(
-  fn: (() => unknown) | undefined,
-  value: unknown
-): boolean {
-  if (!fn) return false;
-  try {
-    fn.call(value);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function hasErrorBrand(value: object): boolean {
@@ -103,60 +50,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return false;
   }
-  if (ArrayBuffer.isView(value)) return false;
-  if (TYPED_ARRAY_TAG) {
-    try {
-      if (TYPED_ARRAY_TAG.call(value) !== undefined) return false;
-    } catch {
-      /* not a TypedArray */
-    }
-  }
-  if (hasInternalSlot(DATA_VIEW_BYTE_LENGTH, value)) return false;
-  if (hasInternalSlot(ARRAY_BUFFER_BYTE_LENGTH, value)) return false;
-  if (hasInternalSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value)) return false;
-  if (hasInternalSlot(MAP_SIZE, value)) return false;
-  if (hasInternalSlot(SET_SIZE, value)) return false;
-  if (hasInternalSlot(DATE_VALUE_OF, value)) return false;
-  if (hasInternalSlot(REGEXP_SOURCE, value)) return false;
-  if (hasInternalSlot(NUMBER_VALUE_OF, value)) return false;
-  if (hasInternalSlot(STRING_VALUE_OF, value)) return false;
-  if (hasInternalSlot(BOOLEAN_VALUE_OF, value)) return false;
-  if (hasInternalSlot(SYMBOL_VALUE_OF, value)) return false;
-  if (hasInternalSlot(BIGINT_VALUE_OF, value)) return false;
-  try {
-    WEAK_MAP_HAS.call(value, value);
-    return false;
-  } catch {
-    /* not a WeakMap */
-  }
-  try {
-    WEAK_SET_HAS.call(value, value);
-    return false;
-  } catch {
-    /* not a WeakSet */
-  }
-  if (WEAK_REF_DEREF) {
-    try {
-      WEAK_REF_DEREF.call(value);
-      return false;
-    } catch {
-      /* not a WeakRef */
-    }
-  }
-  if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try {
-      FINALIZATION_REGISTRY_UNREGISTER.call(value, value);
-      return false;
-    } catch {
-      /* not a FinalizationRegistry */
-    }
-  }
-  try {
-    PROMISE_THEN.call(value, NOOP, NOOP);
-    return false;
-  } catch {
-    /* not a Promise */
-  }
+  if (hasBuiltInSlot(value)) return false;
   if (hasErrorBrand(value)) return false;
   if (OBJECT_TO_STRING.call(value) === '[object Arguments]') return false;
   const proto = Object.getPrototypeOf(value);
