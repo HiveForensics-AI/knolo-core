@@ -152,6 +152,36 @@ export type KarIssue = {
   message: string;
 };
 
+const MAX_KAR_ERROR_ISSUES = 1024;
+const MAX_KAR_ERROR_KEY_SCAN = 4096;
+const MAX_ARRAY_INDEX = 0xfffffffe;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const ARRAY_SORT = Array.prototype.sort;
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const unit = value.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (i + 1 >= value.length) return true;
+      const next = value.charCodeAt(i + 1);
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isValidKarErrorText(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    !value.includes('\0') &&
+    !hasLoneSurrogate(value)
+  );
+}
+
 function defineOwnKarProp(target: object, key: PropertyKey, value: unknown): void {
   const desc = Object.create(null) as PropertyDescriptor;
   desc.value = value;
@@ -163,12 +193,123 @@ function defineOwnKarProp(target: object, key: PropertyKey, value: unknown): voi
 
 function readOwnStringField(rec: Record<string, unknown>, key: string): string {
   try {
-    if (!Object.prototype.hasOwnProperty.call(rec, key)) return "";
+    if (!HAS_OWN.call(rec, key)) return '';
     const val = rec[key];
-    return typeof val === 'string' ? val : '';
+    if (typeof val !== 'string' || val.includes('\0') || hasLoneSurrogate(val)) {
+      return '';
+    }
+    return val;
   } catch {
     return '';
   }
+}
+
+function parseCanonicalArrayIndex(key: string, maxExclusive: number): number {
+  if (key.length === 0 || key.length > 10) return -1;
+  if (key.length > 1 && key.charCodeAt(0) === 48) return -1;
+  for (let i = 0; i < key.length; i += 1) {
+    const code = key.charCodeAt(i);
+    if (code < 48 || code > 57) return -1;
+  }
+  const index = Number(key);
+  if (
+    !Number.isSafeInteger(index) ||
+    index < 0 ||
+    index > MAX_ARRAY_INDEX ||
+    index >= maxExclusive
+  ) {
+    return -1;
+  }
+  return index;
+}
+
+function cloneKarIssue(errors: readonly unknown[], index: number): KarIssue | null {
+  let issue: unknown;
+  try {
+    if (!HAS_OWN.call(errors, index)) return null;
+    issue = errors[index];
+    if (!issue || typeof issue !== 'object' || Array.isArray(issue)) return null;
+  } catch {
+    return null;
+  }
+  const rec = issue as Record<string, unknown>;
+  const entry: KarIssue = {
+    code: readOwnStringField(rec, 'code'),
+    path: readOwnStringField(rec, 'path'),
+    message: readOwnStringField(rec, 'message'),
+  };
+  return Object.freeze(entry);
+}
+
+function cloneKarIssues(errors: unknown): KarIssue[] {
+  const cloned: KarIssue[] = [];
+  let isArr = false;
+  try {
+    isArr = Array.isArray(errors);
+  } catch {
+    isArr = false;
+  }
+  if (!isArr) {
+    return Object.freeze(cloned) as unknown as KarIssue[];
+  }
+  const arr = errors as readonly unknown[];
+  let len = 0;
+  try {
+    const rawLen = arr.length;
+    if (
+      typeof rawLen === 'number' &&
+      Number.isSafeInteger(rawLen) &&
+      rawLen > 0 &&
+      !Object.is(rawLen, -0)
+    ) {
+      len = rawLen;
+    }
+  } catch {
+    len = 0;
+  }
+  if (len === 0) {
+    return Object.freeze(cloned) as unknown as KarIssue[];
+  }
+
+  let outIndex = 0;
+  if (len <= MAX_KAR_ERROR_ISSUES) {
+    for (let i = 0; i < len && outIndex < MAX_KAR_ERROR_ISSUES; i += 1) {
+      const entry = cloneKarIssue(arr, i);
+      if (entry !== null) {
+        defineOwnKarProp(cloned, outIndex, entry);
+        outIndex += 1;
+      }
+    }
+  } else {
+    let rawKeys: string[];
+    try {
+      rawKeys = Object.keys(arr);
+    } catch {
+      rawKeys = [];
+    }
+    const indices: number[] = [];
+    let indexCount = 0;
+    const scanLimit =
+      rawKeys.length < MAX_KAR_ERROR_KEY_SCAN
+        ? rawKeys.length
+        : MAX_KAR_ERROR_KEY_SCAN;
+    for (let i = 0; i < scanLimit; i += 1) {
+      const parsed = parseCanonicalArrayIndex(rawKeys[i], len);
+      if (parsed >= 0) {
+        defineOwnKarProp(indices, indexCount, parsed);
+        indexCount += 1;
+      }
+    }
+    ARRAY_SORT.call(indices, (a, b) => a - b);
+    for (let i = 0; i < indices.length && outIndex < MAX_KAR_ERROR_ISSUES; i += 1) {
+      const entry = cloneKarIssue(arr, indices[i]);
+      if (entry !== null) {
+        defineOwnKarProp(cloned, outIndex, entry);
+        outIndex += 1;
+      }
+    }
+  }
+  return Object.freeze(cloned) as unknown as KarIssue[];
 }
 
 export class KarError extends Error {
@@ -176,48 +317,20 @@ export class KarError extends Error {
   declare readonly errors: KarIssue[];
 
   constructor(code: string, message: string, errors: KarIssue[] = []) {
-    if (typeof code !== 'string' || !code.trim() || code.includes('\0')) {
-      throw new TypeError('KarError code must be a non-empty string without NUL bytes.');
+    if (!isValidKarErrorText(code)) {
+      throw new TypeError(
+        'KarError code must be a non-empty valid UTF-16 string without NUL bytes.'
+      );
     }
-    if (typeof message !== 'string' || !message.trim() || message.includes('\0')) {
-      throw new TypeError('KarError message must be a non-empty string without NUL bytes.');
+    if (!isValidKarErrorText(message)) {
+      throw new TypeError(
+        'KarError message must be a non-empty valid UTF-16 string without NUL bytes.'
+      );
     }
     super(message);
     defineOwnKarProp(this, 'name', 'KarError');
     defineOwnKarProp(this, 'code', code);
-    const cloned: KarIssue[] = [];
-    let isArr = false;
-    try {
-      isArr = Array.isArray(errors);
-    } catch {
-      isArr = false;
-    }
-    if (isArr) {
-      let len = 0;
-      try {
-        const rawLen = errors.length;
-        if (typeof rawLen === 'number' && Number.isSafeInteger(rawLen) && rawLen > 0) len = rawLen;
-      } catch {
-        len = 0;
-      }
-      for (let i = 0; i < len; i += 1) {
-        let issue: unknown;
-        try {
-          if (!Object.prototype.hasOwnProperty.call(errors, i)) continue;
-          issue = errors[i];
-          if (!issue || typeof issue !== 'object' || Array.isArray(issue)) continue;
-        } catch {
-          continue;
-        }
-        const rec = issue as Record<string, unknown>;
-        cloned.push({
-          code: readOwnStringField(rec, 'code'),
-          path: readOwnStringField(rec, 'path'),
-          message: readOwnStringField(rec, 'message'),
-        });
-      }
-    }
-    defineOwnKarProp(this, 'errors', cloned);
+    defineOwnKarProp(this, 'errors', cloneKarIssues(errors));
   }
 }
 /**
