@@ -493,7 +493,10 @@ function pythonExports(
       end: i + 1,
       kind: 'export',
       name: 'exports',
-      text: lines.slice(index, i + 1).join('\n').trim(),
+      text: lines
+        .slice(index, i + 1)
+        .join('\n')
+        .trim(),
       signature: `__all__ = ${open}${names.join(', ')}${comma}${close}`,
     };
   }

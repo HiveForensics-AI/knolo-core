@@ -335,7 +335,7 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(boxBin)} "$@"
   );
   assert.equal(
     config.scopes.skills.roots.some((rootPath) =>
-      rootPath.includes(`${path.sep}managed-skills${path.sep}`)
+      rootPath.split(/[\\/]/).includes('managed-skills')
     ),
     true
   );

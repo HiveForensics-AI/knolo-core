@@ -70,6 +70,8 @@ test(
 
     const coreDir = path.resolve(process.cwd(), '../core');
     const exchangeDir = path.resolve(process.cwd(), '../exchange');
+    const toolsDir = path.resolve(process.cwd(), '../knolo-tools');
+    const runlogDir = path.resolve(process.cwd(), '../runlog');
     execFileSync(
       'npm',
       ['run', 'build', '--prefix', coreDir],
@@ -80,8 +82,20 @@ test(
       ['run', 'build', '--prefix', exchangeDir],
       npmOptions({ stdio: 'inherit' })
     );
+    execFileSync(
+      'npm',
+      ['run', 'build', '--prefix', toolsDir],
+      npmOptions({ stdio: 'inherit' })
+    );
+    execFileSync(
+      'npm',
+      ['run', 'build', '--prefix', runlogDir],
+      npmOptions({ stdio: 'inherit' })
+    );
     const coreTarball = npmPack(coreDir, packDir);
     const exchangeTarball = npmPack(exchangeDir, packDir);
+    const toolsTarball = npmPack(toolsDir, packDir);
+    const runlogTarball = npmPack(runlogDir, packDir);
     const cliTarball = npmPack(path.resolve(process.cwd(), '../cli'), packDir);
     const createAppTarball = npmPack(process.cwd(), packDir);
 
@@ -160,6 +174,8 @@ test(
       },
       overrides: {
         '@knolo/exchange': `file:${exchangeTarball}`,
+        '@knolo/tools': `file:${toolsTarball}`,
+        '@knolo/runlog': `file:${runlogTarball}`,
       },
     };
     writeFileSync(
