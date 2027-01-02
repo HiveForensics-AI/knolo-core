@@ -2710,6 +2710,152 @@ test('init refuses to overwrite unless --force, and --merge keeps existing field
   }
 });
 
+test('gettext keeps the translation, context and PO lines together through search', async () => {
+  const home = await tempHome();
+  try {
+    const notes = path.join(home, 'notes');
+    await mkdir(notes);
+    const catalog = path.join(notes, 'app.po');
+    const md = path.join(notes, 'app.md');
+    const lines = [
+      'msgid ""',
+      'msgstr ""',
+      '"Last-Translator: test@example.invalid\\n"',
+      '',
+      '#. INTERNAL_COMMENT',
+      'msgctxt "ShopStatus"',
+      'msgid "Open"',
+      'msgstr "营"',
+      '"业中"',
+      '',
+      'msgctxt "FileMenu"',
+      'msgid "Open"',
+      'msgstr "打开"',
+      '',
+      '#, c-format, fuzzy',
+      '#| msgid "OldSource"',
+      'msgid "DraftSource"',
+      'msgstr "DraftTranslation"',
+      '',
+      '#~ msgid "ObsoleteSource"',
+      '#~ msgstr "ObsoleteTranslation"',
+      '',
+      'msgid "UntranslatedSource"',
+      'msgstr ""',
+    ];
+    await writeFile(catalog, '\uFEFF' + lines.join('\r\n'));
+    assert.equal(await main(['gettext', catalog, '--out', md], {}, home), 0);
+    const output = path.join(home, 'out');
+    await buildBox({
+      output,
+      grokHome: home,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [notes] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    });
+    const indexed = await indexedText(output);
+    assert.match(indexed, /打开/);
+    assert.doesNotMatch(
+      indexed,
+      /example\.invalid|INTERNAL_COMMENT|OldSource|Draft|Obsolete|UntranslatedSource/
+    );
+    const service = await openService(output);
+    const caller = { agentId: 'box', sessionId: 'box-gettext' };
+    const result = await service.search(
+      { query: 'ShopStatus', imageIds: ['files'], limit: 4 },
+      caller
+    );
+    assert.equal(result.hits.length, 1);
+    const hit = result.hits[0];
+    assert.match(hit.excerpt, /"app\.po" lines 6-9/);
+    assert.match(hit.excerpt, /msgid "Open"/);
+    assert.match(hit.excerpt, /营业中/);
+    assert.doesNotMatch(hit.excerpt, /FileMenu|打开/);
+    assert.equal(hit.receiptId, result.receipts[0].receiptId);
+    await service.verifyReceipt(hit.receiptId);
+    const reverse = await service.search(
+      { query: '"打开"', imageIds: ['files'], limit: 4 },
+      caller
+    );
+    assert.equal(reverse.hits.length, 1);
+    assert.match(reverse.hits[0].excerpt, /FileMenu/);
+    assert.doesNotMatch(reverse.hits[0].excerpt, /ShopStatus/);
+    await service.verifyReceipt(reverse.hits[0].receiptId);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('gettext preserves plural forms and escaped lines without extra sections', async () => {
+  const home = await tempHome();
+  try {
+    const catalog = path.join(home, 'ui.po');
+    const md = path.join(home, 'ui.md');
+    const { importGettext } = await import('../dist/gettext.js');
+    await writeFile(
+      catalog,
+      [
+        'msgid ""',
+        'msgstr "Plural-Forms: nplurals=2; plural=(n != 1);\\n"',
+        '',
+        'msgid "file"',
+        'msgid_plural "files"',
+        'msgstr[0] "fichier"',
+        'msgstr[1] "fichiers\\n## more"',
+        '',
+        'msgid "day"',
+        'msgid_plural "days"',
+        'msgstr[0] "jour"',
+      ].join('\n')
+    );
+    assert.deepEqual(await importGettext(catalog, md), {
+      entries: 1,
+      skipped: 1,
+      out: md,
+    });
+    const body = await readFile(md, 'utf8');
+    assert.equal(body.match(/^## /gm)?.length, 1);
+    assert.match(body, /msgstr\[0\] "fichier"/);
+    assert.match(body, /msgstr\[1\] "fichiers\\n## more"/);
+    assert.doesNotMatch(body, /jour/);
+    await assert.rejects(importGettext(catalog, md), { code: 'EEXIST' });
+    assert.equal(await readFile(md, 'utf8'), body);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('gettext checks the PO and the rendered size before creating a file', async () => {
+  const home = await tempHome();
+  try {
+    const catalog = path.join(home, 'ui.po');
+    const md = path.join(home, 'ui.md');
+    const { importGettext } = await import('../dist/gettext.js');
+    for (const [body, error] of [
+      [Buffer.from([0xff]), /UTF-8/],
+      ['msgid "ok"\nmsgstr "bon"\n\nmsgid "broken"', /line 4/],
+      ['msgid "open"\nmsgstr "bad\\q"', /line 2/],
+      ['msgid "item"\nmsgid_plural "items"\nmsgstr[1] "items"', /line 1/],
+      ['msgid "Open"\nmsgstr ""', /No translated/],
+      ['x'.repeat(FILE_CAP + 1), /256 KiB/],
+      [
+        'msgid "a"\nmsgstr "'.padEnd(FILE_CAP - 1, 'x') + '"',
+        /Markdown exceeds/,
+      ],
+    ]) {
+      await writeFile(catalog, body);
+      await assert.rejects(importGettext(catalog, md), error);
+      await assert.rejects(access(md), { code: 'ENOENT' });
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a skill knowledge image is searchable and a bad image is skipped', async () => {
   const home = await tempHome();
   try {

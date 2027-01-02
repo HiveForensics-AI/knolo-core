@@ -5,6 +5,7 @@ import { loadBoxConfig } from './config.js';
 import { BoxError } from './errors.js';
 import { boxStatus, buildBox, ensureFresh, verifyBox } from './build.js';
 import { exportBox, type BoxExportReport } from './export.js';
+import { importGettext } from './gettext.js';
 import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 import { watchBox } from './watch.js';
@@ -19,9 +20,21 @@ export async function main(
     console.error(
       'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
     );
+    console.error('knolo-box gettext <catalog.po> --out <notes.md>');
     return command ? 0 : 1;
   }
   try {
+    if (command === 'gettext') {
+      if (argv.length !== 4 || argv[2] !== '--out') {
+        throw new BoxError(
+          'BOX_CONFIG',
+          'Usage: knolo-box gettext <catalog.po> --out <notes.md>'
+        );
+      }
+      const report = await importGettext(argv[1], argv[3]);
+      console.log(JSON.stringify(report));
+      return 0;
+    }
     if (command === 'init') {
       const configPath = flag(argv, '--config');
       if (!configPath) {
