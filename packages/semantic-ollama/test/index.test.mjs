@@ -153,6 +153,27 @@ test('supports explicit legacy mode and keeps empty embeddings optional', async 
   }
 });
 
+test('names the time limit when Ollama does not answer in time', async () => {
+  const restore = withFetch(
+    (url, init) =>
+      new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason));
+      })
+  );
+  try {
+    const provider = new OllamaEmbeddingProvider({
+      endpoint: 'http://ollama',
+      timeoutMs: 20,
+    });
+    await assert.rejects(() => provider.embedTexts(['slow']), {
+      message:
+        'Failed to embed with Ollama at http://ollama: no complete answer within 20 ms. Set a higher timeoutMs for a large model or a slow computer.',
+    });
+  } finally {
+    restore();
+  }
+});
+
 test('rejects malformed vectors and non-fallback modern errors', async () => {
   const restore = withFetch(async () =>
     jsonResponse({ embeddings: [[1, 'bad']] })
