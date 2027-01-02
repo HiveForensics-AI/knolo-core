@@ -13,17 +13,21 @@ A rule is data. The pack cannot call `eval`, `Function`, dynamic import, a shell
 | Kind | Effect |
 | --- | --- |
 | `metadata` | Metadata equality, or `metadataExists`, assigns a concept. |
-| `heading` | A markdown heading or a short line with no `.!?` assigns a concept. |
+| `heading` | A markdown heading, or a short line that does not end in a stop such as `.!?` or `。！？`, assigns a concept. |
 | `phrase` | An exact phrase, or a bounded regex, proposes a relation and binding. |
 | `cue` | The same match shape, used for qualifiers such as `except`, `unless`, `subject to`, and `provided that`. |
 | `section` | A heading match plus `targetPattern` proposes a section relation. |
-| `date` | An explicit cue (`effective`, `until`) captures one ISO date into `validFrom` or `validUntil`. |
+| `date` | An explicit cue (`effective`, `until`) captures one ISO date of the same sentence into `validFrom` or `validUntil`. |
 | `authority` | A metadata integer, or the literal `authority` plus a number, sets binding authority. |
 | `incomplete` | A dangling reference such as `subject to the former` records `CEG_PRODUCER_INCOMPLETE_REFERENCE`. |
 
-`patternMode` is `exact` or `regex`. Exact phrases use letter-and-digit boundaries, so `may terminate` does not match inside `may not terminate`. `excludePattern` drops a match that also contains the excluded text. The shipped packs use exact phrases.
+`patternMode` is `exact` or `regex`. Exact phrases use letter-and-digit boundaries, so `may terminate` does not match inside `may not terminate`. Accented Latin letters count as letters: `altera` does not match inside `alteração`. Letters of other scripts are not checked, so `영수증` matches in `영수증이`. `excludePattern` drops a match that also contains the excluded text. The shipped packs use exact phrases.
+
+Wrapped text gives the same matches. A space in an exact phrase, or in its `excludePattern`, also matches other blanks and one line break. An empty line ends the phrase.
 
 `autoAccept: true` makes a concept, relation, or binding proposal `ACCEPTED`. Otherwise the state is `NEEDS_REVIEW`. Date, authority, and incomplete rules are observations even when `autoAccept` is true. They explain a binding. They do not invent a second semantic item.
+
+With `ignoreCase: true`, an exact phrase, a `heading` or a `section` rule ignores letter case in `pattern`, `excludePattern`, and `targetPattern`.
 
 ## Policy class
 
@@ -39,7 +43,7 @@ A rule may set `policyClass` to `AUTO_ACCEPT`, `NEEDS_REVIEW`, or `OBSERVATION_O
 
 ## Clause templates
 
-`kind: clause` matches one bounded sentence, at most 400 characters, and at most 200 sentences in an evidence object. The pattern is a template name, not a free grammar:
+`kind: clause` matches one bounded sentence, at most 400 characters, and at most 200 sentences in an evidence object. A sentence ends at `.`, `!`, or `?`. A dot inside a number, a version, or a domain name, as in `2.5` or `example.com`, does not end it. The pattern is a template name, not a free grammar:
 
 | Template | Shape |
 | --- | --- |
@@ -49,7 +53,9 @@ A rule may set `policyClass` to `AUTO_ACCEPT`, `NEEDS_REVIEW`, or `OBSERVATION_O
 | `object-is-required` | `is required to` or `are required to`, then a verb and an object. |
 | `condition-main` | A qualifier cue and a modal in the same sentence. The qualified endpoint is not resolved, so this template cannot be `AUTO_ACCEPT`. |
 
-Optional `modal` and `verb` filters keep a template on one lexical choice. Optional `headingContext` requires the nearest preceding short heading to match exactly. The heading is context. The sentence span remains the evidence. This is not an LLM, a dependency parser, or a network service.
+Optional `modal` and `verb` filters keep a template on one lexical choice. Optional `headingContext` requires the nearest preceding heading to match exactly. That is the nearest Markdown heading, or a nearer short line with no `.!?`, so list items, table rows, and wrapped lines do not hide the Markdown heading above them. The heading is context. The sentence span remains the evidence. This is not an LLM, a dependency parser, or a network service.
+
+A clause sentence can go over the line breaks of one paragraph or list item. When a line of it already matches on its own, that line is the match. An empty line, a list item, a heading, a table row, a quote, or a code fence ends it.
 
 CLI `--auto` writes that accepted fragment as CEG Source. It is available for this deterministic producer. See [Producers](producers.md).
 
@@ -73,7 +79,7 @@ The evidence alias on the fragment is the object id, with selector `{ objectId }
 
 Rule identity stays on the observation and the proposal. It is not written into `binding.provenance`, because that string is inside the frozen binding id.
 
-Dates and authority are document-level. They attach to every binding on that evidence object. A missing date is a warning and the field is omitted. Two different dates, or two different authorities, on one object omit the field and warn `CEG_PRODUCER_AMBIGUOUS_DATE` or `CEG_PRODUCER_AMBIGUOUS_AUTHORITY`. An impossible `validFrom` / `validUntil` window omits the dates and warns `CEG_PRODUCER_INVALID_WINDOW`. The producer does not invent a date or an authority that the evidence does not state.
+Dates and authority are document-level. They attach to every binding on that evidence object. A missing date is a warning and the field is omitted. A date right after a cue belongs to that cue only: "effective until 2026-12-31" sets `validUntil` and warns that `effective` has no date. Two different dates, or two different authorities, on one object omit the field and warn `CEG_PRODUCER_AMBIGUOUS_DATE` or `CEG_PRODUCER_AMBIGUOUS_AUTHORITY`. An impossible `validFrom` / `validUntil` window omits the dates and warns `CEG_PRODUCER_INVALID_WINDOW`. The producer does not invent a date or an authority that the evidence does not state.
 
 Support (`permits`, `requires`, `supports`) and opposition (`prohibits`, `contradicts`) on the same ordered endpoints are both kept, with warning `CEG_PRODUCER_RELATION_CONFLICT`. `qualifies` beside `permits` is not that warning. KAR keeps the opposition. The producer does not pick a winner.
 
@@ -85,7 +91,7 @@ An incomplete reference does not invent the missing target.
 
 ## Bounds and cache
 
-Generation above `maxGeneratedConcepts`, `maxGeneratedRelations`, `maxGeneratedBindings`, `maxMatchesPerRule`, or `maxRulesPerEvidence` fails the run with `CEG_PRODUCER_LIMIT`. The producer does not silently truncate.
+Generation above `maxGeneratedConcepts`, `maxGeneratedRelations`, `maxGeneratedBindings`, `maxMatchesPerRule`, or `maxRulesPerEvidence` fails the run with `CEG_PRODUCER_LIMIT`. The producer does not silently truncate. Matches that `headingContext` drops do not count toward `maxMatchesPerRule`, but a rule looks at no more than 10,000 matches in one evidence object, and more than that fails the run too.
 
 An optional in-memory `ProducerCache` keys `canonicalRun` by `producerInputRoot` (`image` roots, producer id and version, `DomainPackRoot`, config root). A hit returns the parsed canonical JSON. The cache is not committed semantics. Incremental production is deferred: a later incremental mode must match a full run byte for byte. Phase 8 compilation stays a full compile.
 

@@ -78,6 +78,8 @@ Array indexes and file order are not identities.
 
 `knowledge.kar.build.json` uses format `ceg-build-1`. Its `identity` object holds the compiler id and version, `configRoot`, `sourceRoot`, the four image roots, `semanticRoot`, and `sidecarDigest`. `configRoot` digests the compiler id, version, producer, and limits. `sourceRoot` digests the canonical source, so YAML and JSON of the same object share it. The identity block has no timestamp.
 
+`validateCegBuild({ image, graph, build, graphBytes })` compares the image and the graph with this record. `graphBytes` is optional: the bytes of the graph file, in any JSON layout. They must hold the same graph.
+
 Schema: [`ceg-build-v1.schema.json`](../../schemas/experimental/kar/ceg-build-v1.schema.json).
 
 ## Commands

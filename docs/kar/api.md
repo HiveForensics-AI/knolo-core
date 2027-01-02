@@ -10,6 +10,7 @@ import {
   explainKarResult,
   createKarDossier,
   createKarCoverage,
+  validateKarPlan,
 } from '@knolo/core/kar';
 ```
 
@@ -166,13 +167,15 @@ The proposition is optional and is used when the anchor mode is `recompute`. The
 
 ## Validators
 
-`validateKarSidecar`, `validateKarPlan`, and `validateKarResult` return `{ ok: true, value }` or `{ ok: false, errors }`. Each error has `code`, `path`, and `message`. Codes include:
+`validateKarSidecar`, `validateKarPlan`, and `validateKarResult` return `{ ok: true, value }` or `{ ok: false, errors }`. Each error has `code`, `path`, and `message`. `validateKarResult` takes a certificate or an evaluation and checks every part of the certificate against the fields of [`kar-result-v1.schema.json`](../../schemas/experimental/kar/kar-result-v1.schema.json). `value` is a checked copy. It does not recompute anything: `verifyKar` does that. Codes include:
 
 - `KAR_SIDECAR_INVALID`
 - `KAR_GRAPH_INVALID`
 - `KAR_GRAPH_NOT_BOUND`
 - `KAR_PLAN_INVALID`
 - `KAR_RESULT_INVALID`
+
+For a refused graph, `path` names the entry, for example `graph.relations[1].to`.
 
 Anchor rejection, closure bounds, and search bounds are evaluation statuses. Their API codes are `KAR_ANCHOR_REJECTED`, `KAR_CLOSURE_BOUND_EXCEEDED`, and `KAR_SEARCH_BOUND_EXCEEDED`. The status string on the certificate is unchanged.
 
