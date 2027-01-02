@@ -141,7 +141,7 @@ function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
   validatePlan(result);
   return result;
 }
-function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 { const textQuery = asRecord(value as CborValue); const mode = asString(own(textQuery, 'mode')); const rank = asString(own(textQuery, 'rank')); if (mode !== 'all' && mode !== 'any' && mode !== 'partial') throw new Error('Malformed V5 query history text query.'); if (rank !== 'id' && rank !== 'relevance') throw new Error('Malformed V5 query history text query.'); const terms = own(textQuery, 'terms'); if (!isDenseArray(terms)) throw new Error('Malformed V5 query history text query.'); return { mode, rank, terms: terms.map((term) => { const item = asRecord(term); const phrase = own(item, 'phrase'); if (typeof phrase !== 'boolean') throw new Error('Malformed V5 query history text query term.'); const text = asString(own(item, 'text')); if (!text) throw new Error('Malformed V5 query history text query term.'); return { phrase, text }; }) }; }
+function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 { const textQuery = asRecord(value as CborValue); const mode = asString(own(textQuery, 'mode')); const rank = asString(own(textQuery, 'rank')); if (mode !== 'all' && mode !== 'any' && mode !== 'partial') throw new Error('Malformed V5 query history text query.'); if (rank !== 'id' && rank !== 'relevance') throw new Error('Malformed V5 query history text query.'); const terms = own(textQuery, 'terms'); if (!isDenseArray(terms)) throw new Error('Malformed V5 query history text query.'); return { mode, rank, terms: terms.map((term) => { const item = asRecord(term); const phrase = own(item, 'phrase'); if (typeof phrase !== 'boolean') throw new Error('Malformed V5 query history text query term.'); const text = asString(own(item, 'text')); if (!text) throw new Error('Malformed V5 query history text query term.'); const substring = own(item, 'substring'); if (substring === undefined) return { phrase, text }; if (substring !== true) throw new Error('Malformed V5 query history text query term.'); return { phrase, text, substring }; }) }; }
 function validatePlan(plan: KnowledgeQueryPlanV1): void {
   if (
     !isPlainObject(plan) ||
@@ -181,7 +181,7 @@ function validatePlan(plan: KnowledgeQueryPlanV1): void {
     for (let i = 0; i < terms.length; i += 1) {
       if (!hasOwn(terms, i)) throw new Error('Malformed V5 query history text query.');
       const term = terms[i];
-      if (!isPlainObject(term) || typeof own(term, 'text') !== 'string' || (own(term, 'text') as string).length === 0 || typeof own(term, 'phrase') !== 'boolean') throw new Error('Malformed V5 query history text query.');
+      if (!isPlainObject(term) || typeof own(term, 'text') !== 'string' || (own(term, 'text') as string).length === 0 || typeof own(term, 'phrase') !== 'boolean' || ![undefined, true].includes(own(term, 'substring') as true | undefined)) throw new Error('Malformed V5 query history text query.');
     }
   }
 }

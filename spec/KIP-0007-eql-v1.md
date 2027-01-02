@@ -21,7 +21,11 @@ scalar `meta.<key>` values. Literals are quoted strings, safe integers,
 matches every normalized term as a substring of the UTF-8 object bytes. The
 limit defaults to 100 and is capped at 1000. An optional `textQuery` object on
 a plan is not part of this grammar. Plans that omit it keep this substring
-match and object-id order.
+match and object-id order. A `textQuery` term matches whole words. A term with
+`substring: true` also matches inside a longer word, for languages that do not
+put spaces between words. It does not match where it would cut a row of digits
+or of lowercase letters: `1월` is not in `11월`, and `api` is not in `rapid`. The
+field is `true` or absent.
 
 KIP-0018 adds bounded equality joins and one-field deterministic ordering while
 preserving the legacy plan and result roots when those clauses are absent.

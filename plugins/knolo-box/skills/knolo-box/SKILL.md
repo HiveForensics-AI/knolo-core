@@ -19,6 +19,8 @@ Use the box mounts for notes, skills, memory, and sessions. Use `@knolo/code` fo
 7. Call `knolo_cortex_verify` on a host-produced trace. A failed check is the answer.
 8. `SATISFIED` means the evidence requirements were met. It does not mean the claim is true.
 
+`knolo_search` looks for a word in Chinese, Japanese, Korean, Thai, Lao, Khmer, or Burmese by its pairs of neighbouring characters, also inside a longer word.
+
 ## Cite a verified receipt bundle
 
 When the user requests a portable receipt citation and you have both a local receipt bundle and its matching pinned Knowledge Image, run `knolo receipt verify <bundle.json> --pack <pack.v5>` first. Only after it exits successfully, run `knolo receipt cite <bundle.json> --pack <pack.v5>` and paste the complete `knolo-verified-answer-v1` JSON object beneath the answer. Use the same bundle and pinned pack for both commands. See `docs/guides/verified-answer.md`.
