@@ -112,7 +112,7 @@ function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
   }
 }
 import { mountPackFromBuffer } from './pack.runtime.js';
-import { inspectPackV4 } from './pack.v4.js';
+import { PACK_V4_MAGIC, inspectPackV4 } from './pack.v4.js';
 import { sha256Hex } from './utils/sha256.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 import {
@@ -933,12 +933,17 @@ export async function migrateV4ToV5(
 function parseKnowledgeImage(
   bytes: Uint8Array
 ): Omit<KnowledgeImageV5, 'bytes'> {
+  const magic = getTextDecoder().decode(bytes.slice(0, 8));
+  if (magic === PACK_V4_MAGIC)
+    throw new Error(
+      'Invalid V5 image magic: this is a V4 pack. Open it with mountPack(), or convert it with migrateV4ToV5().'
+    );
   if (
     bytes.length <
     KNOWLEDGE_IMAGE_V5_HEADER_SIZE + KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE * 2
   )
     throw new Error('Invalid V5 image: truncated header.');
-  if (getTextDecoder().decode(bytes.slice(0, 8)) !== KNOWLEDGE_IMAGE_V5_MAGIC)
+  if (magic !== KNOWLEDGE_IMAGE_V5_MAGIC)
     throw new Error('Invalid V5 image magic.');
   const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
