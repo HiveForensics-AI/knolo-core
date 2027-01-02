@@ -375,38 +375,51 @@ function snapshotRotationRecord<T extends UnsignedKnowledgeKeyRotationV1>(
 }
 
 function snapshotRotationKeyring(keyring: unknown): KnowledgeAuthorityKeyringV1 {
-  if (!isRecordObject(keyring)) {
+  let rawKeys: unknown;
+  let rawRotations: unknown;
+  try {
+    if (!isRecordObject(keyring)) {
+      throw new Error('V5 authority keyring must be an object.');
+    }
+    rawKeys = ownField(keyring, 'keys');
+    rawRotations = ownField(keyring, 'rotations');
+    if (!Array.isArray(rawKeys) || !Array.isArray(rawRotations)) {
+      throw new Error('V5 authority keyring keys and rotations must be arrays.');
+    }
+  } catch {
     throw new Error('V5 authority keyring must be an object.');
   }
-  const rawKeys = ownField(keyring, 'keys');
-  const rawRotations = ownField(keyring, 'rotations');
-  if (!Array.isArray(rawKeys) || !Array.isArray(rawRotations)) {
-    throw new Error('V5 authority keyring keys and rotations must be arrays.');
-  }
   const keys: KnowledgeAuthorityKeyringV1['keys'] = [];
-  for (let i = 0; i < rawKeys.length; i += 1) {
-    if (!own(rawKeys, i)) {
-      throw new Error('V5 authority keyring keys must not be sparse.');
-    }
-    const entry = snapshotOwnFields<KnowledgeAuthorityKeyringV1['keys'][number]>(
-      rawKeys[i],
-      'V5 authority keyring key',
-    );
-    keys.push(entry);
-  }
   const rotations: KnowledgeAuthorityKeyringV1['rotations'] = [];
-  for (let i = 0; i < rawRotations.length; i += 1) {
-    if (!own(rawRotations, i)) {
-      throw new Error('V5 authority keyring rotations must not be sparse.');
+  try {
+    for (let i = 0; i < rawKeys.length; i += 1) {
+      if (!own(rawKeys, i)) {
+        throw new Error('V5 authority keyring keys must not be sparse.');
+      }
+      const entry = snapshotOwnFields<KnowledgeAuthorityKeyringV1['keys'][number]>(
+        rawKeys[i],
+        'V5 authority keyring key',
+      );
+      keys.push(entry);
     }
-    const entry = snapshotOwnFields<KnowledgeAuthorityKeyringV1['rotations'][number]>(
-      rawRotations[i],
-      'V5 authority keyring rotation',
-    );
-    rotations.push(entry);
+    for (let i = 0; i < rawRotations.length; i += 1) {
+      if (!own(rawRotations, i)) {
+        throw new Error('V5 authority keyring rotations must not be sparse.');
+      }
+      const entry = snapshotOwnFields<KnowledgeAuthorityKeyringV1['rotations'][number]>(
+        rawRotations[i],
+        'V5 authority keyring rotation',
+      );
+      rotations.push(entry);
+    }
+    const out = snapshotOwnFields<KnowledgeAuthorityKeyringV1>(keyring, 'V5 authority keyring');
+    return { ...out, keys, rotations };
+  } catch (error) {
+    if (error instanceof Error && /^V5 authority keyring/.test(error.message)) {
+      throw error;
+    }
+    throw new Error('V5 authority keyring must be an object.');
   }
-  const out = snapshotOwnFields<KnowledgeAuthorityKeyringV1>(keyring, 'V5 authority keyring');
-  return { ...out, keys, rotations };
 }
 
 function makeRotationResolver(
@@ -414,6 +427,14 @@ function makeRotationResolver(
   now: number,
 ): (principal: string, algorithm: string, keyId?: string) => Uint8Array | undefined {
   return (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
+    if (
+      typeof now !== 'number' ||
+      !Number.isSafeInteger(now) ||
+      now < 0 ||
+      Object.is(now, -0)
+    ) {
+      return undefined;
+    }
     if (algorithm !== 'Ed25519' || !keyId) return undefined;
     const matches = keys.filter(
       (key) => key.principal === principal && key.algorithm === algorithm && key.keyId === keyId,
