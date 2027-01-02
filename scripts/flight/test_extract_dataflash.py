@@ -31,7 +31,7 @@ class DataFlashTests(unittest.TestCase):
             yield msg("MSG", TimeUS=3, Message="Failsafe")
 
         kept = list(extract_dataflash.iter_relevant(source()))
-        self.assertEqual([item["type"] for item in kept], ["ARM"])
+        self.assertEqual([item["type"] for item in kept], ["ARM", "MSG"])
         events = extract_dataflash.collect(extract_dataflash.iter_relevant(source()))
         self.assertEqual(pairs(events), [("arming", 1000, {"state": "armed"})])
 
@@ -59,16 +59,42 @@ class DataFlashTests(unittest.TestCase):
         ])
         self.assertEqual(pairs(events), [
             ("failsafe-assert", 2000, {"name": "failsafe-fence"}),
+            ("failsafe-assert", 3000, {"name": "failsafe-fence"}),
             ("failsafe-clear", 4000, {"name": "failsafe-fence"}),
             ("link-loss", 6000, {}),
             ("link-restored", 7000, {}),
             ("link-loss", 8000, {}),
         ])
         self.assertEqual(events[0]["text"], "FAILSAFE failsafe-fence asserted at 2000 us.")
-        self.assertEqual(events[2]["text"], "link loss recorded at 6000 us.")
+        self.assertEqual(events[3]["text"], "link loss recorded at 6000 us.")
         self.assertEqual(events[0]["byteStart"], 0)
         self.assertEqual(events[0]["byteEnd"], 0)
-        self.assertNotIn("failsafe-assert", [event["kind"] for event in events[2:]])
+        self.assertNotIn("failsafe-assert", [event["kind"] for event in events[3:]])
+
+    def test_failsafe_after_one_that_was_not_cleared(self):
+        # Two flights in one log. The vehicle landed outside the fence, so the first
+        # breach was never cleared. A battery failsafe never is: low, then critical.
+        events = extract_dataflash.collect([
+            msg("ARM", TimeUS=1000, ArmState=1),
+            msg("ERR", TimeUS=2000, Subsys=9, ECode=8),
+            msg("ARM", TimeUS=3000, ArmState=0),
+            msg("ARM", TimeUS=4000, ArmState=1),
+            msg("ERR", TimeUS=5000, Subsys=9, ECode=8),
+            msg("ERR", TimeUS=6000, Subsys=9, ECode=0),
+            msg("ERR", TimeUS=7000, Subsys=9, ECode=0),
+            msg("ERR", TimeUS=8000, Subsys=6, ECode=1),
+            msg("ERR", TimeUS=9000, Subsys=6, ECode=1),
+        ])
+        self.assertEqual(
+            [(e["kind"], e["timestampUs"], e["fields"]["name"]) for e in events if e["kind"] != "arming"],
+            [
+                ("failsafe-assert", 2000, "failsafe-fence"),
+                ("failsafe-assert", 5000, "failsafe-fence"),
+                ("failsafe-clear", 6000, "failsafe-fence"),
+                ("failsafe-assert", 8000, "failsafe-batt"),
+                ("failsafe-assert", 9000, "failsafe-batt"),
+            ],
+        )
 
     def test_each_failsafe_subsys_uses_its_name(self):
         messages = []
@@ -119,6 +145,25 @@ class DataFlashTests(unittest.TestCase):
             ("arming", 8000, {"state": "disarmed"}),
         ])
         self.assertEqual(events[2]["text"], "NAV_STATE mode-4 at 5000 us.")
+
+    def test_mode_has_the_name_of_the_vehicle_in_the_log(self):
+        modes = {"Copter": {2: "ALT_HOLD", 11: "DRIFT"}, "Plane": {11: "RTL"}}
+
+        def names(*firmware):
+            events = extract_dataflash.collect([
+                *(msg("MSG", TimeUS=1000, Message=text) for text in firmware),
+                msg("MODE", TimeUS=2000, Mode=2),
+                msg("MODE", TimeUS=3000, Mode=11),
+                msg("MSG", TimeUS=4000, Message="Plane V1 ahead"),
+                msg("MODE", TimeUS=5000, Mode=11),
+                msg("MODE", TimeUS=6000, Mode=99),
+            ], modes)
+            return [event["fields"]["mode"] for event in events]
+
+        self.assertEqual(names("ArduCopter V4.6.3 (3fc7011a)"), ["alt-hold", "drift", "mode-99"])
+        self.assertEqual(names("APM:Copter V3.6.9 (6e4d8b8a)"), ["alt-hold", "drift", "mode-99"])
+        self.assertEqual(names("ArduPlane V4.6.3 (3fc7011a)"), ["mode-2", "rtl", "mode-99"])
+        self.assertEqual(names("Throttle armed", "Follow the Copter V4"), ["mode-2", "mode-11", "mode-99"])
 
     def test_schema_accepts_a_dataflash_document(self):
         import jsonschema
