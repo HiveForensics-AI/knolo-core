@@ -245,7 +245,8 @@ def write_document(log_path: str, out_path: str, events: list[dict]) -> int:
     if len(events) > MAX_EVENTS:
         print(f"FLIGHT_TOO_MANY_EVENTS: event count {len(events)} exceeds {MAX_EVENTS}", file=sys.stderr)
         return 1
-    raw = open(log_path, "rb").read()
+    with open(log_path, "rb") as raw_handle:
+        raw = raw_handle.read()
     document = {
         "format": "flight-events-1",
         "parser": {"id": PARSER_ID, "version": PINNED_VERSION},
@@ -256,9 +257,11 @@ def write_document(log_path: str, out_path: str, events: list[dict]) -> int:
         },
         "events": events,
     }
-    with open(out_path, "w", encoding="utf-8") as handle:
-        json.dump(document, handle, indent=2, sort_keys=True)
-        handle.write("\n")
+    try:
+        extract_ulog.write_json_atomic(out_path, document)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     print(f"events {len(events)}")
     return 0
 

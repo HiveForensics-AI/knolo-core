@@ -22,7 +22,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+from pathlib import Path
 import sys
+import tempfile
 
 PINNED_VERSION = "1.2.4"
 MAX_EVENTS = 10_000
@@ -86,7 +89,8 @@ def main() -> int:
     if len(events) > MAX_EVENTS:
         print(f"FLIGHT_TOO_MANY_EVENTS: event count {len(events)} exceeds {MAX_EVENTS}", file=sys.stderr)
         return 1
-    raw = open(args.log, "rb").read()
+    with open(args.log, "rb") as raw_handle:
+        raw = raw_handle.read()
     document = {
         "format": "flight-events-1",
         "parser": {"id": "pyulog", "version": PINNED_VERSION},
@@ -97,9 +101,11 @@ def main() -> int:
         },
         "events": events,
     }
-    with open(args.out, "w", encoding="utf-8") as handle:
-        json.dump(document, handle, indent=2, sort_keys=True)
-        handle.write("\n")
+    try:
+        write_json_atomic(args.out, document)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     print(f"events {len(events)}")
     return 0
 
@@ -260,10 +266,58 @@ def make_event(kind: str, timestamp: int, fields: dict) -> dict:
     return event
 
 
+def is_ascii_alnum(char: str) -> bool:
+    return char.isascii() and char.isalnum()
+
+
+def write_json_atomic(out_path: str | os.PathLike[str], document: dict) -> None:
+    target = Path(out_path)
+    if os.path.islink(target):
+        raise ValueError(
+            f"FLIGHT_OUT_SYMLINK: refusing to write to symbolic link: {out_path}"
+        )
+    if target.exists() and target.is_dir():
+        raise ValueError(
+            f"FLIGHT_OUT_DIR: refusing to write to directory: {out_path}"
+        )
+    parent = target.parent if str(target.parent) else Path(".")
+    tmp_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(parent),
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_name = handle.name
+            json.dump(document, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        if os.path.islink(target):
+            raise ValueError(
+                f"FLIGHT_OUT_SYMLINK: refusing to write to symbolic link: {out_path}"
+            )
+        os.replace(tmp_name, target)
+        tmp_name = None
+    finally:
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
 def event_id(kind: str, timestamp: int, fields: dict) -> str:
     suffix = "-".join(fields.values()) if fields else "event"
     raw = f"{kind}-{timestamp}-{suffix}"
-    cleaned = "".join(char if char.isalnum() or char in "._-" else "-" for char in raw)
+    cleaned = "".join(
+        char if is_ascii_alnum(char) or char in "._-" else "-" for char in raw
+    )
+    if not cleaned or not is_ascii_alnum(cleaned[0]):
+        cleaned = "e-" + cleaned.lstrip("-._")
     return cleaned[:64]
 
 
@@ -289,15 +343,19 @@ def render_text(event: dict) -> str:
 
 
 def token_of(field: str) -> str:
-    cleaned = "".join(char if char.isalnum() or char in "._-" else "-" for char in field)
+    cleaned = "".join(
+        char if is_ascii_alnum(char) or char in "._-" else "-" for char in field
+    )
     cleaned = cleaned.strip("-._") or "failsafe"
     return cleaned[:64]
 
 
 def token_ok(value: str) -> bool:
-    if not value or len(value) > 64:
+    if not isinstance(value, str) or not value or len(value) > 64:
         return False
-    return value[0].isalnum() and all(char.isalnum() or char in "._-" for char in value)
+    return is_ascii_alnum(value[0]) and all(
+        is_ascii_alnum(char) or char in "._-" for char in value
+    )
 
 
 if __name__ == "__main__":

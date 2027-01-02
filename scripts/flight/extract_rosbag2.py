@@ -275,7 +275,9 @@ def mavros_events(rows) -> list[dict]:
 
 
 def mode_token(mode):
-    if not isinstance(mode, str) or not any(char.isalnum() for char in mode):
+    if not isinstance(mode, str) or not any(
+        extract_ulog.is_ascii_alnum(char) for char in mode
+    ):
         return None
     token = extract_ulog.token_of(mode)
     if not extract_ulog.token_ok(token):
@@ -317,9 +319,11 @@ def write_document(log_path: Path, out_path: str, events: list[dict]) -> int:
         },
         "events": events,
     }
-    with open(out_path, "w", encoding="utf-8") as handle:
-        json.dump(document, handle, indent=2, sort_keys=True)
-        handle.write("\n")
+    try:
+        extract_ulog.write_json_atomic(out_path, document)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     print(f"events {len(events)}")
     return 0
 
