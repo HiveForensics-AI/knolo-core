@@ -147,10 +147,25 @@ struct Closed {
     admissions: Vec<Admission>,
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum MaskKey {
+    NonEmpty(Vec<String>),
+    Requirements(Vec<(usize, Vec<String>)>),
+}
+
+impl MaskKey {
+    fn is_empty(&self) -> bool {
+        match self {
+            MaskKey::NonEmpty(items) => items.is_empty(),
+            MaskKey::Requirements(parts) => parts.is_empty(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Candidate {
     id: String,
-    mask: String,
+    mask: MaskKey,
     requirements: BTreeMap<String, BTreeSet<String>>,
     nonempty: BTreeSet<String>,
     tokens: Vec<String>,
@@ -271,12 +286,41 @@ fn is_root(value: &str) -> bool {
     hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
+fn cmp_utf16(left: &str, right: &str) -> std::cmp::Ordering {
+    left.encode_utf16().cmp(right.encode_utf16())
+}
+
 fn is_date(value: &str) -> bool {
     let bytes = value.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes.iter().enumerate().all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
+    {
+        return false;
+    }
+    let Ok(year) = value[0..4].parse::<u32>() else { return false };
+    let Ok(month) = value[5..7].parse::<u32>() else { return false };
+    let Ok(day) = value[8..10].parse::<u32>() else { return false };
+    if !(1..=12).contains(&month) || day < 1 {
+        return false;
+    }
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => return false,
+    };
+    day <= max_day
 }
 
 fn prepare_image(input: &Value) -> Option<PreparedImage> {
@@ -296,7 +340,7 @@ fn prepare_image(input: &Value) -> Option<PreparedImage> {
         }
         evidence.push((id, text));
     }
-    evidence.sort_by(|left, right| left.0.cmp(&right.0));
+    evidence.sort_by(|left, right| cmp_utf16(&left.0, &right.0));
     let rows = evidence
         .iter()
         .map(|(id, text)| obj(vec![("id", Value::String(id.clone())), ("text", Value::String(text.clone()))]))
@@ -336,7 +380,7 @@ fn prepare_graph(input: &Value) -> Option<PreparedGraph> {
         }
         node_ids.push(id);
     }
-    node_ids.sort();
+    node_ids.sort_by(|left, right| cmp_utf16(left, right));
     let mut relations = Vec::new();
     let mut relation_ids = BTreeSet::new();
     for relation in input.get("relations")?.as_array()? {
@@ -352,7 +396,7 @@ fn prepare_graph(input: &Value) -> Option<PreparedGraph> {
         }
         relations.push(Relation { id, from, relation: symbol, to });
     }
-    relations.sort_by(|left, right| left.id.cmp(&right.id));
+    relations.sort_by(|left, right| cmp_utf16(&left.id, &right.id));
     let mut bindings = Vec::new();
     let mut binding_ids = BTreeSet::new();
     for binding in input.get("bindings")?.as_array()? {
@@ -374,7 +418,7 @@ fn prepare_graph(input: &Value) -> Option<PreparedGraph> {
             }
             requirements.push(text);
         }
-        requirements.sort();
+        requirements.sort_by(|left, right| cmp_utf16(left, right));
         let authority = match binding.get("authority") {
             None => None,
             Some(value) => Some(value.as_i64()?),
@@ -403,7 +447,7 @@ fn prepare_graph(input: &Value) -> Option<PreparedGraph> {
             provenance: binding_provenance,
         });
     }
-    bindings.sort_by(|left, right| left.id.cmp(&right.id));
+    bindings.sort_by(|left, right| cmp_utf16(&left.id, &right.id));
     Some(PreparedGraph {
         normalized: normalized_graph(&knowledge_root, &producer, note.as_deref(), &node_ids, &relations, &bindings),
         knowledge_root,
@@ -639,7 +683,12 @@ fn floor_micros(floor: &str) -> Option<i64> {
         Some((whole, frac)) => (whole, frac),
         None => (floor, ""),
     };
-    if whole.is_empty() || frac.len() > 6 || !whole.bytes().all(|byte| byte.is_ascii_digit()) || !frac.bytes().all(|byte| byte.is_ascii_digit()) {
+    if whole.is_empty()
+        || (floor.contains('.') && frac.is_empty())
+        || frac.len() > 6
+        || !whole.bytes().all(|byte| byte.is_ascii_digit())
+        || !frac.bytes().all(|byte| byte.is_ascii_digit())
+    {
         return None;
     }
     if floor.matches('.').count() > 1 {
@@ -668,9 +717,12 @@ fn resolve_anchor(query: &str, nodes: &BTreeSet<String>, plan: &Plan) -> AnchorC
         };
     }
     let mut witness = plan.witness.clone();
-    witness.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.as_deref().unwrap_or("").cmp(right.1.as_deref().unwrap_or(""))));
+    witness.sort_by(|left, right| {
+        cmp_utf16(&left.0, &right.0)
+            .then_with(|| cmp_utf16(left.1.as_deref().unwrap_or(""), right.1.as_deref().unwrap_or("")))
+    });
     let mut node_ids: Vec<String> = witness.iter().map(|(id, _)| id.clone()).collect();
-    node_ids.sort();
+    node_ids.sort_by(|left, right| cmp_utf16(left, right));
     node_ids.dedup();
     let records = witness
         .iter()
@@ -709,7 +761,9 @@ fn member_ids(query: &str, nodes: &BTreeSet<String>) -> Vec<String> {
     if nodes.contains(&current) {
         found.insert(current);
     }
-    found.into_iter().collect()
+    let mut ordered: Vec<String> = found.into_iter().collect();
+    ordered.sort_by(|left, right| cmp_utf16(left, right));
+    ordered
 }
 
 fn close(graph: &PreparedGraph, plan: &Plan, anchors: &[String]) -> Option<Closed> {
@@ -724,7 +778,7 @@ fn close(graph: &PreparedGraph, plan: &Plan, anchors: &[String]) -> Option<Close
         outgoing.entry(relation.from.as_str()).or_default().push(relation);
     }
     for list in outgoing.values_mut() {
-        list.sort_by(|left, right| left.id.cmp(&right.id));
+        list.sort_by(|left, right| cmp_utf16(&left.id, &right.id));
     }
     let mut by_node: BTreeMap<&str, Vec<&Binding>> = BTreeMap::new();
     for binding in &graph.bindings {
@@ -733,14 +787,14 @@ fn close(graph: &PreparedGraph, plan: &Plan, anchors: &[String]) -> Option<Close
     let mut members: BTreeMap<&str, BTreeSet<String>> = FRONTIERS.into_iter().map(|frontier| (frontier, BTreeSet::new())).collect();
     let mut lists: BTreeMap<&str, Vec<String>> = FRONTIERS.into_iter().map(|frontier| (frontier, Vec::new())).collect();
     let mut witnesses = Vec::new();
-    let mut witness_keys = BTreeSet::new();
+    let mut witness_keys: BTreeSet<(String, String)> = BTreeSet::new();
     let mut admissions = Vec::new();
-    let mut seen_states = BTreeSet::new();
+    let mut seen_states: BTreeSet<(String, String)> = BTreeSet::new();
     let mut seen_nodes = BTreeSet::new();
     let mut edges = 0i64;
     let mut current = Vec::new();
     for anchor in anchors {
-        seen_states.insert(format!("{anchor}\0"));
+        seen_states.insert((anchor.clone(), String::new()));
         seen_nodes.insert(anchor.clone());
         current.push(State {
             node_id: anchor.clone(),
@@ -762,7 +816,7 @@ fn close(graph: &PreparedGraph, plan: &Plan, anchors: &[String]) -> Option<Close
                     return None;
                 }
                 edges += 1;
-                let key = format!("{}\0{label}", relation.to);
+                let key = (relation.to.clone(), label.clone());
                 if seen_states.contains(&key) {
                     continue;
                 }
@@ -787,7 +841,10 @@ fn close(graph: &PreparedGraph, plan: &Plan, anchors: &[String]) -> Option<Close
                 });
             }
         }
-        next.sort_by(|left, right| left.frontier.cmp(&right.frontier).then(left.node_id.cmp(&right.node_id)));
+        next.sort_by(|left, right| {
+            cmp_utf16(&left.frontier, &right.frontier)
+                .then_with(|| cmp_utf16(&left.node_id, &right.node_id))
+        });
         for state in &next {
             if !admit(graph, plan, state, &by_node, &mut members, &mut lists, &mut witnesses, &mut witness_keys, &mut admissions) {
                 return None;
@@ -797,7 +854,7 @@ fn close(graph: &PreparedGraph, plan: &Plan, anchors: &[String]) -> Option<Close
     }
     if let Some((frontier, ids)) = &plan.lexical {
         let mut lexical_ids = ids.clone();
-        lexical_ids.sort();
+        lexical_ids.sort_by(|left, right| cmp_utf16(left, right));
         lexical_ids.dedup();
         for evidence_id in lexical_ids {
             if members.get(frontier.as_str()).is_some_and(|bucket| bucket.contains(&evidence_id)) {
@@ -831,7 +888,7 @@ fn close(graph: &PreparedGraph, plan: &Plan, anchors: &[String]) -> Option<Close
         }
     }
     for list in lists.values_mut() {
-        list.sort();
+        list.sort_by(|left, right| cmp_utf16(left, right));
     }
     witnesses.sort_by(witness_order);
     let mut frontiers = Map::new();
@@ -857,7 +914,7 @@ fn admit(
     members: &mut BTreeMap<&str, BTreeSet<String>>,
     lists: &mut BTreeMap<&str, Vec<String>>,
     witnesses: &mut Vec<Value>,
-    witness_keys: &mut BTreeSet<String>,
+    witness_keys: &mut BTreeSet<(String, String)>,
     admissions: &mut Vec<Admission>,
 ) -> bool {
     if state.frontier.is_empty() {
@@ -873,7 +930,7 @@ fn admit(
             bucket.insert(binding.evidence_id.clone());
             lists.get_mut(frontier).unwrap().push(binding.evidence_id.clone());
         }
-        let key = format!("{frontier}\0{}", binding.evidence_id);
+        let key = (frontier.to_string(), binding.evidence_id.clone());
         if witness_keys.insert(key) {
             witnesses.push(witness_json(&binding.evidence_id, frontier, Some(state.anchor_id.as_str()), &state.path));
         }
@@ -916,22 +973,22 @@ fn witness_json(evidence_id: &str, frontier: &str, anchor: Option<&str>, path: &
 }
 
 fn witness_order(left: &Value, right: &Value) -> std::cmp::Ordering {
-    let field = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-    let anchor = |value: &Value| value.get("anchorId").and_then(Value::as_str).unwrap_or("").to_string();
-    field(left, "frontier")
-        .cmp(&field(right, "frontier"))
-        .then(field(left, "evidenceId").cmp(&field(right, "evidenceId")))
-        .then(anchor(left).cmp(&anchor(right)))
+    fn field<'a>(value: &'a Value, key: &str) -> &'a str {
+        value.get(key).and_then(Value::as_str).unwrap_or("")
+    }
+    cmp_utf16(field(left, "frontier"), field(right, "frontier"))
+        .then_with(|| cmp_utf16(field(left, "evidenceId"), field(right, "evidenceId")))
+        .then_with(|| cmp_utf16(field(left, "anchorId"), field(right, "anchorId")))
 }
 
 fn select_cover(plan: &Plan, admissions: &[Admission], texts: &BTreeMap<String, String>) -> Cover {
     let micros: BTreeMap<&str, i64> = FRONTIERS.into_iter().map(|frontier| (frontier, floor_micros(&plan.floors[frontier]).unwrap_or(0))).collect();
     let mut base = build_candidates(plan, admissions, texts);
     if plan.profile == "minimum-cover" {
-        let mut best: BTreeMap<String, Candidate> = BTreeMap::new();
+        let mut best: BTreeMap<MaskKey, Candidate> = BTreeMap::new();
         for candidate in base {
             match best.get(&candidate.mask) {
-                Some(current) if current.id <= candidate.id => {}
+                Some(current) if cmp_utf16(&current.id, &candidate.id) != std::cmp::Ordering::Greater => {}
                 _ => {
                     best.insert(candidate.mask.clone(), candidate);
                 }
@@ -939,15 +996,15 @@ fn select_cover(plan: &Plan, admissions: &[Admission], texts: &BTreeMap<String, 
         }
         base = best.into_values().collect();
     }
-    base.sort_by(|left, right| left.id.cmp(&right.id));
+    base.sort_by(|left, right| cmp_utf16(&left.id, &right.id));
     let limit = plan.bounds["maxCoverVisits"];
-    let max_size = plan.cardinality_bound.max(0) as usize;
-    let max_size = max_size.min(base.len());
+    let max_size = usize::try_from(plan.cardinality_bound).unwrap_or(usize::MAX).min(base.len());
     let mut visits = 0i64;
 
     if plan.profile == "minimum-cover" {
         for size in 0..=max_size {
-            for indexes in combinations(base.len(), size) {
+            let mut iter = CombinationIter::new(base.len(), size);
+            while let Some(indexes) = iter.next_combo() {
                 visits += 1;
                 if visits > limit {
                     return failed_cover(plan, "SEARCH_BOUND_EXCEEDED");
@@ -965,46 +1022,54 @@ fn select_cover(plan: &Plan, admissions: &[Admission], texts: &BTreeMap<String, 
     let mut best: Option<Exp1> = None;
     for size in 0..=max_size {
         let mut feasible = Vec::new();
-        for indexes in combinations(base.len(), size) {
+        let mut iter = CombinationIter::new(base.len(), size);
+        while let Some(indexes) = iter.next_combo() {
             visits += 1;
             if visits > limit {
                 return failed_cover(plan, "SEARCH_BOUND_EXCEEDED");
             }
-            let combo: Vec<Candidate> = indexes.iter().map(|index| base[*index].clone()).collect();
-            let viewed: Vec<&Candidate> = combo.iter().collect();
+            let viewed: Vec<&Candidate> = indexes.iter().map(|index| &base[*index]).collect();
             let scored = coverage_of(plan, &viewed, &micros);
             if scored.ok {
+                let combo: Vec<Candidate> = indexes.iter().map(|index| base[*index].clone()).collect();
                 feasible.push((combo, scored));
             }
         }
         if plan.profile == "minimum-cover-redundancy-v1" && !feasible.is_empty() {
-            feasible.sort_by(|left, right| {
-                let order = compare_rat(redundancy(&left.0), redundancy(&right.0));
-                if order != std::cmp::Ordering::Equal {
-                    return order;
-                }
-                id_key(&left.0).cmp(&id_key(&right.0))
+            let mut ranked: Vec<(Rat, Vec<Vec<u16>>, Vec<Candidate>, Scored)> = feasible
+                .into_iter()
+                .map(|(combo, scored)| {
+                    let rat = redundancy(&combo);
+                    let key = id_key(&combo);
+                    (rat, key, combo, scored)
+                })
+                .collect();
+            ranked.sort_by(|left, right| {
+                compare_rat(&left.0, &right.0).then_with(|| left.1.cmp(&right.1))
             });
-            let winner = &feasible[0];
-            let viewed: Vec<&Candidate> = winner.0.iter().collect();
-            let redundant = redundancy(&winner.0);
-            return satisfied(plan, &viewed, winner.1.pairs.clone(), Some(redundant));
+            let (redundant, _, winner_combo, winner_scored) = ranked.into_iter().next().unwrap();
+            let viewed: Vec<&Candidate> = winner_combo.iter().collect();
+            return satisfied(plan, &viewed, winner_scored.pairs, Some(redundant));
         }
         if plan.profile == "exp1-lexicographic" {
             for (combo, scored) in feasible {
-                let current = Exp1 { counts: scored.counts.clone(), ids: combo.iter().map(|item| item.id.clone()).collect() };
+                let current = Exp1 {
+                    counts: scored.counts.clone(),
+                    ids: combo.iter().map(|item| item.id.clone()).collect(),
+                };
                 if best.as_ref().is_none_or(|previous| better_exp1(&current, previous)) {
-                    best = Some(Exp1 { counts: current.counts, ids: current.ids.clone() });
-                    let viewed: Vec<&Candidate> = combo.iter().collect();
-                    // Keep the winning combination by satisfying from ids after the loop.
-                    let _ = viewed;
+                    best = Some(current);
                 }
             }
         }
     }
     if plan.profile == "exp1-lexicographic" {
         if let Some(winner) = best {
-            let combo: Vec<&Candidate> = winner.ids.iter().filter_map(|id| base.iter().find(|item| &item.id == id)).collect();
+            let combo: Vec<&Candidate> = winner
+                .ids
+                .iter()
+                .filter_map(|id| base.iter().find(|item| &item.id == id))
+                .collect();
             let scored = coverage_of(plan, &combo, &micros);
             return satisfied(plan, &combo, scored.pairs, None);
         }
@@ -1072,7 +1137,7 @@ fn build_candidates(plan: &Plan, admissions: &[Admission], texts: &BTreeMap<Stri
         }
         let candidate = grouped.entry(admission.evidence_id.clone()).or_insert_with(|| Candidate {
             id: admission.evidence_id.clone(),
-            mask: String::new(),
+            mask: MaskKey::NonEmpty(Vec::new()),
             requirements: BTreeMap::new(),
             nonempty: BTreeSet::new(),
             tokens: ascii_tokens(texts.get(&admission.evidence_id).map(String::as_str).unwrap_or("")),
@@ -1083,67 +1148,105 @@ fn build_candidates(plan: &Plan, admissions: &[Admission], texts: &BTreeMap<Stri
             bucket.insert(requirement.clone());
         }
     }
-    let mut candidates: Vec<Candidate> = grouped.into_values().filter(|candidate| !mask_key(plan, candidate).is_empty()).collect();
-    for candidate in &mut candidates {
-        candidate.mask = mask_key(plan, candidate);
+    let mut candidates = Vec::new();
+    for mut candidate in grouped.into_values() {
+        let mask = mask_key(plan, &candidate);
+        if !mask.is_empty() {
+            candidate.mask = mask;
+            candidates.push(candidate);
+        }
     }
-    candidates.sort_by(|left, right| left.id.cmp(&right.id));
+    candidates.sort_by(|left, right| cmp_utf16(&left.id, &right.id));
     candidates
 }
 
-fn mask_key(plan: &Plan, candidate: &Candidate) -> String {
+fn mask_key(plan: &Plan, candidate: &Candidate) -> MaskKey {
     if plan.coverage_mode == "nonempty" {
-        return candidate.nonempty.iter().cloned().collect::<Vec<_>>().join(",");
+        let mut items: Vec<String> = candidate.nonempty.iter().cloned().collect();
+        items.sort_by(|left, right| cmp_utf16(left, right));
+        return MaskKey::NonEmpty(items);
     }
     let mut parts = Vec::new();
-    for frontier in FRONTIERS {
-        let Some(items) = candidate.requirements.get(frontier) else { continue };
-        let mut ids: Vec<&str> = items
+    for (frontier_index, frontier) in FRONTIERS.iter().enumerate() {
+        let Some(items) = candidate.requirements.get(*frontier) else { continue };
+        let mut ids: Vec<String> = items
             .iter()
-            .filter(|id| plan.requirements[frontier].iter().any(|required| required == *id))
-            .map(String::as_str)
+            .filter(|id| plan.requirements[*frontier].iter().any(|required| required == *id))
+            .cloned()
             .collect();
-        ids.sort();
+        ids.sort_by(|left, right| cmp_utf16(left, right));
         if !ids.is_empty() {
-            parts.push(format!("{frontier}={}", ids.join("+")));
+            parts.push((frontier_index, ids));
         }
     }
-    parts.join("|")
+    MaskKey::Requirements(parts)
 }
 
-fn combinations(length: usize, size: usize) -> Vec<Vec<usize>> {
-    if size == 0 {
-        return vec![Vec::new()];
+struct CombinationIter {
+    length: usize,
+    size: usize,
+    index: Vec<usize>,
+    started: bool,
+    done: bool,
+}
+
+impl CombinationIter {
+    fn new(length: usize, size: usize) -> Self {
+        if size > length {
+            Self {
+                length,
+                size,
+                index: Vec::new(),
+                started: false,
+                done: true,
+            }
+        } else {
+            Self {
+                length,
+                size,
+                index: (0..size).collect(),
+                started: false,
+                done: false,
+            }
+        }
     }
-    if size > length {
-        return Vec::new();
-    }
-    let mut index: Vec<usize> = (0..size).collect();
-    let mut out = Vec::new();
-    loop {
-        out.push(index.clone());
-        let mut cursor = size - 1;
-        while index[cursor] == length - size + cursor {
+
+    fn next_combo(&mut self) -> Option<&[usize]> {
+        if self.done {
+            return None;
+        }
+        if !self.started {
+            self.started = true;
+            if self.size == 0 {
+                self.done = true;
+            }
+            return Some(&self.index);
+        }
+        let mut cursor = self.size - 1;
+        while self.index[cursor] == self.length - self.size + cursor {
             if cursor == 0 {
-                return out;
+                self.done = true;
+                return None;
             }
             cursor -= 1;
         }
-        index[cursor] += 1;
-        for next in cursor + 1..size {
-            index[next] = index[next - 1] + 1;
+        self.index[cursor] += 1;
+        for next in cursor + 1..self.size {
+            self.index[next] = self.index[next - 1] + 1;
         }
+        Some(&self.index)
     }
 }
 
 fn satisfied(plan: &Plan, combo: &[&Candidate], pairs: BTreeMap<String, (i64, i64)>, redundant: Option<Rat>) -> Cover {
     let mut evidence_ids: Vec<String> = combo.iter().map(|candidate| candidate.id.clone()).collect();
-    evidence_ids.sort();
+    evidence_ids.sort_by(|left, right| cmp_utf16(left, right));
     let choices = evidence_ids
         .iter()
         .map(|id| {
             let candidate = combo.iter().find(|item| &item.id == id).unwrap();
-            let frontiers: Vec<String> = candidate.nonempty.iter().cloned().collect();
+            let mut frontiers: Vec<String> = candidate.nonempty.iter().cloned().collect();
+            frontiers.sort_by(|left, right| cmp_utf16(left, right));
             obj(vec![
                 ("evidenceId", Value::String(id.clone())),
                 ("frontiers", string_array(&frontiers)),
@@ -1166,8 +1269,8 @@ fn satisfied(plan: &Plan, combo: &[&Candidate], pairs: BTreeMap<String, (i64, i6
             decision.push((
                 "redundancy",
                 obj(vec![
-                    ("denominator", Value::from(value.d as i64)),
-                    ("numerator", Value::from(value.n as i64)),
+                    ("denominator", value.d.to_json_value()),
+                    ("numerator", value.n.to_json_value()),
                 ]),
             ));
         }
@@ -1198,78 +1301,297 @@ fn better_exp1(left: &Exp1, right: &Exp1) -> bool {
     id_list(&left.ids) < id_list(&right.ids)
 }
 
-fn id_key(combo: &[Candidate]) -> String {
-    let mut ids: Vec<&str> = combo.iter().map(|item| item.id.as_str()).collect();
+fn id_key(combo: &[Candidate]) -> Vec<Vec<u16>> {
+    let mut ids: Vec<Vec<u16>> = combo.iter().map(|item| item.id.encode_utf16().collect()).collect();
     ids.sort();
-    ids.join("\0")
+    ids
 }
 
-fn id_list(ids: &[String]) -> String {
-    let mut copy = ids.to_vec();
+fn id_list(ids: &[String]) -> Vec<Vec<u16>> {
+    let mut copy: Vec<Vec<u16>> = ids.iter().map(|item| item.encode_utf16().collect()).collect();
     copy.sort();
-    copy.join("\0")
+    copy
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, PartialEq, Eq)]
+struct BigUint {
+    limbs: Vec<u32>,
+}
+
+impl BigUint {
+    fn zero() -> Self {
+        Self { limbs: Vec::new() }
+    }
+
+    fn from_u64(value: u64) -> Self {
+        if value == 0 {
+            return Self::zero();
+        }
+        let lo = value as u32;
+        let hi = (value >> 32) as u32;
+        if hi == 0 {
+            Self { limbs: vec![lo] }
+        } else {
+            Self { limbs: vec![lo, hi] }
+        }
+    }
+
+    fn from_usize(value: usize) -> Self {
+        Self::from_u64(value as u64)
+    }
+
+    fn is_zero(&self) -> bool {
+        self.limbs.is_empty()
+    }
+
+    fn trim(&mut self) {
+        while self.limbs.last() == Some(&0) {
+            self.limbs.pop();
+        }
+    }
+
+    fn bit_len(&self) -> usize {
+        let Some(&top) = self.limbs.last() else {
+            return 0;
+        };
+        (self.limbs.len() - 1) * 32 + (32 - top.leading_zeros() as usize)
+    }
+
+    fn get_bit(&self, bit: usize) -> bool {
+        let limb_idx = bit / 32;
+        let bit_idx = bit % 32;
+        self.limbs.get(limb_idx).is_some_and(|limb| ((limb >> bit_idx) & 1) != 0)
+    }
+
+    fn set_bit(&mut self, bit: usize) {
+        let limb_idx = bit / 32;
+        let bit_idx = bit % 32;
+        if limb_idx >= self.limbs.len() {
+            self.limbs.resize(limb_idx + 1, 0);
+        }
+        self.limbs[limb_idx] |= 1u32 << bit_idx;
+    }
+
+    fn shl1_add_bit(&mut self, bit: bool) {
+        let mut carry = u32::from(bit);
+        for limb in &mut self.limbs {
+            let next = (*limb >> 31) & 1;
+            *limb = (*limb << 1) | carry;
+            carry = next;
+        }
+        if carry != 0 {
+            self.limbs.push(carry);
+        }
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        let len = self.limbs.len().max(other.limbs.len());
+        let mut out = Vec::with_capacity(len + 1);
+        let mut carry = 0u64;
+        for i in 0..len {
+            let a = u64::from(*self.limbs.get(i).unwrap_or(&0));
+            let b = u64::from(*other.limbs.get(i).unwrap_or(&0));
+            let sum = a + b + carry;
+            out.push(sum as u32);
+            carry = sum >> 32;
+        }
+        if carry != 0 {
+            out.push(carry as u32);
+        }
+        let mut res = Self { limbs: out };
+        res.trim();
+        res
+    }
+
+    fn sub(&self, other: &Self) -> Self {
+        let mut out = Vec::with_capacity(self.limbs.len());
+        let mut borrow = 0i64;
+        for i in 0..self.limbs.len() {
+            let a = i64::from(self.limbs[i]);
+            let b = i64::from(*other.limbs.get(i).unwrap_or(&0));
+            let mut diff = a - b - borrow;
+            if diff < 0 {
+                diff += 1i64 << 32;
+                borrow = 1;
+            } else {
+                borrow = 0;
+            }
+            out.push(diff as u32);
+        }
+        let mut res = Self { limbs: out };
+        res.trim();
+        res
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        if self.is_zero() || other.is_zero() {
+            return Self::zero();
+        }
+        let mut out = vec![0u32; self.limbs.len() + other.limbs.len()];
+        for (i, &a) in self.limbs.iter().enumerate() {
+            let mut carry = 0u64;
+            for (j, &b) in other.limbs.iter().enumerate() {
+                let prod = u64::from(a) * u64::from(b) + u64::from(out[i + j]) + carry;
+                out[i + j] = prod as u32;
+                carry = prod >> 32;
+            }
+            out[i + other.limbs.len()] = (u64::from(out[i + other.limbs.len()]) + carry) as u32;
+        }
+        let mut res = Self { limbs: out };
+        res.trim();
+        res
+    }
+
+    fn div_rem(&self, divisor: &Self) -> (Self, Self) {
+        debug_assert!(!divisor.is_zero());
+        if self < divisor {
+            return (Self::zero(), self.clone());
+        }
+        let mut q = Self::zero();
+        let mut r = Self::zero();
+        for bit in (0..self.bit_len()).rev() {
+            r.shl1_add_bit(self.get_bit(bit));
+            if &r >= divisor {
+                r = r.sub(divisor);
+                q.set_bit(bit);
+            }
+        }
+        q.trim();
+        r.trim();
+        (q, r)
+    }
+
+    fn to_f64_round_even(&self) -> f64 {
+        let bits = self.bit_len();
+        if bits == 0 {
+            return 0.0;
+        }
+        if bits <= 53 {
+            let lo = u64::from(*self.limbs.first().unwrap_or(&0));
+            let hi = u64::from(*self.limbs.get(1).unwrap_or(&0));
+            return (lo | (hi << 32)) as f64;
+        }
+        let shift = bits - 53;
+        let mut mantissa = 0u64;
+        for bit in (shift..bits).rev() {
+            mantissa = (mantissa << 1) | u64::from(self.get_bit(bit));
+        }
+        let half = self.get_bit(shift - 1);
+        let sticky = (0..shift - 1).any(|bit| self.get_bit(bit));
+        let mut exp = (bits - 1) as i32;
+        if half && (sticky || (mantissa & 1) == 1) {
+            mantissa += 1;
+            if mantissa == (1u64 << 53) {
+                mantissa >>= 1;
+                exp += 1;
+            }
+        }
+        if exp > 1023 {
+            return f64::INFINITY;
+        }
+        let biased = ((exp + 1023) as u64) << 52;
+        let frac = mantissa & ((1u64 << 52) - 1);
+        f64::from_bits(biased | frac)
+    }
+
+    fn to_json_value(&self) -> Value {
+        let bits = self.bit_len();
+        if bits <= 53 {
+            let lo = u64::from(*self.limbs.first().unwrap_or(&0));
+            let hi = u64::from(*self.limbs.get(1).unwrap_or(&0));
+            return Value::from(lo | (hi << 32));
+        }
+        let f = self.to_f64_round_even();
+        serde_json::Number::from_f64(f).map(Value::Number).unwrap_or(Value::Null)
+    }
+}
+
+impl Ord for BigUint {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.limbs
+            .len()
+            .cmp(&other.limbs.len())
+            .then_with(|| {
+                for i in (0..self.limbs.len()).rev() {
+                    let ord = self.limbs[i].cmp(&other.limbs[i]);
+                    if ord != std::cmp::Ordering::Equal {
+                        return ord;
+                    }
+                }
+                std::cmp::Ordering::Equal
+            })
+    }
+}
+
+impl PartialOrd for BigUint {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone)]
 struct Rat {
-    n: i128,
-    d: i128,
+    n: BigUint,
+    d: BigUint,
 }
 
 fn redundancy(combo: &[Candidate]) -> Rat {
     if combo.len() < 2 {
-        return Rat { n: 0, d: 1 };
+        return Rat { n: BigUint::zero(), d: BigUint::from_u64(1) };
     }
-    let mut sum_n = 0i128;
-    let mut sum_d = 1i128;
-    let mut pairs = 0i128;
+    let mut sum_n = BigUint::zero();
+    let mut sum_d = BigUint::from_u64(1);
+    let mut pairs = 0u64;
     for left in 0..combo.len() {
         for right in left + 1..combo.len() {
             let part = jaccard(&combo[left].tokens, &combo[right].tokens);
-            sum_n = sum_n * part.d + part.n * sum_d;
-            sum_d *= part.d;
-            let divisor = gcd(sum_n, sum_d);
-            sum_n /= divisor;
-            sum_d /= divisor;
+            let num_left = sum_n.mul(&part.d);
+            let num_right = part.n.mul(&sum_d);
+            sum_n = num_left.add(&num_right);
+            sum_d = sum_d.mul(&part.d);
+            let divisor = gcd(sum_n.clone(), sum_d.clone());
+            sum_n = sum_n.div_rem(&divisor).0;
+            sum_d = sum_d.div_rem(&divisor).0;
             pairs += 1;
         }
     }
-    reduce(sum_n, pairs * sum_d)
+    reduce(sum_n, BigUint::from_u64(pairs).mul(&sum_d))
 }
 
 fn jaccard(left: &[String], right: &[String]) -> Rat {
     let a: HashSet<&String> = left.iter().collect();
     let b: HashSet<&String> = right.iter().collect();
     if a.is_empty() && b.is_empty() {
-        return Rat { n: 1, d: 1 };
+        return Rat { n: BigUint::from_u64(1), d: BigUint::from_u64(1) };
     }
-    let inter = a.intersection(&b).count() as i128;
-    let union = a.len() as i128 + b.len() as i128 - inter;
-    if union == 0 { Rat { n: 0, d: 1 } } else { Rat { n: inter, d: union } }
+    let inter = a.intersection(&b).count();
+    let union = a.len() + b.len() - inter;
+    if union == 0 {
+        Rat { n: BigUint::zero(), d: BigUint::from_u64(1) }
+    } else {
+        Rat { n: BigUint::from_usize(inter), d: BigUint::from_usize(union) }
+    }
 }
 
-fn reduce(mut n: i128, mut d: i128) -> Rat {
-    if d < 0 {
-        n = -n;
-        d = -d;
+fn reduce(n: BigUint, d: BigUint) -> Rat {
+    let divisor = gcd(n.clone(), d.clone());
+    Rat {
+        n: n.div_rem(&divisor).0,
+        d: d.div_rem(&divisor).0,
     }
-    let divisor = gcd(n, d);
-    Rat { n: n / divisor, d: d / divisor }
 }
 
-fn gcd(mut a: i128, mut b: i128) -> i128 {
-    a = a.abs();
-    b = b.abs();
-    while b != 0 {
-        let next = a % b;
+fn gcd(mut a: BigUint, mut b: BigUint) -> BigUint {
+    while !b.is_zero() {
+        let (_, next) = a.div_rem(&b);
         a = b;
         b = next;
     }
-    if a == 0 { 1 } else { a }
+    if a.is_zero() { BigUint::from_u64(1) } else { a }
 }
 
-fn compare_rat(left: Rat, right: Rat) -> std::cmp::Ordering {
-    (left.n * right.d).cmp(&(right.n * left.d))
+fn compare_rat(left: &Rat, right: &Rat) -> std::cmp::Ordering {
+    left.n.mul(&right.d).cmp(&right.n.mul(&left.d))
 }
 
 fn ascii_tokens(text: &str) -> Vec<String> {
