@@ -270,6 +270,47 @@ test('setup help names the caller and auto-rebuild flags', () => {
   assert.doesNotMatch(result.stdout, /Does not run knolo-box init/);
 });
 
+test(
+  'a knolo-box .cmd shim receives paths with spaces as single arguments',
+  {
+    skip: process.platform !== 'win32' && 'cmd.exe shims only run on Windows',
+  },
+  async () => {
+    const { spawnBox } = await import('../bin/setup.mjs');
+    const root = tempDir();
+    try {
+      // npm puts global shims under %APPDATA%\npm, so a user name with a
+      // space puts one in the shim path as well as in every config path.
+      const home = path.join(root, 'John Doe');
+      const binDir = path.join(home, 'npm');
+      mkdirSync(binDir, { recursive: true });
+      const log = path.join(root, 'argv.log');
+      writeFileSync(
+        path.join(binDir, 'box.cjs'),
+        "require('fs').writeFileSync(process.env.KNOLO_BOX_LOG, JSON.stringify(process.argv.slice(2)));\n"
+      );
+      const shim = path.join(binDir, 'knolo-box.cmd');
+      writeFileSync(shim, `@"${process.execPath}" "%~dp0box.cjs" %*\r\n`);
+      const args = [
+        'init',
+        '--config',
+        path.join(home, '.knolo', 'box', 'box.config.json'),
+        '--root',
+        path.join(home, '.grok'),
+        '--agent',
+        'grok',
+      ];
+      const status = await spawnBox(shim, args, {
+        env: { ...process.env, KNOLO_BOX_LOG: log },
+      });
+      assert.equal(status, 0);
+      assert.deepEqual(JSON.parse(readFileSync(log, 'utf8')), args);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
 test('setup writes agent, auto-rebuild, and hub skills from a skill folder', () => {
   ensureBoxBuilt();
   const root = tempDir();
