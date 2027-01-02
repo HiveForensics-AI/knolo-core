@@ -444,6 +444,7 @@ V5 remains the portable image and verification layer. V6 adds KAR on that layer.
 - [Rust kernel](packages/core-rust/README.md)
 - [Conformance fixtures](conformance/README.md)
 - [Examples](examples/langchain-basic/README.md)
+- [LangGraph verified retriever example](examples/langgraph/README.md)
 - [Architecture and design materials](docs/README.md)
 
 ## Repository layout
