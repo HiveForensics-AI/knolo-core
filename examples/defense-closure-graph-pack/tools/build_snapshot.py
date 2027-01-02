@@ -130,18 +130,31 @@ def parse_d3fend_bindings(payload):
     return out
 
 
+def normalize_control_id(raw_id):
+    """OSCAL writes ac-2 / ac-2.1; CTID writes AC-02. Canonical form is
+    the CTID spelling (upper-case family, zero-padded control number) so
+    catalog names join onto mapped controls instead of missing."""
+    parts = raw_id.strip().upper().split(".")
+    head = parts[0]
+    if "-" in head:
+        family, number = head.rsplit("-", 1)
+        if number.isdigit():
+            head = f"{family}-{int(number):02d}"
+    return ".".join([head, *parts[1:]])
+
+
 def parse_nist_catalog(raw):
     catalog = json.loads(raw)["catalog"]
     controls = {}
 
     def walk(group, family):
         for ctl in group.get("controls", []):
-            controls[ctl["id"].upper()] = {
+            controls[normalize_control_id(ctl["id"])] = {
                 "name": ctl.get("title", ""),
                 "family": family,
             }
             for enh in ctl.get("controls", []):
-                controls[enh["id"].upper()] = {
+                controls[normalize_control_id(enh["id"])] = {
                     "name": enh.get("title", ""),
                     "family": family,
                 }
@@ -235,7 +248,7 @@ def main():
             non_mappable.append(m["attack_object_id"])
             tech(m["attack_object_id"], m.get("attack_object_name", ""))
             continue
-        cid = m["capability_id"].upper()
+        cid = normalize_control_id(m["capability_id"])
         t = tech(m["attack_object_id"], m.get("attack_object_name", ""))
         t["nistControls"].add(cid)
         if m.get("mapping_type"):
@@ -314,9 +327,9 @@ def main():
         "sources": source_meta,
         "stats": {
             "techniques": len(techniques),
-            "kevMappings": len(kev_maps),
+            "kevMappings": sum(len(tids) for tids in kev_cve_techniques.values()),
             "kevCvesMapped": len(kev_cve_techniques),
-            "nistMappings": len(nist_maps),
+            "nistMappings": sum(len(tids) for tids in control_techniques.values()),
             "nistControlsMapped": len(control_techniques),
             "nistCatalogControls": len(nist_catalog),
             "countermeasures": len(countermeasures),
@@ -373,7 +386,17 @@ def main():
         "privacy": "No personal data. Framework IDs/names/relations only; "
                    "CIS Controls excluded (CC BY-NC-ND 4.0).",
     }
-    with open(os.path.join(args.out_dir, "manifest.json"), "w") as f:
+    manifest_path = os.path.join(args.out_dir, "manifest.json")
+    if os.path.exists(manifest_path):
+        try:
+            previous = json.load(open(manifest_path))
+        except Exception:
+            previous = {}
+        # The GPU entity-linkage table is pinned separately; regenerating
+        # the snapshot must not silently drop its pin.
+        if previous.get("entityLinkage"):
+            manifest["entityLinkage"] = previous["entityLinkage"]
+    with open(manifest_path, "w") as f:
         json.dump(manifest, f, indent=2)
     print(json.dumps(snapshot["stats"], indent=2))
     print(f"snapshot {len(blob)} bytes sha256={manifest['snapshotSha256']}")

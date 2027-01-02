@@ -3,11 +3,11 @@
 A receipt-verifiable Knowledge Pack that closes the loop for an agent:
 known-exploited CVE → MITRE ATT&CK exploitation technique → MITRE D3FEND
 countermeasures → NIST SP 800-53 Rev.5 controls, with computed defense/
-control gaps and a MITRE ATLAS AI-threat module. Snapshot 2026-12-29;
+control gaps and a MITRE ATLAS AI-threat module. Snapshot regenerated 2027-01-02 from the same pinned sources;
 every source version and SHA-256 is pinned in `data/manifest.json`.
 
-Corpus: 1,183 official CTID mappings from 419 known-exploited CVEs
-(CISA KEV) to ATT&CK techniques; 5,410 CTID mappings from 109 NIST
+Corpus: 1,177 unique official CTID mappings from 419 known-exploited CVEs
+(CISA KEV) to ATT&CK techniques; 5,264 unique CTID mappings from 109 NIST
 SP 800-53 Rev.5 controls to ATT&CK; 5,042 D3FEND countermeasure links
 (151 countermeasures) inferred through shared digital artifacts over
 608 techniques; ATLAS 2026.12 (17 tactics, 240 techniques/sub-techniques,
@@ -26,12 +26,12 @@ observed behavior. CIS Controls are deliberately excluded
 
 Pins (filled from the lab build):
 
-- `verification/skills.v5` SHA-256: `5e43a6ee98d2f85add192a6e0e13d8ed85336d521a8ee8286c207acf1e574688`
-- `stateRoot`: `sha256-7a710113c176af71d77498023f6d74fabb70a7210fefaf9a676b706b2ba41930`
+- `verification/skills.v5` SHA-256: `6d3199db36f8e26e19727a9c91415d716ab01e4fa0315f84fcf2fbe92ff7cd99`
+- `stateRoot`: `sha256-51298afe028c888f974ee67fb360bef75865566e6381d98f7b683102c91c9b9f`
 - Snapshot JSON SHA-256:
-  `010b5115c7e8caec2e490cd41cac4dd93b1d5ef638ce2de04c788473b1a4c0b7`
+  `52a633fafa5979893004e45cf17f5b3cba8b119ef34f8b104a42f324c4be59d5`
   (build refuses hash/count drift, fail-closed)
-- Export: `663 chunks, 1,120,059 bytes`, `skipped: []`, Apache-2.0, no
+- Export: `665 chunks, 1,236,262 bytes`, `skipped: []`, Apache-2.0, no
   `--allow-private`.
 
 ## Rebuild and verify

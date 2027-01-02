@@ -110,6 +110,34 @@ assert.ok(
   'no credential pattern in snapshot'
 );
 
+// Mapping counts are unique edges, not source rows: the CTID files carry
+// duplicate rows (and, for NIST, non_mappable records that are not
+// mappings at all), so row counts overstate the graph.
+assert.equal(
+  snapshot.stats.kevMappings,
+  Object.values(snapshot.kevCveTechniques).reduce(
+    (sum, tids) => sum + new Set(tids).size,
+    0
+  ),
+  'kevMappings counts unique CVE->technique edges'
+);
+assert.equal(
+  snapshot.stats.nistMappings,
+  Object.values(snapshot.controls).reduce(
+    (sum, control) => sum + new Set(control.techniques).size,
+    0
+  ),
+  'nistMappings counts unique control->technique edges'
+);
+assert.equal(snapshot.stats.kevMappings, manifest.stats.kevMappings);
+assert.equal(snapshot.stats.nistMappings, manifest.stats.nistMappings);
+// Every mapped control resolves to its OSCAL catalog name and family
+// (AC-02 in CTID is ac-2 in OSCAL; the join must normalize zero-padding).
+for (const [id, control] of Object.entries(snapshot.controls)) {
+  assert.ok(control.name, `${id} carries its catalog name`);
+  assert.ok(control.family, `${id} carries its catalog family`);
+}
+
 assert.equal(byteSha256, pins.scopes.skills.sha256, 'skills.v5 sha256 pin');
 assert.match(stateRoot, /^sha256-[a-f0-9]{64}$/);
 assert.ok(
@@ -117,6 +145,19 @@ assert.ok(
   'README documents the current image sha256'
 );
 assert.ok(readme.includes(stateRoot), 'README documents the current stateRoot');
+
+// ATLAS case studies are cited in the overview, so every case-study ID
+// must actually be present in the packed image.
+const coreUrl = new URL('../../packages/core/dist/index.js', import.meta.url);
+const core = await import(coreUrl);
+const image = core.mountKnowledgeImageV5(bytes);
+const imageText = image.objects
+  .filter((object) => object.kind === 'chunk')
+  .map((object) => Buffer.from(object.bytes).toString('utf8'))
+  .join('\n');
+for (const id of Object.keys(snapshot.atlas['case-studies'] ?? {})) {
+  assert.ok(imageText.includes(id), `ATLAS case study ${id} is in the image`);
+}
 assert.ok(
   existsSync(mcpBin),
   'build @knolo/mcp before running this verification'

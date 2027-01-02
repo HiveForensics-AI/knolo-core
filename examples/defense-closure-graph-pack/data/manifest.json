@@ -1,12 +1,12 @@
 {
-  "snapshotDate": "2026-12-29",
-  "snapshotSha256": "010b5115c7e8caec2e490cd41cac4dd93b1d5ef638ce2de04c788473b1a4c0b7",
-  "snapshotBytes": 397026,
+  "snapshotDate": "2027-01-02",
+  "snapshotSha256": "52a633fafa5979893004e45cf17f5b3cba8b119ef34f8b104a42f324c4be59d5",
+  "snapshotBytes": 399749,
   "stats": {
     "techniques": 608,
-    "kevMappings": 1183,
+    "kevMappings": 1177,
     "kevCvesMapped": 419,
-    "nistMappings": 5410,
+    "nistMappings": 5264,
     "nistControlsMapped": 109,
     "nistCatalogControls": 1196,
     "countermeasures": 151,

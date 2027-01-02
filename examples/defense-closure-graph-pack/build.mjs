@@ -216,6 +216,9 @@ const atlasRows = [
   ...Object.entries(atlas.mitigations ?? {}).map(
     ([id, name]) => `- ${id} mitigation — ${name}`
   ),
+  ...Object.entries(atlas['case-studies'] ?? {}).map(
+    ([id, name]) => `- ${id} case study — ${name}`
+  ),
 ];
 writeChunked(
   'atlas-ai-threats',
