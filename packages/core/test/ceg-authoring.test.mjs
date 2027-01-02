@@ -96,6 +96,44 @@ test('yaml and json compile to the same frozen sidecar', () => {
   assert.equal(result.certificate.evidenceIds.length, 1);
 });
 
+test('a YAML list may start at the indent of its key', () => {
+  const parsed = parseCegSource(yaml);
+  assert.equal(parsed.ok, true, JSON.stringify(parsed.diagnostics));
+  // The style that PyYAML, Go yaml and kubectl write.
+  const flush = `format: ceg-source-1
+concepts:
+  contract:
+    label: Enterprise contract
+  cancel:
+    label: Cancellation
+evidence:
+  clause:
+    source: contract.md
+    namespace: legal
+relations:
+- from: contract
+  type: prohibits
+  to: cancel
+bindings:
+- concept: cancel
+  evidence: clause
+  requirements:
+  - cancel-barred
+  authority: 80
+  validFrom: 2026-01-01
+requirements:
+- cancel-barred
+`;
+  const unindented = parseCegSource(flush);
+  assert.equal(unindented.ok, true, JSON.stringify(unindented.diagnostics));
+  assert.equal(JSON.stringify(unindented.source), JSON.stringify(parsed.source));
+
+  // A list after a finished value still has no key.
+  const stray = parseCegSource('format: ceg-source-1\n- cancel-barred\n');
+  assert.equal(stray.ok, false);
+  assert.equal(stray.diagnostics[0].code, 'CEG_PARSE');
+});
+
 test('builder call order does not change the compiled graph', () => {
   const image = imageFrom(baseDocuments);
   const left = createCegSource()

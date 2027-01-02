@@ -130,7 +130,7 @@ function parseMap(
     }
     if (split.rest === undefined) {
       const next = lines[cursor + 1];
-      if (!next || next.indent <= indent) {
+      if (!next || !isKeyValueLine(next, indent)) {
         map[split.key] = null;
         cursor += 1;
         continue;
@@ -210,7 +210,7 @@ function parseSequence(
         }
         if (field.rest === undefined) {
           const next = lines[cursor + 1];
-          if (!next || next.indent <= follow.indent) {
+          if (!next || !isKeyValueLine(next, follow.indent)) {
             item[field.key] = null;
             cursor += 1;
             continue;
@@ -230,6 +230,15 @@ function parseSequence(
     cursor += 1;
   }
   return { value: items, index: cursor };
+}
+
+function isListLine(line: Line): boolean {
+  return line.text === '-' || line.text.startsWith('- ');
+}
+
+/** The value of a key is indented under it. A list may also start at the indent of its key. */
+function isKeyValueLine(line: Line, keyIndent: number): boolean {
+  return line.indent > keyIndent || (line.indent === keyIndent && isListLine(line));
 }
 
 function splitKey(text: string, line: number): { key: string; rest: string | undefined } {
