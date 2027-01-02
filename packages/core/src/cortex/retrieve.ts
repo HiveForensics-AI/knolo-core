@@ -4,6 +4,7 @@ import { queryKnowledgeImageV5 } from '../knowledge_query_v5.js';
 import { mountPackFromBuffer, type Pack } from '../pack.runtime.js';
 import { packDigest, queryWithReceipt, type QueryReceipt } from '../receipt.js';
 import { normalize } from '../tokenize.js';
+import { bareWord } from '../utils/question_topic.js';
 import { sha256Hex } from '../utils/sha256.js';
 import { getTextDecoder, getTextEncoder } from '../utils/utf8.js';
 import { CortexError } from './errors.js';
@@ -57,6 +58,16 @@ export function normalizeCortexQuery(query: string): string {
     throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query must be a string.', 'query');
   }
   return normalize(query).replace(/\s+/gu, ' ').trim();
+}
+
+/**
+ * The query a retrieval round runs and records. V5 EQL matches every
+ * whitespace-separated term as a literal substring, so "refund?" would find
+ * only text with that question mark. A V4 pack gets the query unchanged.
+ */
+export function cortexRoundQuery(mounted: CortexMounted, query: string): string {
+  if (!mounted?.v5) return query;
+  return query.split(/\s+/u).map(bareWord).filter(Boolean).join(' ');
 }
 
 export function roundScore(score: number): number {
