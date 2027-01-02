@@ -215,6 +215,99 @@ test('Python package exports keep their names and source range', async () => {
   assert.match(structure.text, /def helper/u);
 });
 
+test('Python annotated exports survive outline, query and expansion', async () => {
+  const root = await mkdirTemp();
+  const file = '__init__.py';
+  const lines = [
+    'from .events import Listener, subscribe',
+    '__all__: list[str] = [',
+    '    "Listener",  # public entry point',
+    '    "subscribe",',
+    ']',
+  ];
+  await writeFile(path.join(root, file), lines.join('\r\n'));
+  await code.buildCodeImage(root);
+  const outline = await code.codeImageStructure(file, root);
+  assert.equal(outline.ok, true);
+  assert.equal(
+    outline.chunks[0].text.trim(),
+    'file __init__.py\n__all__ = ["Listener", "subscribe"]'
+  );
+  const result = await code.codeImageQuery({
+    root,
+    query: 'subscribe',
+    type: 'export',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  const chunkId = 'chunk/__init__.py#L2-L5/export/exports';
+  assert.deepEqual(
+    result.chunks.map((c) => c.id),
+    [chunkId]
+  );
+  const expanded = await code.codeImageExpand({ root, chunkId });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, lines.slice(1).join('\n'));
+});
+
+test('Python export lists distinguish empty literals from computed values', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    '__all__ = []',
+    '__all__: typing.List[str] = []',
+    '__all__ = ()',
+    '__all__: tuple[str, ...] = ("Client",)',
+    '__all__: Final[list[str]] = ["start"]',
+    '__all__: typing.Final[Tuple[str, ...]] = ("stop",)',
+    '__all__: list [str | bytes] = ["read"]',
+    '__all__: list[str] = ["ignored"] + extra',
+    '__all__: list[str]  # example = ["ignored"]',
+    '__all__: list[str] = [item for item in items]',
+    '__all__ += ["ignored"]',
+    '__all__extra = ["ignored"]',
+    '__all__: list[str]] = ["ignored"]',
+    '__all__: Final[list[str] = ["ignored"]',
+  ];
+  await writeFile(path.join(dir, 'exports.py'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind === 'export').map((c) => c.signature),
+    [
+      '__all__ = []',
+      '__all__ = []',
+      '__all__ = ()',
+      '__all__ = ("Client",)',
+      '__all__ = ["start"]',
+      '__all__ = ("stop",)',
+      '__all__ = ["read"]',
+    ]
+  );
+});
+
+test('Python export tuples can omit parentheses but still need a comma', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    '__all__ = "to_thread",  # singleton',
+    "__all__ = 'run', 'stop'",
+    '__all__ = "just_a_string"',
+    '__all__ = "first", other',
+    '__all__ = "first", *others',
+    '__all__ = "first", "second" + suffix',
+  ];
+  await writeFile(path.join(dir, 'tasks.py'), lines.join('\n'));
+  const exports = (await code.scanWorkspace(dir)).filter(
+    (c) => c.kind === 'export'
+  );
+  assert.deepEqual(
+    exports.map((c) => c.text),
+    lines.slice(0, 2)
+  );
+  assert.deepEqual(
+    exports.map((c) => c.signature),
+    ['__all__ = "to_thread",', "__all__ = 'run', 'stop'"]
+  );
+});
+
 test('Python export tuples distinguish a singleton from a string', async () => {
   const dir = await mkdirTemp();
   await writeFile(path.join(dir, 'single.py'), '__all__ = ("Client",)\n');

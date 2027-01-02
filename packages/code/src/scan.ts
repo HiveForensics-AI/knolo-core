@@ -457,6 +457,19 @@ function trackPythonLine(
   state.quote = quote.length === 3 ? quote : '';
 }
 
+// Accept single-line types such as Final[tuple[str, ...]]. Do not read an
+// equals sign inside a comment, a call or an unfinished type as an assignment.
+function isExportAnnotation(text: string): boolean {
+  if (!/^:[ \t]*[A-Za-z_][\w. \t|,\[\]]*$/u.test(text)) return false;
+  let depth = 0;
+  for (const ch of text) {
+    if (ch === '[') depth += 1;
+    if (ch === ']') depth -= 1;
+    if (depth < 0 || (depth === 0 && ch === ',')) return false;
+  }
+  return depth === 0;
+}
+
 // Only accept literal module-level lists and tuples of quoted identifiers.
 // Keep the source for expansion, but omit comments from the outline.
 function pythonExports(
@@ -464,28 +477,32 @@ function pythonExports(
   lines: string[],
   index: number
 ): CodeChunk | undefined {
-  const match = /^__all__[ \t]*=[ \t]*(\[|\()/u.exec(lines[index] ?? '');
+  const match = /^__all__([^=]*)=[ \t]*(\[|\(|(?=['"]))/u.exec(
+    lines[index] ?? ''
+  );
   if (!match) return;
-  const open = match[1];
-  const close = open === '[' ? ']' : ')';
+  const annotation = match[1].trim();
+  if (annotation && !isExportAnnotation(annotation)) return;
+  // For an unparenthesized tuple the match stops before the first quote.
+  const open = match[2];
+  const close = open === '[' ? ']' : open === '(' ? ')' : '';
   const parts: string[] = [];
   for (let i = index; i < lines.length; i += 1) {
     const line = (lines[i] ?? '').slice(i === index ? match[0].length : 0);
     const part = line.split('#', 1)[0]?.trim() ?? '';
-    const done = part.endsWith(close);
-    const value = done ? part.slice(0, -1) : part;
+    const done = !open || part.endsWith(close);
+    const value = open && done ? part.slice(0, -1) : part;
     if (/[^ \t\w,'"]/u.test(value)) return;
     parts.push(value);
     if (!done) continue;
-    const names = parts
-      .join(' ')
-      .split(',')
-      .map((name) => name.trim());
-    if (open === '(' && names.length === 1) return;
+    const items = parts.join(' ').trim();
+    const names = items ? items.split(',').map((name) => name.trim()) : [];
+    // The comma makes a single name a tuple, with or without parentheses.
+    if (open !== '[' && items && !items.includes(',')) return;
     if (names.at(-1) === '') names.pop();
     const literal = /^(['"])[A-Za-z_]\w*\1$/u;
-    if (!names.length || !names.every((name) => literal.test(name))) return;
-    const comma = open === '(' && names.length === 1 ? ',' : '';
+    if (!names.every((name) => literal.test(name))) return;
+    const comma = open !== '[' && names.length === 1 ? ',' : '';
     return {
       id: chunkId(filePath, index + 1, i + 1, 'export', 'exports'),
       path: filePath,

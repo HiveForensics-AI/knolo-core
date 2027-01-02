@@ -30,6 +30,13 @@ Each tool returns compact JSON: chunk text, path, line range, kind, id, `tokenEs
 | `code_image_query`     | Up to `topK` chunks, default 5, with a `receipt-v1`        |
 | `code_image_expand`    | One chunk, or a UTF-8 byte range inside it                 |
 
+For Python packages, `code_image_structure` shows `__all__: list[str] = ["Client"]`
+as `__all__ = ["Client"]`. Single-line annotations can include nested types
+such as `Final[list[str]]`. Use `code_image_expand` to read the annotation and
+comments. The outline also shows explicit empty lists and tuples, and one-line
+tuples without parentheses such as `__all__ = "run",`. A string without the
+comma is not a tuple.
+
 `code_image_query` calls `queryWithReceipt` with query expansion off, graph expansion off, and semantic off, then `verifyReceipt`. Structure and expand receipts are `code-image-block-v1`: `packDigest` plus the block source digest. A pin mismatch or a failed receipt returns `ok: false` and no chunk text.
 
 The pin stores the file SHA-256 and `packDigest`. V4 packs have no `stateRoot`.
