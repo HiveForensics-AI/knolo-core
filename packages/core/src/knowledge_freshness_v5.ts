@@ -469,9 +469,18 @@ function entriesFromV5Object(
   if (text !== undefined) {
     const trimmed = text.trimStart();
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      let parsed: unknown;
       try {
-        const parsed = JSON.parse(trimmed) as unknown;
-        const claims = extractClaimArrayFromJson(parsed);
+        parsed = JSON.parse(trimmed);
+      } catch {
+        // A document beginning with a bracket can still be ordinary text.
+      }
+      if (parsed !== undefined) {
+        const claims = extractClaimArrayFromJson(
+          parsed,
+          object.kind,
+          pathMeta ?? object.id
+        );
         if (claims !== null) {
           const parentMeta = isPlainObject(parsed)
             ? mergeExtracted(fromMeta, extractFromRecord(parsed))
@@ -512,8 +521,6 @@ function entriesFromV5Object(
             },
           ];
         }
-      } catch {
-        // Fall through to plain-text / frontmatter / citation-header parsing.
       }
     }
   }
@@ -536,24 +543,26 @@ function entriesFromV5Object(
 }
 
 function extractClaimArrayFromJson(
-  parsed: unknown
+  parsed: unknown,
+  kind: KnowledgeObjectV1['kind'],
+  label: string
 ): Record<string, unknown>[] | null {
-  if (Array.isArray(parsed)) {
-    const rows = parsed.filter((item): item is Record<string, unknown> =>
-      isPlainObject(item)
-    );
-    return rows.length > 0 ? rows : null;
+  const wrapped = isPlainObject(parsed);
+  const rows = wrapped ? ownField(parsed, 'claims') : parsed;
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+
+  // A bare array in a source or chunk can be ordinary document data.
+  if (!wrapped && kind !== 'claims') {
+    const objects = rows.filter(isPlainObject);
+    return objects.length > 0 ? objects : null;
   }
-  if (isPlainObject(parsed)) {
-    const list = ownField(parsed, 'claims');
-    if (Array.isArray(list)) {
-      const rows = list.filter((item): item is Record<string, unknown> =>
-        isPlainObject(item)
-      );
-      return rows.length > 0 ? rows : null;
+
+  return rows.map((row, index) => {
+    if (!isPlainObject(row)) {
+      throw new Error(`Claim entry ${index} in ${label} must be an object.`);
     }
-  }
-  return null;
+    return row;
+  });
 }
 
 function evaluateEntry(

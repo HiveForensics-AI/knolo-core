@@ -164,6 +164,62 @@ test('policy flags control missing review_by, expiring-soon, owner, and source s
   assert.equal(strict.summary.errors, 2);
 });
 
+test('packed claim lists reject invalid rows at their original index', () => {
+  const valid = { id: 'base', review_by: '2027-03-01' };
+  for (const [kind, payload, index] of [
+    ['claims', [null, valid], 0],
+    ['claims', [valid, 12], 1],
+    ['claims', { claims: [false] }, 0],
+    ['source', { claims: [valid, []] }, 1],
+    ['chunk', { claims: [valid, valid, null] }, 2],
+  ]) {
+    const image = createKnowledgeImageV5({
+      actor: 'editor',
+      objects: [
+        {
+          kind,
+          bytes: encoder.encode(JSON.stringify(payload)),
+          meta: { path: 'prices.json' },
+        },
+      ],
+    });
+    assert.throws(
+      () => checkKnowledgeImageFreshnessV5(image.bytes, { asOf: '2026-12-20' }),
+      { message: `Claim entry ${index} in prices.json must be an object.` }
+    );
+  }
+});
+
+test('a malformed claim without a source path identifies its packed object', () => {
+  const image = createKnowledgeImageV5({
+    actor: 'editor',
+    objects: [
+      { kind: 'claims', bytes: encoder.encode('[{}, null]'), meta: {} },
+    ],
+  });
+  assert.throws(
+    () => checkKnowledgeImageFreshnessV5(image.bytes, { asOf: '2026-12-20' }),
+    { message: `Claim entry 1 in ${image.objects[0].id} must be an object.` }
+  );
+});
+
+test('plain source arrays and bracketed prose still use file metadata', () => {
+  const meta = { owner: 'sales', source: 'catalog', review_by: '2027-03-01' };
+  const image = createKnowledgeImageV5({
+    actor: 'editor',
+    objects: [
+      { kind: 'source', bytes: encoder.encode('["USD", "EUR"]'), meta },
+      { kind: 'chunk', bytes: encoder.encode('[draft] Spring prices'), meta },
+    ],
+  });
+  const receipt = checkKnowledgeImageFreshnessV5(image.bytes, {
+    asOf: '2026-12-20',
+    requireReviewBy: true,
+  });
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.summary.checked, 2);
+});
+
 test('checkKnowledgeImageFreshnessV5 binds pack pin and verifies via image replay', () => {
   const image = createKnowledgeImageV5({
     actor: 'knolo-box',
