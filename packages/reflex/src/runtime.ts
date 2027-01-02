@@ -322,13 +322,23 @@ export function selectReflexContextV1(
 ): ReflexSelectionResult {
   if (typeof query !== 'string' || !query.trim())
     throw new Error('Reflex query is required.');
-  const result = queryWithPlan(session.lexicalPack, query, {
-    topK: session.config.topK,
-    namespace: session.config.namespace,
-    queryExpansion: { enabled: false },
-    graph: { expand: false },
-  });
-  const candidateProjectionIds = result.hits
+  // Apply scope as a retrieval constraint rather than discarding the top hits
+  // afterwards: an inapplicable projection must not consume a topK slot.
+  const applicableProjectionIds = [...session.projections]
+    .filter(([, projection]) => isApplicable(session, projection.atomId))
+    .map(([id]) => id);
+  // An empty source filter means unrestricted retrieval in @knolo/core.
+  const hits =
+    applicableProjectionIds.length === 0
+      ? []
+      : queryWithPlan(session.lexicalPack, query, {
+          topK: session.config.topK,
+          namespace: session.config.namespace,
+          source: applicableProjectionIds,
+          queryExpansion: { enabled: false },
+          graph: { expand: false },
+        }).hits;
+  const candidateProjectionIds = hits
     .map((hit) => hit.source)
     .filter(
       (id): id is string =>
