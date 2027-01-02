@@ -40,8 +40,10 @@ remain host responsibilities. Optional key IDs are included in canonical
 envelope payloads for rotation parity.
 
 Required VQF-1 object and event segments are decoded with the same logical
-payload, identity, segment-root, and state-root checks as TypeScript. Native VQF
-encoding, lexical postings, and the optional query-index codec remain outside
+payload, identity, segment-root, and state-root checks as TypeScript. A body that
+is not the canonical KIP-0027 encoding of its payload is rejected, so one state
+root cannot be served by several compressed files. Native VQF encoding, lexical
+postings, and the optional query-index codec remain outside
 the portable Rust writer contract.
 
 Native inspection consumers can use `inspect_knowledge_runtime_v5` and

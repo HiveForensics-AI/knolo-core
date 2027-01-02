@@ -91,8 +91,9 @@ other query results. Policy, authority, receipts, synchronization, and writes
 remain host/runtime responsibilities.
 
 The reader accepts the shared compressed object and event fixtures under
-`conformance/vqf1/` and verifies their logical segment digests and roots. Python
-does not emit VQF bytes; TypeScript remains the canonical encoder.
+`conformance/vqf1/` and verifies their logical segment digests and roots. It
+rejects a compressed body that is not the canonical KIP-0027 encoding of its
+payload. Python does not emit VQF bytes; TypeScript remains the canonical encoder.
 
 ## Release Readiness
 
