@@ -19,6 +19,7 @@ import { expandQueryWithGraph } from "./graph/query_expand.js";
 import type { RetrievalEvidence, SemanticSidecar } from "./semantic/types.js";
 import { rerankCandidates } from "./semantic/rerank.js";
 import { parseSidecar } from "./semantic/sidecar.js";
+import { chunkFieldedText, matchFieldedTerms, termPositions } from "./fielded_terms.js";
 import { createRetrievalPlan, type RetrievalPlan } from './retrieval_plan.js';
 import {
   createLegacyLexicalPostingsReader,
@@ -634,24 +635,18 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   // immediately below like every other candidate-producing stage.
   if (pack.chunks && normTokens.length > 0) {
     const queryTerms = new Set(normTokens);
-    for (const chunk of pack.chunks) {
-      const positionsByTerm = new Map<string, number[]>();
-      for (const { term, pos } of tokenize(chunk.fieldedText ?? chunk.text)) {
-        if (!queryTerms.has(term)) continue;
-        const positions = positionsByTerm.get(term);
-        if (positions) positions.push(pos);
-        else positionsByTerm.set(term, [pos]);
-      }
-      if (positionsByTerm.size === 0) continue;
+    for (const [index, matched] of matchFieldedTerms(pack.chunks, queryTerms, tokenize)) {
+      const chunk = pack.chunks[index];
       const entry: Candidate = candidates.get(chunk.id) ?? { tf: new Map(), pos: new Map() };
       // Field-only terms still count toward coverage. Insert any missing
       // postings in query order to preserve BM25 summation and receipt scores.
-      entry.fieldScore = positionsByTerm.size / queryTerms.size;
-      for (const term of queryTerms) {
-        const positions = positionsByTerm.get(term);
-        if (!positions) continue;
+      entry.fieldScore = matched.length / queryTerms.size;
+      let positionsByTerm: Map<string, number[]> | undefined;
+      for (const term of matched) {
         const tid = pack.lexicon.get(term);
-        if (tid === undefined) continue;
+        if (tid === undefined || (entry.tf.has(tid) && entry.pos.has(tid))) continue;
+        positionsByTerm ??= termPositions(chunkFieldedText(chunk), queryTerms, tokenize);
+        const positions = positionsByTerm.get(term) ?? [];
         if (!entry.tf.has(tid)) entry.tf.set(tid, positions.length);
         if (!entry.pos.has(tid)) entry.pos.set(tid, positions);
       }
