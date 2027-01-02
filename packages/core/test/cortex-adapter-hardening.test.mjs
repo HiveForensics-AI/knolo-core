@@ -5,6 +5,7 @@ import {
   askCortex,
   CortexError,
   createCortexSession,
+  verifyCortexAnswer,
 } from '../dist/cortex/index.js';
 
 async function makePack() {
@@ -267,4 +268,63 @@ test('validateSelection reads reason and rejected entries once', async () => {
   if (trace.rounds[0].rejected.length > 0) {
     assert.equal(rejectedIdReads, 1);
   }
+});
+
+test('a null list in a JSON model answer counts as left out', async () => {
+  const image = await makePack();
+  // The hooks parse what a language model wrote, as a host adapter does.
+  const ask = async (policy, selection, answer) => {
+    const session = await createCortexSession({
+      image,
+      policy,
+      model: {
+        selectEvidence: ({ hits }) =>
+          JSON.parse(
+            JSON.stringify({
+              selectedIds: [hits[0].id],
+              reason: 'best match',
+              ...selection,
+            })
+          ),
+        synthesizeAnswer: ({ evidence }) =>
+          JSON.parse(JSON.stringify(answer(evidence))),
+      },
+    });
+    const trace = await askCortex(session, {
+      question: 'valve pressure test',
+      mode: 'evidence_answer',
+    });
+    const verified = await verifyCortexAnswer({
+      image,
+      question: trace.question,
+      result: trace,
+    });
+    assert.equal(verified.ok, true);
+    return trace;
+  };
+  const cited = (lists) => (evidence) => ({
+    text: 'The alpha valve passed.',
+    citations: [{ evidenceId: evidence[0].id }],
+    ...lists,
+  });
+
+  const withNull = await ask(
+    {},
+    { rejected: null },
+    cited({ claims: null, gaps: null })
+  );
+  assert.equal(withNull.answer.text, 'The alpha valve passed.');
+  assert.deepEqual(withNull, await ask({}, {}, cited({})));
+
+  const uncited = (lists) => () => ({ text: 'No source needed.', ...lists });
+  assert.deepEqual(
+    await ask({ requireCitations: false }, {}, uncited({ citations: null })),
+    await ask({ requireCitations: false }, {}, uncited({}))
+  );
+
+  // A null list is still an empty one: it does not satisfy requireCitations.
+  await assert.rejects(
+    ask({}, {}, uncited({ citations: null })),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_MODEL_UNBOUND'
+  );
 });
