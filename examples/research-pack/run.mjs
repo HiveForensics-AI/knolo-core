@@ -27,6 +27,12 @@ function run(args, cwd) {
     cwd,
     encoding: 'utf8',
   });
+  if (result.error) {
+    throw new Error(`Failed to spawn knolo ${args[0]}: ${result.error.message}`);
+  }
+  if (result.signal) {
+    throw new Error(`knolo ${args[0]} terminated by signal ${result.signal}`);
+  }
   if ((result.status ?? 1) !== 0) {
     throw new Error(
       result.stderr || result.stdout || `knolo ${args[0]} failed`
