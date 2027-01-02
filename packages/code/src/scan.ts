@@ -424,19 +424,20 @@ function isFunctionLike(node: ts.Node): node is ts.FunctionLikeDeclaration {
 }
 
 // A line at column zero may still be a docstring example or an argument
-// inside a call. Ignore brackets inside comments and strings.
+// inside a call. Return whether the statement continues on the next line.
 function trackPythonLine(
   line: string,
-  state: { quote: string; depth: number }
-): void {
+  state: { quote: string; depth: number; multiple?: boolean }
+): boolean {
   let { quote } = state;
+  let continued = false;
   for (let i = 0; i < line.length; i += 1) {
     const ch = line[i];
     if (quote) {
       if (ch === '\\') {
         if (i + 1 === line.length) {
           state.quote = quote;
-          return;
+          return true;
         }
         i += 1;
       } else if (line.startsWith(quote, i)) {
@@ -445,6 +446,10 @@ function trackPythonLine(
       }
     } else if (ch === '#') {
       break;
+    } else if (ch === ';' && state.depth === 0) {
+      state.multiple = true;
+    } else if (ch === '\\' && i + 1 === line.length) {
+      continued = true;
     } else if (ch === '"' || ch === "'") {
       quote = line.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
       i += quote.length - 1;
@@ -455,6 +460,7 @@ function trackPythonLine(
     }
   }
   state.quote = quote.length === 3 ? quote : '';
+  return continued || state.depth > 0 || state.quote !== '';
 }
 
 // Accept single-line types such as Final[tuple[str, ...]]. Do not read an
@@ -519,11 +525,49 @@ function pythonExports(
   }
 }
 
+// Only explicit aliases have a recognizable header without resolving names.
+function pythonTypeAlias(
+  filePath: string,
+  lines: string[],
+  index: number
+): CodeChunk | undefined {
+  const line = lines[index];
+  const match =
+    /^type[ \t]+([A-Za-z_]\w*)(?:[ \t]*\[[^#]*?\])?[ \t]*=(?!=)/u.exec(line) ??
+    /^([A-Za-z_]\w*)[ \t]*:[ \t]*(?:(?:typing|typing_extensions)\.)?TypeAlias[ \t]*=(?!=)/u.exec(
+      line
+    );
+  if (!match || /^[ \t]*(?:#|$)/u.test(line.slice(match[0].length))) return;
+
+  const state = { quote: '', depth: 0, multiple: false };
+  for (let i = index; i < lines.length; i += 1) {
+    if (trackPythonLine(lines[i], state)) continue;
+    // A line range cannot cite just one of two statements on the same line.
+    if (state.multiple) return;
+    // The match already restricts the name to the heading alphabet.
+    const name = match[1].slice(0, 64);
+    return {
+      id: chunkId(filePath, index + 1, i + 1, 'export', name),
+      path: filePath,
+      start: index + 1,
+      end: i + 1,
+      kind: 'export',
+      name,
+      text: lines
+        .slice(index, i + 1)
+        .join('\n')
+        .trim(),
+      signature: match[0].slice(0, -1).trimEnd(),
+    };
+  }
+}
+
 function scanPython(filePath: string, text: string): CodeChunk[] {
   const lines = text.split(/\r?\n/u);
   const chunks: CodeChunk[] = [];
   const classIndents: number[] = [];
-  const hasExports = text.includes('__all__');
+  const hasAliases = text.includes('TypeAlias') || /^type[ \t]/mu.test(text);
+  const hasExports = text.includes('__all__') || hasAliases;
   const state = { quote: '', depth: 0 };
   let index = 0;
   while (index < lines.length) {
@@ -540,8 +584,10 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
       classIndents.pop();
     }
     if (hasExports) {
-      if (!state.quote && state.depth === 0 && line.startsWith('__all__')) {
-        const exports = pythonExports(filePath, lines, index);
+      if (!state.quote && state.depth === 0 && indent === 0) {
+        const exports =
+          pythonExports(filePath, lines, index) ??
+          (hasAliases ? pythonTypeAlias(filePath, lines, index) : undefined);
         if (exports) {
           chunks.push(exports);
           index = exports.end;

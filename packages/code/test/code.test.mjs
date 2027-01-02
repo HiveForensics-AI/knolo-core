@@ -425,6 +425,75 @@ test('python files indented with tabs keep their bodies', async () => {
   assert.equal(outer.text.includes('outer_value'), true);
 });
 
+test('Python type aliases keep short outlines and expand the full declaration', async () => {
+  const root = await mkdirTemp();
+  const lines = [
+    'from typing import Literal, TypeAlias',
+    'type Parcel[T] = tuple[T, int]',
+    'DeliveryWindow: TypeAlias = (',
+    '    tuple[int, int]  # start; end',
+    '    | Literal["after; ] hours"]',
+    ')',
+    'def ship():',
+    '    return 1',
+  ];
+  await writeFile(path.join(root, 'windows.py'), lines.join('\r\n'));
+  const pin = await code.buildCodeImage(root);
+  const outline = await code.codeImageStructure('Parcel', root);
+  assert.equal(outline.ok, true);
+  assert.match(
+    outline.chunks[0].text,
+    /type Parcel\[T\]\nDeliveryWindow: TypeAlias/u
+  );
+  assert.doesNotMatch(outline.chunks[0].text, /tuple|start and end|after/u);
+  const found = await code.codeImageQuery({
+    root,
+    query: 'DeliveryWindow',
+    type: 'export',
+  });
+  assert.equal(found.ok, true);
+  assert.equal(found.receipt.verified, true);
+  const [hit] = found.chunks;
+  assert.equal(hit.id, 'chunk/windows.py#L3-L6/export/DeliveryWindow');
+  const expanded = await code.codeImageExpand({ root, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+  assert.equal(expanded.chunks[0].text, lines.slice(2, 6).join('\n'));
+});
+
+test('Python type aliases require an explicit module-level declaration', async () => {
+  const root = await mkdirTemp();
+  const lines = [
+    '"""',
+    'type Example = str',
+    'ExampleTwo: TypeAlias = bool',
+    '"""',
+    'import typing, typing_extensions',
+    'type = int',
+    'Response = list[str]',
+    'value: int = 1',
+    'class Holder:',
+    '    Local: TypeAlias = bytes',
+    'type First = int; type Second = str',
+    'Mixed: TypeAlias = int; unrelated = 1',
+    'type Sizes = tuple[int, ...] \\',
+    '    | None',
+    '_Keys: typing.TypeAlias = list[str]',
+    'Choice: typing_extensions.TypeAlias = int | str',
+    'type Group[T: tuple[int, str]] = list[T]',
+    '__all__ = ["Choice"]',
+  ];
+  await writeFile(path.join(root, 'scope.py'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(root);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind === 'export').map((c) => c.name),
+    ['Sizes', '_Keys', 'Choice', 'Group', 'exports']
+  );
+  const sizes = chunks.find((c) => c.name === 'Sizes');
+  assert.deepEqual([sizes.start, sizes.end], [13, 14]);
+  assert.equal(sizes.text, lines.slice(12, 14).join('\n'));
+});
+
 test('python class scope survives blank lines', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
