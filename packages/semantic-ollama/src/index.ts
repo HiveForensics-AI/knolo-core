@@ -5,7 +5,7 @@ export type OllamaProviderOptions = {
   modelId?: string;
   timeoutMs?: number;
   batchSize?: number;
-  /** Expected vector size. When omitted, the first response fixes the batch dimension. */
+  /** Expected vector size. When omitted, the first successful non-empty call fixes it for this provider. */
   dimensions?: number;
   /** Select the current API, the deprecated API, or automatic compatibility fallback. */
   api?: 'embed' | 'embeddings' | 'auto';
@@ -19,6 +19,7 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   readonly dimensions?: number;
   readonly api: 'embed' | 'embeddings' | 'auto';
   private legacyApiUnavailable = false;
+  private inferredDimension?: number;
 
   constructor(opts: OllamaProviderOptions = {}) {
     this.modelId = opts.modelId ?? 'qwen3-embedding:4b';
@@ -55,7 +56,7 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
     if (texts.length === 0) return [];
 
     const out: Float32Array[] = [];
-    let dimension = this.dimensions;
+    let dimension = this.dimensions ?? this.inferredDimension;
     for (let i = 0; i < texts.length; i += this.batchSize) {
       const batch = texts.slice(i, i + this.batchSize);
       const vectors = await this.requestBatch(batch);
@@ -68,6 +69,16 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
         dimension = validateVector(vector, dimension, i + index);
         out.push(vector);
       }
+    }
+    // Commit only after every batch succeeds. Another invocation may have
+    // finished while this one awaited the server, so recheck the current
+    // dimension before releasing any vectors to the caller.
+    if (this.dimensions === undefined) {
+      this.inferredDimension = validateVector(
+        out[0],
+        this.inferredDimension,
+        0
+      );
     }
     return out;
   }
