@@ -11,12 +11,20 @@ const repositoryRoot = path.resolve(
   '../..'
 );
 const auditSource = path.join(repositoryRoot, 'scripts/check-doc-links.mjs');
+const referenceLinksSource = path.join(
+  repositoryRoot,
+  'scripts/markdown-reference-links.mjs'
+);
 
 function audit(markdown) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'knolo-doc-links-'));
   try {
     mkdirSync(path.join(root, 'scripts'));
     copyFileSync(auditSource, path.join(root, 'scripts/check-doc-links.mjs'));
+    copyFileSync(
+      referenceLinksSource,
+      path.join(root, 'scripts/markdown-reference-links.mjs')
+    );
     writeFileSync(path.join(root, 'README.md'), markdown);
     return spawnSync(process.execPath, ['scripts/check-doc-links.mjs'], {
       cwd: root,
