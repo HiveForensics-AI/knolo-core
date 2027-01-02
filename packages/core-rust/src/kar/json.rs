@@ -3,6 +3,7 @@
 //! Solidus, U+2028, and U+2029 stay literal, matching `JSON.stringify`.
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Json {
@@ -158,6 +159,8 @@ impl<'a> Parser<'a> {
     fn object(&mut self) -> Result<Json, String> {
         self.index += 1;
         let mut pairs = Vec::new();
+        // A linear scan per key makes an object of n keys cost n^2/2 comparisons.
+        let mut seen = HashSet::new();
         self.skip();
         if self.eat(b'}') {
             return Ok(Json::Object(pairs));
@@ -173,7 +176,7 @@ impl<'a> Parser<'a> {
                 return Err("JSON object missing colon".into());
             }
             let value = self.value()?;
-            if pairs.iter().any(|(name, _): &(String, Json)| name == &key) {
+            if !seen.insert(key.clone()) {
                 return Err("duplicate JSON key".into());
             }
             pairs.push((key, value));
