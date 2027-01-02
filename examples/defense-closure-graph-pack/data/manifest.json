@@ -1,0 +1,87 @@
+{
+  "snapshotDate": "2027-01-02",
+  "snapshotSha256": "52a633fafa5979893004e45cf17f5b3cba8b119ef34f8b104a42f324c4be59d5",
+  "snapshotBytes": 399749,
+  "stats": {
+    "techniques": 608,
+    "kevMappings": 1177,
+    "kevCvesMapped": 419,
+    "nistMappings": 5264,
+    "nistControlsMapped": 109,
+    "nistCatalogControls": 1196,
+    "countermeasures": 151,
+    "d3fendEdges": 5042,
+    "d3fendErrors": 0,
+    "atlas": {
+      "tactics": 17,
+      "techniques": 240,
+      "mitigations": 44,
+      "case-studies": 85
+    },
+    "icsCandidateTechniques": 166,
+    "icsEntries": 15836,
+    "icsDistinctCves": 13159
+  },
+  "sources": {
+    "kev-attack-mappings.json": {
+      "url": "https://raw.githubusercontent.com/center-for-threat-informed-defense/mappings-explorer/main/mappings/kev/attack-16.1/kev-07.28.2025/enterprise/kev-07.28.2025_attack-16.1-enterprise.json",
+      "license": "CTID Mappings Explorer, Apache-2.0; ATT&CK 16.1, KEV 2025-07-28",
+      "bytes": 1210128,
+      "sha256": "b57b3d382809d9159fdda6701d21f0e67a2d655444d89301caab2c39ad54bdc7"
+    },
+    "nist-attack-mappings.json": {
+      "url": "https://raw.githubusercontent.com/center-for-threat-informed-defense/mappings-explorer/main/mappings/nist_800_53/attack-16.1/nist_800_53-rev5/enterprise/nist_800_53-rev5_attack-16.1-enterprise.json",
+      "license": "CTID Mappings Explorer, Apache-2.0; ATT&CK 16.1, NIST SP 800-53 Rev.5",
+      "bytes": 2006895,
+      "sha256": "355ae97d309c00eb2428e5af07754ff4ca16cfe63928194081d0e883aed929c8"
+    },
+    "d3fend.owl": {
+      "url": "https://d3fend.mitre.org/ontologies/d3fend.owl",
+      "license": "MITRE D3FEND ontology 1.7.0, MIT license (see NOTICE.md)",
+      "bytes": 6771737,
+      "sha256": "98054e28f3a7c3909c865dfa1a4323bb5ed7b1c5f7aa0e8a092b2d8048f9e474"
+    },
+    "nist-800-53.json": {
+      "url": "https://raw.githubusercontent.com/usnistgov/oscal-content/main/nist.gov/SP800-53/rev5/json/NIST_SP-800-53_rev5_catalog.json",
+      "license": "NIST SP 800-53 Rev.5 OSCAL catalog, U.S. public domain",
+      "bytes": 10448237,
+      "sha256": "64ca6b4161de51ab6af098a7d101d326f14c95e1abf721396cd8a049e8115eeb"
+    },
+    "ics-attack.json": {
+      "url": "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/ics-attack/ics-attack.json",
+      "license": "MITRE ATT&CK for ICS STIX, MITRE terms with attribution",
+      "bytes": 5293527,
+      "sha256": "df02e5c9dc2f0396e99d0db2328154f35e63ebb61f4b95d5accd34a51196c6ef"
+    },
+    "atlas.yaml": {
+      "url": "https://raw.githubusercontent.com/mitre-atlas/atlas-data/main/dist/v6/ATLAS-2026.12.yaml",
+      "license": "MITRE ATLAS 2026.12, Apache-2.0",
+      "bytes": 1316611,
+      "sha256": "bfb8d17d7f9759a56e72cb036815c3d9d167e30d7f49c1165ca8ef1580e7ffe8"
+    }
+  },
+  "techniqueFields": [
+    "name",
+    "kevCves",
+    "nistControls",
+    "d3fend",
+    "icsCandidate",
+    "mappingTypes",
+    "closure"
+  ],
+  "privacy": "No personal data. Framework IDs/names/relations only; CIS Controls excluded (CC BY-NC-ND 4.0).",
+  "entityLinkage": {
+    "file": "data/entity-linkage.json",
+    "sha256": "797053c4775db3625b0197b5999207e622f72c4d2d00a248c0594bbc10c0021d",
+    "model": "sentence-transformers/all-MiniLM-L6-v2",
+    "device": "cuda:0 (RTX 5090 lab)",
+    "entities": 863,
+    "candidatePairs": 371953,
+    "autoLinks": 21,
+    "reviewBand": 23,
+    "thresholds": {
+      "auto": 0.85,
+      "review": 0.8
+    }
+  }
+}

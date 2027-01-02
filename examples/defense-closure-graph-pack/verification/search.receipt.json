@@ -1,0 +1,184 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "5e43a6ee98d2f85add192a6e0e13d8ed85336d521a8ee8286c207acf1e574688",
+    "stateRoot": "sha256-7a710113c176af71d77498023f6d74fabb70a7210fefaf9a676b706b2ba41930"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_e108d8d32a0b4cab970d9f22",
+    "createdAt": "2026-12-29T22:39:10.724Z",
+    "imageId": "skills",
+    "byteSha256": "5e43a6ee98d2f85add192a6e0e13d8ed85336d521a8ee8286c207acf1e574688",
+    "stateRoot": "sha256-7a710113c176af71d77498023f6d74fabb70a7210fefaf9a676b706b2ba41930",
+    "query": "Exploit Public-Facing Application T1190 countermeasure D3FEND NIST control known exploited",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 1431,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-7a710113c176af71d77498023f6d74fabb70a7210fefaf9a676b706b2ba41930",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "exploit",
+              "phrase": false
+            },
+            {
+              "text": "public-facing",
+              "phrase": false
+            },
+            {
+              "text": "application",
+              "phrase": false
+            },
+            {
+              "text": "t1190",
+              "phrase": false
+            },
+            {
+              "text": "countermeasure",
+              "phrase": false
+            },
+            {
+              "text": "d3fend",
+              "phrase": false
+            },
+            {
+              "text": "nist",
+              "phrase": false
+            },
+            {
+              "text": "control",
+              "phrase": false
+            },
+            {
+              "text": "known",
+              "phrase": false
+            },
+            {
+              "text": "exploited",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-87af01f795ddfb3d4adf02727b29c4dd140ce006f9794b87ceda42f892f2bc85",
+      "hits": [
+        {
+          "objectId": "sha256-3f5c19381737b16fabb0cd06c2b35126db9fbe64140feaadc6e4d30f629e3386",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-0e9ebf5c7fe56d0acbc84f2f0acf6de33b6ade3bcc8b395e19d1fa2c9845bb9a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-bde3399252cbd9d291f9fb83bc795094a9acb9832666f4cbbc5ce380c65299ce",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-3d217b97f9f9bd4f9c0ac21c9b6b5840875bf0eae9826220d4244420169fc82c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-e0330e56c40aec576fdb410b7559f42e9d56ce0edb2ed9fae45cc664bf502d3f",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-044b6cd591363c53d8841a2aab207935ad3f2c65060f53c184b0ee00eef3218f"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-7a710113c176af71d77498023f6d74fabb70a7210fefaf9a676b706b2ba41930",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-87af01f795ddfb3d4adf02727b29c4dd140ce006f9794b87ceda42f892f2bc85",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-3f5c19381737b16fabb0cd06c2b35126db9fbe64140feaadc6e4d30f629e3386",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-0e9ebf5c7fe56d0acbc84f2f0acf6de33b6ade3bcc8b395e19d1fa2c9845bb9a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-bde3399252cbd9d291f9fb83bc795094a9acb9832666f4cbbc5ce380c65299ce",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-3d217b97f9f9bd4f9c0ac21c9b6b5840875bf0eae9826220d4244420169fc82c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-e0330e56c40aec576fdb410b7559f42e9d56ce0edb2ed9fae45cc664bf502d3f",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-ed6f0b4bfec6872dda5b6048251b08523a75a02e52fe2e680499d3cd9c4cce63"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-3f5c19381737b16fabb0cd06c2b35126db9fbe64140feaadc6e4d30f629e3386",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-0e9ebf5c7fe56d0acbc84f2f0acf6de33b6ade3bcc8b395e19d1fa2c9845bb9a",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-bde3399252cbd9d291f9fb83bc795094a9acb9832666f4cbbc5ce380c65299ce",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-3d217b97f9f9bd4f9c0ac21c9b6b5840875bf0eae9826220d4244420169fc82c",
+        "start": 0,
+        "end": 1600
+      },
+      {
+        "objectId": "sha256-e0330e56c40aec576fdb410b7559f42e9d56ce0edb2ed9fae45cc664bf502d3f",
+        "start": 0,
+        "end": 1600
+      }
+    ]
+  }
+}
