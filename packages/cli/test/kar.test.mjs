@@ -76,6 +76,18 @@ test('kar evaluate, verify, explain, and inspect the example', () => {
 
   const dir = mkdtempSync(path.join(tmpdir(), 'kar-cli-'));
   try {
+    // `--json > result.json` in Windows PowerShell 5.1 writes UTF-16LE with a byte-order mark.
+    const redirected = path.join(dir, 'redirected.json');
+    const utf16 = Buffer.from(`\ufeff${json.stdout.replaceAll('\n', '\r\n')}`, 'utf16le');
+    writeFileSync(redirected, utf16);
+    const fromRedirect = run(['kar', 'verify', ...args, '--result', redirected]);
+    assert.equal(fromRedirect.status, 0, fromRedirect.stderr);
+    assert.equal(fromRedirect.stdout.trim(), 'VERIFIED');
+    const explainRedirect = run(['kar', 'explain', '--result', redirected]);
+    assert.equal(explainRedirect.status, 0, explainRedirect.stderr);
+    writeFileSync(redirected, utf16.subarray(0, -1));
+    assert.match(run(['kar', 'explain', '--result', redirected]).stderr, /KAR_INPUT_NOT_UTF8/);
+
     const tampered = JSON.parse(readFileSync(path.join(exampleDir, 'result.json'), 'utf8'));
     tampered.certificate.roots.karRoot = `${tampered.certificate.roots.karRoot.slice(0, -1)}0`;
     const tamperedPath = path.join(dir, 'tampered.json');

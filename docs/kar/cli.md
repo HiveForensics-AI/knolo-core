@@ -44,6 +44,8 @@ knolo kar evaluate \
 
 Human output shows the status, the five frontiers, the selected evidence, the KAR root, the V5 state root, and the KAR knowledge root. `--json` prints the full evaluation, including `certificate`.
 
+`verify` and `explain` read that output as `--result`. Save it with `--json > result.json`. The UTF-16 file that Windows PowerShell 5.1 writes is accepted. If the query or the evidence is not plain ASCII, run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` there first.
+
 ## Verify
 
 ```bash

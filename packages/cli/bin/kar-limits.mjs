@@ -82,11 +82,15 @@ export function readBounded(file, maxBytes) {
 // Fatal, like the other CLI readers: an invalid byte must fail the command, not
 // become U+FFFD in a graph, plan or composition that is then hashed or built.
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const UTF16LE_DECODER = new TextDecoder('utf-16le', { fatal: true });
 
 export function readBoundedText(file, maxBytes = KAR_CLI_MAX_TEXT_BYTES) {
-  const bytes = readBounded(file, maxBytes);
+  return decodeText(file, readBounded(file, maxBytes), UTF8_DECODER);
+}
+
+function decodeText(file, bytes, decoder) {
   try {
-    return UTF8_DECODER.decode(bytes);
+    return decoder.decode(bytes);
   } catch (error) {
     // A fatal decode throws a TypeError for invalid UTF-8; anything else is not an encoding error.
     if (!(error instanceof TypeError)) throw error;
@@ -97,5 +101,11 @@ export function readBoundedText(file, maxBytes = KAR_CLI_MAX_TEXT_BYTES) {
 }
 
 export function readBoundedJson(file, maxBytes = KAR_CLI_MAX_TEXT_BYTES) {
-  return JSON.parse(readBoundedText(file, maxBytes));
+  const bytes = readBounded(file, maxBytes);
+  // `--json > result.json` in Windows PowerShell 5.1 writes UTF-16LE with a
+  // byte-order mark. UTF-8 text cannot start with these two bytes.
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe;
+  return JSON.parse(
+    decodeText(file, bytes, utf16 ? UTF16LE_DECODER : UTF8_DECODER)
+  );
 }
