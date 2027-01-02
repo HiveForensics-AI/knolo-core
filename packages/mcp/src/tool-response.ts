@@ -96,7 +96,13 @@ export function failure(error: unknown) {
 }
 
 export function success(value: object) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new TypeError('MCP tool result must be a JSON object.');
+  }
+  if (!value || typeof value !== 'object' || isArr) {
     throw new TypeError('MCP tool result must be a JSON object.');
   }
   const text = JSON.stringify(value);
