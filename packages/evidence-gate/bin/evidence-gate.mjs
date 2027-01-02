@@ -1,6 +1,14 @@
 #!/usr/bin/env node
 
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants as fsConstants,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -22,9 +30,103 @@ The request JSON contains principal, policy, and structured claims. The image
 is supplied separately and is always verified from its bytes.`);
 }
 
+const LONE_SURROGATE =
+  /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function hasOwnProtoKey(root) {
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== 'object') continue;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    try {
+      if (Array.isArray(current)) {
+        for (let i = 0; i < current.length; i += 1) stack.push(current[i]);
+        continue;
+      }
+      if (HAS_OWN.call(current, '__proto__')) return true;
+      for (const key of Object.keys(current)) {
+        stack.push(current[key]);
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateArgsArray(args) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(args);
+  } catch {
+    throw new Error('Evidence Gate CLI arguments must be an array of strings.');
+  }
+  if (!isArr) {
+    throw new Error('Evidence Gate CLI arguments must be an array of strings.');
+  }
+  let len;
+  try {
+    len = args.length;
+  } catch {
+    throw new Error('Evidence Gate CLI arguments must be an array of strings.');
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
+    throw new Error('Evidence Gate CLI arguments must be an array of strings.');
+  }
+  const out = [];
+  try {
+    if (len > 0 && (!HAS_OWN.call(args, 0) || !HAS_OWN.call(args, len - 1))) {
+      throw new Error('Evidence Gate CLI arguments must not be sparse.');
+    }
+    for (let i = 0; i < len; i += 1) {
+      if (!Object.is(args.length, len)) {
+        throw new Error('Evidence Gate CLI arguments mutated during read.');
+      }
+      if (!HAS_OWN.call(args, i)) {
+        throw new Error('Evidence Gate CLI arguments must not be sparse.');
+      }
+      const item = args[i];
+      if (!Object.is(args.length, len)) {
+        throw new Error('Evidence Gate CLI arguments mutated during read.');
+      }
+      if (
+        typeof item !== 'string' ||
+        item.includes('\0') ||
+        LONE_SURROGATE.test(item)
+      ) {
+        throw new Error(
+          'Evidence Gate CLI arguments must be valid strings without NUL bytes or lone surrogates.'
+        );
+      }
+      out.push(item);
+    }
+    if (!Object.is(args.length, len)) {
+      throw new Error('Evidence Gate CLI arguments mutated during read.');
+    }
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.startsWith('Evidence Gate CLI arguments')
+    ) {
+      throw error;
+    }
+    throw new Error('Evidence Gate CLI arguments must be an array of strings.');
+  }
+  return out;
+}
+
 function parseArgs(args) {
   const positional = [];
-  const flags = {};
+  const flags = Object.create(null);
   let help = false;
   let repeated;
 
@@ -39,7 +141,7 @@ function parseArgs(args) {
       const value = args[++i];
       // A following option is not a value: `--out --result` must not write
       // the result to a file named "--result".
-      if (!value || value.startsWith('--'))
+      if (!value || value.trim().length === 0 || value.startsWith('--'))
         throw new Error(`${arg} requires a value.`);
       // The last of two values would silently win. Report it only after the
       // checks that already existed, so their errors keep their order.
@@ -63,7 +165,15 @@ function required(flags, name) {
 }
 
 function readJson(file) {
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file)));
+  const parsed = JSON.parse(
+    new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file))
+  );
+  if (hasOwnProtoKey(parsed)) {
+    throw new Error(
+      'Evidence Gate JSON input must not contain __proto__ keys.'
+    );
+  }
+  return parsed;
 }
 
 function readRequest(file, image) {
@@ -74,14 +184,49 @@ function readRequest(file, image) {
   return { ...request, image };
 }
 
+function readResult(file) {
+  const result = readJson(file);
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    throw new Error('Evidence Gate result JSON must be an object.');
+  }
+  return result;
+}
+
 function writeOrPrint(value, out) {
   const json = JSON.stringify(value, null, 2);
-  if (out) writeFileSync(path.resolve(process.cwd(), out), `${json}\n`);
-  else console.log(json);
+  if (out) {
+    const target = path.resolve(process.cwd(), out);
+    if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`Refusing to write through symbolic link: ${out}.`);
+    }
+    const noFollow = fsConstants.O_NOFOLLOW ?? 0;
+    let fd;
+    try {
+      fd = openSync(
+        target,
+        fsConstants.O_WRONLY |
+          fsConstants.O_CREAT |
+          fsConstants.O_TRUNC |
+          noFollow,
+        0o666
+      );
+    } catch (error) {
+      if (error && typeof error === 'object' && error.code === 'ELOOP') {
+        throw new Error(`Refusing to write through symbolic link: ${out}.`);
+      }
+      throw error;
+    }
+    try {
+      writeFileSync(fd, `${json}\n`);
+    } finally {
+      closeSync(fd);
+    }
+  } else console.log(json);
 }
 
 export function runEvidenceGate(args) {
-  const { positional, flags, help, repeated } = parseArgs(args);
+  const safeArgs = validateArgsArray(args);
+  const { positional, flags, help, repeated } = parseArgs(safeArgs);
   const command = positional[0];
   if (!command) {
     if (help || Object.keys(flags).length === 0) return { help: true };
@@ -107,7 +252,7 @@ export function runEvidenceGate(args) {
   if (command === 'check') {
     output = { value: evaluateEvidenceGateV1(request), out: flags.out };
   } else {
-    const result = readJson(required(flags, 'result'));
+    const result = readResult(required(flags, 'result'));
     verifyEvidenceGateV1(result, request);
     output = { value: explainEvidenceGateV1(result, request), out: flags.out };
   }
