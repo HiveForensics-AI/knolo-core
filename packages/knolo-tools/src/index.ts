@@ -1635,7 +1635,8 @@ async function makeAuditSpace(
   );
   receipts.sort(
     (left, right) =>
-      left.modified - right.modified || left.name.localeCompare(right.name)
+      left.modified - right.modified ||
+      (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
   );
   let totalBytes = receipts.reduce((total, receipt) => total + receipt.size, 0);
   while (
