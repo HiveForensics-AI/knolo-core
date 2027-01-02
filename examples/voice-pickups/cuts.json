@@ -1,0 +1,158 @@
+{
+  "approved": [
+    {
+      "id": "C001",
+      "startMs": 2200,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Pilot",
+      "performer": "P1",
+      "language": "en",
+      "text": "Which light?"
+    },
+    {
+      "id": "C002",
+      "startMs": 5200,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Keeper",
+      "performer": "P2",
+      "language": "en",
+      "text": "Third from the left.",
+      "visible": ["Pilot"]
+    },
+    {
+      "id": "C003",
+      "startMs": 7900,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Pilot",
+      "performer": "P1",
+      "language": "en",
+      "text": "It is moving."
+    },
+    {
+      "id": "C004",
+      "startMs": 11000,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Keeper",
+      "performer": "P2",
+      "language": "en",
+      "text": "Then it must be a boat."
+    },
+    {
+      "id": "C005",
+      "startMs": 14000,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Pilot",
+      "performer": "P1",
+      "language": "en",
+      "text": "That is our boat."
+    },
+    {
+      "id": "C006",
+      "startMs": 19000,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Keeper",
+      "performer": "P2",
+      "language": "en",
+      "text": "I know that bell."
+    },
+    {
+      "id": "C007",
+      "startMs": 23500,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Pilot",
+      "performer": "P1",
+      "language": "en",
+      "text": "Come on in."
+    }
+  ],
+  "revised": [
+    {
+      "id": "C002",
+      "startMs": 5200,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Keeper",
+      "performer": "P2",
+      "language": "en",
+      "text": "Third from the left.",
+      "visible": ["Pilot", "Passenger"]
+    },
+    {
+      "id": "C001",
+      "startMs": 2100,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Pilot",
+      "performer": "P1",
+      "language": "en",
+      "text": "Which light?"
+    },
+    {
+      "id": "C003",
+      "startMs": 7900,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Pilot",
+      "performer": "P1",
+      "language": "en",
+      "text": "It’s coming closer."
+    },
+    {
+      "id": "C004",
+      "startMs": 11000,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Keeper",
+      "performer": "P3",
+      "language": "en",
+      "text": "Then it must be a boat."
+    },
+    {
+      "id": "C005",
+      "startMs": 14000,
+      "durationMs": 1350,
+      "track": "line",
+      "role": "Pilot",
+      "performer": "P1",
+      "language": "en",
+      "text": "That is our boat."
+    },
+    {
+      "id": "C006",
+      "startMs": 19000,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Keeper",
+      "performer": "",
+      "language": "en",
+      "text": "I know that bell.",
+      "visible": ["Keeper"]
+    },
+    {
+      "id": "C008",
+      "startMs": 23000,
+      "durationMs": 2200,
+      "track": "narration",
+      "performer": "P4",
+      "language": "en",
+      "text": "The crew tied up before dawn."
+    },
+    {
+      "id": "C009",
+      "startMs": 27800,
+      "durationMs": 2000,
+      "track": "line",
+      "role": "Pilot",
+      "performer": "P1",
+      "language": "en",
+      "text": "It is moving."
+    }
+  ]
+}
