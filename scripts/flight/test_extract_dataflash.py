@@ -59,16 +59,42 @@ class DataFlashTests(unittest.TestCase):
         ])
         self.assertEqual(pairs(events), [
             ("failsafe-assert", 2000, {"name": "failsafe-fence"}),
+            ("failsafe-assert", 3000, {"name": "failsafe-fence"}),
             ("failsafe-clear", 4000, {"name": "failsafe-fence"}),
             ("link-loss", 6000, {}),
             ("link-restored", 7000, {}),
             ("link-loss", 8000, {}),
         ])
         self.assertEqual(events[0]["text"], "FAILSAFE failsafe-fence asserted at 2000 us.")
-        self.assertEqual(events[2]["text"], "link loss recorded at 6000 us.")
+        self.assertEqual(events[3]["text"], "link loss recorded at 6000 us.")
         self.assertEqual(events[0]["byteStart"], 0)
         self.assertEqual(events[0]["byteEnd"], 0)
-        self.assertNotIn("failsafe-assert", [event["kind"] for event in events[2:]])
+        self.assertNotIn("failsafe-assert", [event["kind"] for event in events[3:]])
+
+    def test_failsafe_after_one_that_was_not_cleared(self):
+        # Two flights in one log. The vehicle landed outside the fence, so the first
+        # breach was never cleared. A battery failsafe never is: low, then critical.
+        events = extract_dataflash.collect([
+            msg("ARM", TimeUS=1000, ArmState=1),
+            msg("ERR", TimeUS=2000, Subsys=9, ECode=8),
+            msg("ARM", TimeUS=3000, ArmState=0),
+            msg("ARM", TimeUS=4000, ArmState=1),
+            msg("ERR", TimeUS=5000, Subsys=9, ECode=8),
+            msg("ERR", TimeUS=6000, Subsys=9, ECode=0),
+            msg("ERR", TimeUS=7000, Subsys=9, ECode=0),
+            msg("ERR", TimeUS=8000, Subsys=6, ECode=1),
+            msg("ERR", TimeUS=9000, Subsys=6, ECode=1),
+        ])
+        self.assertEqual(
+            [(e["kind"], e["timestampUs"], e["fields"]["name"]) for e in events if e["kind"] != "arming"],
+            [
+                ("failsafe-assert", 2000, "failsafe-fence"),
+                ("failsafe-assert", 5000, "failsafe-fence"),
+                ("failsafe-clear", 6000, "failsafe-fence"),
+                ("failsafe-assert", 8000, "failsafe-batt"),
+                ("failsafe-assert", 9000, "failsafe-batt"),
+            ],
+        )
 
     def test_each_failsafe_subsys_uses_its_name(self):
         messages = []
