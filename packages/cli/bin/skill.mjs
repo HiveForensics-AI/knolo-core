@@ -546,7 +546,14 @@ async function canonicalDir(candidate) {
 
 async function loadSkillDir(dirArg) {
   const dir = path.resolve(process.cwd(), dirArg ?? '.');
-  const raw = await readFile(path.join(dir, 'SKILL.md'));
+  let raw;
+  try {
+    raw = await readFile(path.join(dir, 'SKILL.md'));
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'))
+      throw new Error(`SKILL_PACK: no SKILL.md in ${dir}.`);
+    throw error;
+  }
   const parsed = parseSkill(raw.toString('utf8'));
   if (path.basename(dir) !== parsed.name) {
     throw new Error(
