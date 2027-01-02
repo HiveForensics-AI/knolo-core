@@ -2,7 +2,7 @@
 // Usage: node examples/eu-ai-act-engineering-readiness-pack/build.mjs
 import { spawnSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +30,9 @@ function run(bin, args) {
   });
   process.stdout.write(result.stdout || '');
   process.stderr.write(result.stderr || '');
+  if (result.error) {
+    throw result.error;
+  }
   if (result.status !== 0) {
     throw new Error(`${path.basename(bin)} ${args[0]} exited ${result.status}`);
   }
@@ -74,10 +77,11 @@ copyFileSync(
 
 // Normalize export-report.json to keep relative paths deterministic across machines.
 const reportPath = path.join(exportDir, 'export-report.json');
-const { readFileSync } = await import('node:fs');
 const report = JSON.parse(readFileSync(reportPath, 'utf8'));
-for (const img of report.images ?? []) {
-  if (img.path) img.path = `verification/${img.scope}.v5`;
+for (const img of Array.isArray(report?.images) ? report.images : []) {
+  if (img && typeof img.path === 'string' && typeof img.scope === 'string' && /^[a-zA-Z0-9._-]+$/.test(img.scope)) {
+    img.path = `verification/${img.scope}.v5`;
+  }
 }
 writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
 
