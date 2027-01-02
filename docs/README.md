@@ -224,6 +224,9 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
 - [Zed](integrations/zed.md) — a local stdio server for Zed. The server does
   not listen on a port. `@knolo/mcp@0.2.7` is the published command. A missing
   config fails closed.
+- [mcphub.nvim](integrations/mcphub-nvim.md) — a local stdio server for
+  `mcphub.nvim` (Neovim). The server does not listen on a port.
+  `@knolo/mcp@0.2.6` is the published command. A missing config fails closed.
 - [Warp](integrations/warp.md) — a local stdio server for Warp. The server does
   not listen on a port. `@knolo/mcp@0.2.7` is the published command. A missing
   config fails closed.
