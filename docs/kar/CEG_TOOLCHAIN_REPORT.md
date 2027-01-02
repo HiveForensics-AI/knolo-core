@@ -306,10 +306,11 @@ import {
 The builder is immutable. Call order does not change the compiled sidecar:
 
 ```ts
-const source = createCegSource()
+const { source } = createCegSource()
   .concept('contract')
   .concept('cancellation')
   .relation('contract', 'permits', 'cancellation')
+  .evidence('clause', { source: 'policy.md' })
   .bind('cancellation', {
     evidence: 'clause',
     requirements: ['cancel-rule'],
