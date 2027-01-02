@@ -1,3 +1,4 @@
+import { dropRepeatedOps } from '../utils/op_log.js';
 import { getTextDecoder, getTextEncoder } from '../utils/utf8.js';
 import type { MemoryEngramV1, MemoryLinkV1 } from './engram.js';
 import {
@@ -55,7 +56,10 @@ export function appendMemoryOp(log: MemoryLogV1, op: MemoryOpV1): MemoryLogV1 {
 }
 
 export function mergeMemoryLogs(a: MemoryLogV1, b: MemoryLogV1): MemoryLogV1 {
-  return { version: 1, ops: [...a.ops, ...b.ops].sort(compareMemoryOps) };
+  return {
+    version: 1,
+    ops: dropRepeatedOps([...a.ops, ...b.ops].sort(compareMemoryOps)),
+  };
 }
 
 export function serializeMemoryLog(log: MemoryLogV1): Uint8Array {

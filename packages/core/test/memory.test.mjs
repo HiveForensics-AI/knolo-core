@@ -313,3 +313,46 @@ test('memory adapter emits deterministic claim graph ops', () => {
   assert.ok(graph.edges.some((edge) => edge.p === 'mentions'));
   assert.ok(graph.edges.some((edge) => edge.p === 'references'));
 });
+
+test('syncing memory logs again does not store shared operations twice', () => {
+  const now = makeClock();
+  const alice = remember(createCortex({ actor: 'alice', now }), {
+    kind: 'note',
+    text: 'Deploys are frozen on Fridays.',
+    labels: ['ops'],
+  });
+  const bob = remember(createCortex({ actor: 'bob', now }), {
+    kind: 'note',
+    text: 'The staging database moved.',
+  });
+  const send = (log) => deserializeMemoryLog(serializeMemoryLog(log));
+
+  let aliceLog = alice.cortex.log;
+  let bobLog = bob.cortex.log;
+  for (let round = 0; round < 3; round += 1) {
+    aliceLog = mergeMemoryLogs(aliceLog, send(bobLog));
+    bobLog = mergeMemoryLogs(bobLog, send(aliceLog));
+  }
+  assert.equal(aliceLog.ops.length, 2);
+  assert.deepEqual(serializeMemoryLog(bobLog), serializeMemoryLog(aliceLog));
+  assert.deepEqual(
+    applyMemoryLog(aliceLog).map((memory) => memory.text),
+    ['Deploys are frozen on Fridays.', 'The staging database moved.']
+  );
+
+  // Different operations at the same time by the same actor are all kept.
+  const label = (labels) =>
+    appendMemoryOp(createMemoryLog(), {
+      op: 'label',
+      id: alice.memory.id,
+      labels,
+      ts: 2_000,
+      actor: 'bob',
+    });
+  const labels = mergeMemoryLogs(label(['urgent']), label(['release']));
+  assert.equal(labels.ops.length, 2);
+  assert.deepEqual(
+    applyMemoryLog(mergeMemoryLogs(aliceLog, labels))[0].labels,
+    ['ops', 'release', 'urgent']
+  );
+});
