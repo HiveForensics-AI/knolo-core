@@ -41,7 +41,10 @@ dependency closure. New atom relationships should use logical keys such as
 `support.verify-identity`; digest relationships remain readable for early
 0.1 images. Bundles use `triggerMode: "all"` by default for compatibility;
 distilled bundles use `triggerMode: "any"` so one learned intent can route to a
-small behavior bundle without requiring every trigger in the family.
+small behavior bundle without requiring every trigger in the family. Without
+MRS, optional atoms that match the query are added in retrieval order. An
+optional atom is skipped when it would exceed `maxContextAtoms` or
+`maxInputTokens`, or conflict with an atom that is already selected.
 
 ## Runtime API
 
