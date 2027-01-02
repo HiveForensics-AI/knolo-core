@@ -25,7 +25,7 @@ export type StatementPageLabelV1 = {
 
 export type ParsedStatementV1 = {
   fileSha256: string;
-  layout: 'riverbend' | 'northstar';
+  layout: string;
   account: string;
   pageCount: number;
   labels: StatementPageLabelV1[];
@@ -49,4 +49,4 @@ export type CitedTimelineEntryV1 = CaseTransactionV1 & {
 
 export const CASE_TIMELINE_EXPORT_VERSION = 'knolo-case-timeline-export-v1';
 export const CASE_TIMELINE_CAVEAT =
-  'A Knolo receipt proves integrity (bytes and plan match), not truth. This export is designed to support evidence work.';
+  'A Knolo receipt proves integrity (bytes and plan match), not truth. This export is designed to support evidence work. It is not a claim of admissibility.';

@@ -71,20 +71,22 @@ The root `package.json` uses npm workspaces (`packages/*`), so one
 
 ## Where things live
 
-| Path                   | What it contains                                              |
-| ---------------------- | ------------------------------------------------------------- |
-| `packages/core`        | `@knolo/core`: pack, mount and verify Knowledge Images        |
-| `packages/cli`         | `@knolo/cli`: inspect, verify, Hub search, install, publish   |
-| `packages/mcp`         | `@knolo/mcp`: read-only MCP tools on a pinned Knowledge Image |
-| `packages/knolo-tools` | `@knolo/tools`: host-agnostic query, policy and receipts      |
-| `packages/reflex`      | `@knolo/reflex`: behavior packs (versioned separately)        |
-| `packages/core-rust`   | Native Rust V5 kernel and verifier                            |
-| `packages/core-python` | Python V5 verifier and query package                          |
-| `packages/*`           | Framework integrations (AI SDK, Mastra, LangChain, and more)  |
-| `spec/`                | KIP contracts, including KAR-1                                |
-| `conformance/`         | Cross-runtime fixtures and acceptance tests                   |
-| `docs/`                | Guides for KAR, Cortex, composition, integrations and Hub     |
-| `examples/`            | Framework and product integration examples                    |
+| Path                     | What it contains                                              |
+| ------------------------ | ------------------------------------------------------------- |
+| `packages/core`          | `@knolo/core`: pack, mount and verify Knowledge Images        |
+| `packages/cli`           | `@knolo/cli`: inspect, verify, Hub search, install, publish   |
+| `packages/mcp`           | `@knolo/mcp`: read-only MCP tools on a pinned Knowledge Image |
+| `packages/knolo-tools`   | `@knolo/tools`: host-agnostic query, policy and receipts      |
+| `packages/reflex`        | `@knolo/reflex`: behavior packs (versioned separately)        |
+| `packages/ingest-pdf`    | `@knolo/ingest-pdf`: local PDF ingest with source locators    |
+| `packages/case-timeline` | `@knolo/case-timeline`: cited statement timeline prototype    |
+| `packages/core-rust`     | Native Rust V5 kernel and verifier                            |
+| `packages/core-python`   | Python V5 verifier and query package                          |
+| `packages/*`             | Framework integrations (AI SDK, Mastra, LangChain, and more)  |
+| `spec/`                  | KIP contracts, including KAR-1                                |
+| `conformance/`           | Cross-runtime fixtures and acceptance tests                   |
+| `docs/`                  | Guides for KAR, Cortex, composition, integrations and Hub     |
+| `examples/`              | Framework and product integration examples                    |
 
 See the [documentation index](docs/README.md) for the full list of guides.
 

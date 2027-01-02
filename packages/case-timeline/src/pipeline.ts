@@ -1,4 +1,8 @@
-import { ingestPdf, type PdfIngestResultV1 } from '@knolo/ingest-pdf';
+import {
+  ingestPdf,
+  type IngestPdfOptionsV1,
+  type PdfIngestResultV1,
+} from '@knolo/ingest-pdf';
 import { detectGaps } from './gaps.js';
 import {
   citedTimeline,
@@ -6,7 +10,7 @@ import {
   packCaseImage,
   queryTimeline,
 } from './image.js';
-import { parseStatement } from './parse.js';
+import { parseStatement, type ParseStatementOptionsV1 } from './parse.js';
 import type {
   CitedTimelineEntryV1,
   ParsedStatementV1,
@@ -29,13 +33,17 @@ export type CaseTimelineBuildV1 = {
   evidence: EvidenceGateResultV1;
 };
 
+export type BuildCaseTimelineOptionsV1 = IngestPdfOptionsV1 &
+  ParseStatementOptionsV1;
+
 export async function buildCaseTimeline(
-  pdfs: Uint8Array[]
+  pdfs: Uint8Array[],
+  options: BuildCaseTimelineOptionsV1 = {}
 ): Promise<CaseTimelineBuildV1> {
   if (pdfs.length === 0) throw new Error('At least one PDF is required.');
   const ingests = [];
-  for (const pdf of pdfs) ingests.push(await ingestPdf(pdf));
-  const statements = ingests.map((ingest) => parseStatement(ingest));
+  for (const pdf of pdfs) ingests.push(await ingestPdf(pdf, options));
+  const statements = ingests.map((ingest) => parseStatement(ingest, options));
   const packed = packCaseImage(ingests, statements);
   const query = queryTimeline(packed.image);
   const timeline = citedTimeline(packed, query);

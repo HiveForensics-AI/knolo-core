@@ -8,7 +8,15 @@ export type {
 } from './types.js';
 export { CASE_TIMELINE_CAVEAT, CASE_TIMELINE_EXPORT_VERSION } from './types.js';
 export { parseMoneyToCents, formatCents } from './money.js';
-export { parseStatement } from './parse.js';
+export {
+  BUILTIN_STATEMENT_PARSERS,
+  parseStatement,
+  statementPageLabels,
+} from './parse.js';
+export type {
+  ParseStatementOptionsV1,
+  StatementLayoutParserV1,
+} from './parse.js';
 export { detectGaps } from './gaps.js';
 export {
   CASE_TIMELINE_POLICY,
@@ -18,7 +26,10 @@ export {
   queryTimeline,
 } from './image.js';
 export { buildCaseTimeline } from './pipeline.js';
-export type { CaseTimelineBuildV1 } from './pipeline.js';
+export type {
+  BuildCaseTimelineOptionsV1,
+  CaseTimelineBuildV1,
+} from './pipeline.js';
 export { exportCaseTimeline, verifyCaseTimelineExport } from './export.js';
 export type { CaseTimelineExportV1 } from './export.js';
 export {

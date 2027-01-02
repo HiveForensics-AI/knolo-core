@@ -45,6 +45,10 @@ async function writeExport(dir, pdfs) {
 
 const args = process.argv.slice(2);
 const command = args[0];
+if (command === 'help' || command === '--help' || command === '-h') {
+  console.log(usage());
+  process.exit(0);
+}
 
 if (command === 'demo') {
   const out =

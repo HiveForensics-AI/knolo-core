@@ -6,32 +6,31 @@ import type {
   StatementPageLabelV1,
 } from './types.js';
 
-function detectLayout(records: PdfSourceRecordV1[]): 'riverbend' | 'northstar' {
-  const text = records.map((record) => record.text).join('\n');
-  if (/NORTHSTAR CREDIT UNION/i.test(text)) return 'northstar';
-  if (/RIVERBEND COMMUNITY BANK/i.test(text)) return 'riverbend';
-  throw new Error(
-    'Statement layout is not recognized. This prototype reads Riverbend and Northstar text layouts.'
-  );
+export type StatementLayoutParserV1 = {
+  id: string;
+  matches(records: PdfSourceRecordV1[]): boolean;
+  parse(ingest: PdfIngestResultV1): ParsedStatementV1;
+};
+
+export type ParseStatementOptionsV1 = {
+  parsers?: StatementLayoutParserV1[];
+};
+
+function statementText(records: PdfSourceRecordV1[]): string {
+  return records.map((record) => record.text).join('\n');
 }
 
-function detectAccount(
-  records: PdfSourceRecordV1[],
-  layout: 'riverbend' | 'northstar'
-): string {
+function detectAccount(records: PdfSourceRecordV1[], pattern: RegExp): string {
   for (const record of records) {
-    if (layout === 'riverbend') {
-      const match = /Account:\s*(\S+)/i.exec(record.text);
-      if (match) return match[1];
-    } else {
-      const match = /Member account\s+(\S+)/i.exec(record.text);
-      if (match) return match[1];
-    }
+    const match = pattern.exec(record.text);
+    if (match) return match[1];
   }
   throw new Error('Statement account identifier is missing.');
 }
 
-function pageLabels(ingest: PdfIngestResultV1): StatementPageLabelV1[] {
+export function statementPageLabels(
+  ingest: PdfIngestResultV1
+): StatementPageLabelV1[] {
   return ingest.pages.map((page) => {
     const label = page.lines.find((line) =>
       /Page\s+\d+\s+of\s+\d+/i.test(line)
@@ -103,9 +102,14 @@ function northstarTransaction(
   };
 }
 
-export function parseStatement(ingest: PdfIngestResultV1): ParsedStatementV1 {
-  const layout = detectLayout(ingest.records);
-  const account = detectAccount(ingest.records, layout);
+function parseBuiltin(
+  ingest: PdfIngestResultV1,
+  layout: 'riverbend' | 'northstar'
+): ParsedStatementV1 {
+  const account =
+    layout === 'riverbend'
+      ? detectAccount(ingest.records, /Account:\s*(\S+)/i)
+      : detectAccount(ingest.records, /Member account\s+(\S+)/i);
   const transactions = ingest.records
     .map((record) =>
       layout === 'riverbend'
@@ -118,7 +122,41 @@ export function parseStatement(ingest: PdfIngestResultV1): ParsedStatementV1 {
     layout,
     account,
     pageCount: ingest.pageCount,
-    labels: pageLabels(ingest),
+    labels: statementPageLabels(ingest),
     transactions,
   };
+}
+
+export const BUILTIN_STATEMENT_PARSERS: StatementLayoutParserV1[] = [
+  {
+    id: 'northstar',
+    matches(records) {
+      return /NORTHSTAR CREDIT UNION/i.test(statementText(records));
+    },
+    parse(ingest) {
+      return parseBuiltin(ingest, 'northstar');
+    },
+  },
+  {
+    id: 'riverbend',
+    matches(records) {
+      return /RIVERBEND COMMUNITY BANK/i.test(statementText(records));
+    },
+    parse(ingest) {
+      return parseBuiltin(ingest, 'riverbend');
+    },
+  },
+];
+
+export function parseStatement(
+  ingest: PdfIngestResultV1,
+  options: ParseStatementOptionsV1 = {}
+): ParsedStatementV1 {
+  const parsers = [...(options.parsers ?? []), ...BUILTIN_STATEMENT_PARSERS];
+  const parser = parsers.find((candidate) => candidate.matches(ingest.records));
+  if (!parser)
+    throw new Error(
+      'Statement layout is not recognized. Pass a custom parser or use a Riverbend or Northstar text layout.'
+    );
+  return parser.parse(ingest);
 }

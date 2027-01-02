@@ -11,6 +11,10 @@ OCR is not bundled. Pages with no text layer are marked needsOcr.`;
 }
 
 const [command, file] = process.argv.slice(2);
+if (command === 'help' || command === '--help' || command === '-h') {
+  console.log(usage());
+  process.exit(0);
+}
 if (command !== 'extract' || !file) {
   console.error(usage());
   process.exit(1);
