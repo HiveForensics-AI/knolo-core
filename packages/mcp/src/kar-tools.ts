@@ -25,9 +25,24 @@ export const KAR_SATISFIED_STATEMENT =
 export const CORTEX_VERIFY_STATEMENT =
   'Verification checks that the trace matches the image. It does not mean the answer is true.';
 
-function hasOwnProtoKey(root: unknown): boolean {
+const MAX_PROTO_SCAN_NODES = 65536;
+const MAX_PROTO_SCAN_KEYS = 65536;
+
+type ProtoScanOutcome = 'ok' | 'proto' | 'invalid';
+
+function isArraySafe(value: unknown): boolean | null {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return null;
+  }
+}
+
+function inspectProtoSafety(root: unknown): ProtoScanOutcome {
   const stack: unknown[] = [root];
   const seen = new Set<object>();
+  let scannedKeys = 0;
+
   while (stack.length > 0) {
     const current = stack.pop();
     if (typeof current !== 'object' || current === null) {
@@ -36,23 +51,43 @@ function hasOwnProtoKey(root: unknown): boolean {
     if (seen.has(current)) {
       continue;
     }
+    if (seen.size >= MAX_PROTO_SCAN_NODES) {
+      return 'invalid';
+    }
     seen.add(current);
-    if (Array.isArray(current)) {
-      for (let index = 0; index < current.length; index += 1) {
-        if (Object.prototype.hasOwnProperty.call(current, index)) {
-          stack.push(current[index]);
-        }
+
+    let keys: string[];
+    try {
+      if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+        return 'proto';
       }
-      continue;
+      // Exercise IsArray inside try so revoked Proxies fail closed.
+      Array.isArray(current);
+      // Object.keys enumerates only populated own keys in O(populated)
+      // instead of O(array.length), preventing sparse-array DoS hangs.
+      keys = Object.keys(current);
+    } catch {
+      return 'invalid';
     }
-    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
-      return true;
-    }
-    for (const key of Object.keys(current)) {
-      stack.push((current as Record<string, unknown>)[key]);
+
+    for (let index = 0; index < keys.length; index += 1) {
+      scannedKeys += 1;
+      if (scannedKeys > MAX_PROTO_SCAN_KEYS) {
+        return 'invalid';
+      }
+      const key = keys[index]!;
+      let child: unknown;
+      try {
+        child = (current as Record<string, unknown>)[key];
+      } catch {
+        return 'invalid';
+      }
+      if (typeof child === 'object' && child !== null) {
+        stack.push(child);
+      }
     }
   }
-  return false;
+  return 'ok';
 }
 
 // Zod's z.record() and z.object() silently strip own "__proto__" keys when
@@ -60,17 +95,32 @@ function hasOwnProtoKey(root: unknown): boolean {
 // and mutating KAR/Cortex tool payloads before verification.
 function guardProto<T extends z.ZodType>(label: string, schema: T) {
   return z.preprocess((value, context) => {
-    if (
-      typeof value === 'object' &&
-      value !== null &&
-      !Array.isArray(value) &&
-      hasOwnProtoKey(value)
-    ) {
-      context.addIssue({
-        code: 'custom',
-        message: `${label} must not contain an own __proto__ property.`,
-      });
-      return z.NEVER;
+    if (typeof value === 'object' && value !== null) {
+      const arrayFlag = isArraySafe(value);
+      if (arrayFlag === null) {
+        context.addIssue({
+          code: 'custom',
+          message: `${label} must be a valid JSON object.`,
+        });
+        return z.NEVER;
+      }
+      if (!arrayFlag) {
+        const outcome = inspectProtoSafety(value);
+        if (outcome === 'proto') {
+          context.addIssue({
+            code: 'custom',
+            message: `${label} must not contain an own __proto__ property.`,
+          });
+          return z.NEVER;
+        }
+        if (outcome === 'invalid') {
+          context.addIssue({
+            code: 'custom',
+            message: `${label} must be a valid JSON object.`,
+          });
+          return z.NEVER;
+        }
+      }
     }
     return value;
   }, schema);
@@ -140,14 +190,34 @@ function requireGraph(
 // A trace from a session with a bound graph has knowledgeRoot in its image
 // identity, even when no KAR evaluation ran. It verifies only with the graph.
 function bindsGraph(answer: unknown): boolean {
-  if (!answer || typeof answer !== 'object' || Array.isArray(answer))
+  try {
+    if (!answer || typeof answer !== 'object' || Array.isArray(answer)) {
+      return false;
+    }
+    const record = answer as {
+      karEvaluations?: unknown;
+      image?: { knowledgeRoot?: unknown } | null;
+    };
+    const karEvaluations = Object.prototype.hasOwnProperty.call(
+      record,
+      'karEvaluations'
+    )
+      ? record.karEvaluations
+      : undefined;
+    if (Array.isArray(karEvaluations) && karEvaluations.length > 0) return true;
+    const image = Object.prototype.hasOwnProperty.call(record, 'image')
+      ? record.image
+      : undefined;
+    if (image && typeof image === 'object' && !Array.isArray(image)) {
+      return (
+        Object.prototype.hasOwnProperty.call(image, 'knowledgeRoot') &&
+        typeof image.knowledgeRoot === 'string'
+      );
+    }
     return false;
-  const { karEvaluations, image } = answer as {
-    karEvaluations?: unknown;
-    image?: { knowledgeRoot?: unknown } | null;
-  };
-  if (Array.isArray(karEvaluations) && karEvaluations.length > 0) return true;
-  return typeof image?.knowledgeRoot === 'string';
+  } catch {
+    return false;
+  }
 }
 
 function omitted(value: unknown): value is null | undefined {
@@ -159,13 +229,18 @@ function questionOf(
   supplied: string | null | undefined
 ): string {
   if (!omitted(supplied)) return supplied;
-  if (
-    answer &&
-    typeof answer === 'object' &&
-    'question' in answer &&
-    typeof answer.question === 'string'
-  ) {
-    return answer.question;
+  try {
+    if (
+      answer &&
+      typeof answer === 'object' &&
+      !Array.isArray(answer) &&
+      Object.prototype.hasOwnProperty.call(answer, 'question')
+    ) {
+      const q = (answer as { question?: unknown }).question;
+      if (typeof q === 'string') return q;
+    }
+  } catch {
+    return '';
   }
   return '';
 }
