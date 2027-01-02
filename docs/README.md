@@ -33,6 +33,9 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
   integrity check.
 - [Run log](guides/runlog.md) — write, verify, and redact a hash-chained
   agent run log. A run log is an integrity check.
+- [Cited case timeline](guides/case-timeline.md) — build a local cited
+  transaction timeline from synthetic bank-statement PDFs and verify the
+  export offline. A receipt proves integrity, not truth.
 - [Claim-level freshness receipt](guides/freshness-receipt.md) — audit
   `review_by`, `owner`, and `source` metadata before packing or on a V5 image
   with `knolo freshness`. A freshness receipt checks declared metadata and does
@@ -92,6 +95,13 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
   rules.
 - [`@knolo/evidence-gate`](../packages/evidence-gate/README.md) — the current
   TypeScript vertical slice for deterministic claim-level verification.
+- [`@knolo/ingest-pdf`](../packages/ingest-pdf/README.md) — local PDF
+  text-layer ingest with file, page, line, and character locators. OCR is an
+  optional adapter.
+- [`@knolo/case-timeline`](../packages/case-timeline/README.md) — cited
+  transaction timeline, gap flags, and an offline verification export. The
+  tool is designed to support evidence work. It is not a claim of
+  admissibility.
 - [KAR](kar/README.md) — minimum evidence-set retrieval over a Committed
   Evidence Graph. Import it from `@knolo/core/kar`. The root `@knolo/core`
   entry does not load it.

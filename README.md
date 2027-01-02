@@ -173,6 +173,8 @@ The boundary is intentional. Knolo owns the artifact, identity, evidence, roots,
 | Domain Packs            | Review-required rules, vocabulary, and plan templates                         | `domains/`                     |
 | Agent boundary          | Durable runs, evidence-aware context, policy, and authority primitives        | `@knolo/core`                  |
 | Evidence Gate           | Claim-level support, conflict, abstention, and offline certificate checks     | `@knolo/evidence-gate`         |
+| PDF ingest              | Local text-layer PDF source records with file, page, line, and char locators  | `@knolo/ingest-pdf`            |
+| Case timeline           | Cited statement transactions, gap flags, and an offline verification export   | `@knolo/case-timeline`         |
 | Operations              | Health, diagnostics, Studio snapshot, sync, merge, and replay                 | `@knolo/core` and `@knolo/cli` |
 | Application integration | LangChain, LlamaIndex, Python, ICP, and starter workspace paths               | `examples/`, `packages/`       |
 | Behavior packs          | Deterministic scoped procedures, constraints, context selection, and receipts | `@knolo/reflex`                |
@@ -538,6 +540,8 @@ packages/core-python/ Python V5 verifier/query package (5.6.0), including public
 packages/icp-canister/ Internet Computer compatibility package (5.5.1, no KAR or Cortex)
 packages/mcp/        `@knolo/mcp` read-only stdio MCP server for a pinned Knowledge Image (0.2.7)
 packages/reflex/     `@knolo/reflex` verifiable behavior packs (0.2.2)
+packages/ingest-pdf/ `@knolo/ingest-pdf` local PDF source records with locators (0.1.0, unpublished)
+packages/case-timeline/ `@knolo/case-timeline` cited statement timeline prototype (0.1.0, unpublished)
 domains/             Review-required Domain Packs
 examples/kar-v6/     Redistributable KAR demos
 examples/cortex-v1/  Cortex find / abstain / verify demo
