@@ -82,6 +82,12 @@ export function planKnowledgeSyncMergeV5(
   if (local.commitDigest === remote.commitDigest || local.stateRoot === remote.stateRoot) throw new Error('V5 merge planning requires divergent images.');
   if (!local.parents.includes(ancestor.commitDigest) || !remote.parents.includes(ancestor.commitDigest) || local.sequence <= ancestor.sequence || remote.sequence <= ancestor.sequence) throw new Error(`V5 merge planning requires both images to directly descend from the supplied ancestor. ${descentProblem(local, remote, ancestor)}`);
   if (local.keyringRoot !== remote.keyringRoot || local.keyringRoot !== ancestor.keyringRoot) throw new Error('V5 merge planning requires matching keyring roots. Pass the same keyring root for the local, the remote and the ancestor image, or none.');
+  if (
+    (remote.sequence > local.sequence && remote.parents.includes(local.commitDigest)) ||
+    (local.sequence > remote.sequence && local.parents.includes(remote.commitDigest))
+  ) {
+    throw new Error('V5 merge planning requires divergent images. One image is a direct fast-forward of the other.');
+  }
 
   const ancestorObjectIds = new Set(ancestorImage.objects.map((object) => object.id));
   const ancestorEventIds = new Set(ancestorImage.events.map((event) => event.id));

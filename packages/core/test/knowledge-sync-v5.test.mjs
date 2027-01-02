@@ -53,6 +53,38 @@ test('V5 sync summaries and plans distinguish equality, fast-forward, and diverg
   assert.deepEqual(conflict.pullEventIds, []);
 });
 
+function scheduleImages() {
+  const base = imageWith('calendar', 'Opening hours');
+  const monday = imageWith('monday', 'Monday: 9-5', base);
+  const updated = createKnowledgeImageV5({
+    baseImage: monday,
+    additionalParents: [base.commitDigest],
+    actor: 'calendar',
+    objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('Tuesday: 9-5'), meta: {} }],
+  });
+  return { base, monday, updated };
+}
+
+test('V5 merge planning accepts a two-parent image and a divergent sibling', () => {
+  const { base, updated } = scheduleImages();
+  const holiday = imageWith('holiday', 'Holiday: closed', base);
+  assert.equal(compareKnowledgeSyncImagesV5(holiday, updated).relation, 'diverged');
+  const plan = planKnowledgeSyncMergeV5(holiday, updated, base);
+  assert.equal(plan.relation, 'diverged');
+  verifyKnowledgeMergePlanV5(plan);
+});
+
+for (const relation of ['remote-ahead', 'local-ahead']) {
+  test(`V5 merge planning rejects a ${relation} pair even with a shared direct parent`, () => {
+    const { base, monday, updated } = scheduleImages();
+    const [local, remote] = relation === 'remote-ahead' ? [monday, updated] : [updated, monday];
+    assert.deepEqual(updated.commit.parents, [monday.commitDigest, base.commitDigest]);
+    assert.equal(compareKnowledgeSyncImagesV5(local, remote).relation, relation);
+    assert.equal(fastForwardKnowledgeImageV5(monday, updated).image.stateRoot, updated.stateRoot);
+    assert.throws(() => planKnowledgeSyncMergeV5(local, remote, base), /divergent images/i);
+  });
+}
+
 test('V5 sync summaries verify roots and stores expose read-only sync plans', () => {
   const base = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
   const child = imageWith('child', 'next', base);
