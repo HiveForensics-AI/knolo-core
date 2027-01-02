@@ -437,6 +437,25 @@ test('build produces default pack', () => {
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
 });
 
+test('the config example in the README is what knolo init writes', () => {
+  const readme = readFileSync(path.resolve('README.md'), 'utf8');
+  const example = readme.match(
+    /knolo\.config\.json Example\s+```json\r?\n([\s\S]*?)```/
+  );
+  assert.ok(example, 'the README has no config example');
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-readme-config-'));
+  runCli(['init'], cwd);
+  const configPath = path.join(cwd, 'knolo.config.json');
+  assert.deepEqual(
+    JSON.parse(example[1]),
+    JSON.parse(readFileSync(configPath, 'utf8'))
+  );
+
+  writeFileSync(configPath, example[1], 'utf8');
+  runCli(['build'], cwd);
+  assert.ok(existsSync(path.join(cwd, 'dist', 'knowledge.knolo')));
+});
+
 test('build skips empty source files instead of failing', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-empty-'));
   runCli(['init'], cwd);
