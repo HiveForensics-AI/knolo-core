@@ -1,0 +1,334 @@
+{
+  "ok": true,
+  "dmarc_scenarios": 17,
+  "spf_and_boundary_checks": 11,
+  "total_passed": 28,
+  "note": "Deterministic clean-room oracle over skill rules. This checks rule logic, not live DNS or DKIM crypto; receipts below verify pack retrieval integrity.",
+  "cases": [
+    {
+      "name": "unaligned_spf_pass_aligned_dkim_passes_dmarc",
+      "passed": true,
+      "result": {
+        "dmarc": "pass",
+        "record_found": true,
+        "policy_domain": "example.com",
+        "policy": "reject",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "none",
+        "reason": "dmarc-pass",
+        "spf_aligned": [],
+        "dkim_aligned": [
+          "brand.example"
+        ]
+      }
+    },
+    {
+      "name": "aligned_spf_pass_failing_dkim_still_passes_dmarc",
+      "passed": true,
+      "result": {
+        "dmarc": "pass",
+        "record_found": true,
+        "policy_domain": "example.com",
+        "policy": "reject",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "none",
+        "reason": "dmarc-pass",
+        "spf_aligned": [
+          "brand.example"
+        ],
+        "dkim_aligned": []
+      }
+    },
+    {
+      "name": "softfail_spf_never_creates_alignment",
+      "passed": true,
+      "result": {
+        "dmarc": "fail",
+        "record_found": true,
+        "policy_domain": "example.com",
+        "policy": "reject",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "reject",
+        "reason": "policy-applied",
+        "spf_aligned": [],
+        "dkim_aligned": []
+      }
+    },
+    {
+      "name": "strict_adkim_rejects_subdomain_dkim_relaxed_accepts",
+      "passed": true,
+      "result": {
+        "dmarc": "fail",
+        "record_found": true,
+        "policy_domain": "mail.brand.example",
+        "policy": "quarantine",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "quarantine",
+        "reason": "policy-applied",
+        "spf_aligned": [],
+        "dkim_aligned": []
+      }
+    },
+    {
+      "name": "relaxed_adkim_subdomain_dkim_accepts",
+      "passed": true,
+      "result": {
+        "dmarc": "pass",
+        "record_found": true,
+        "policy_domain": "mail.brand.example",
+        "policy": "quarantine",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "none",
+        "reason": "dmarc-pass",
+        "spf_aligned": [],
+        "dkim_aligned": [
+          "brand.example"
+        ]
+      }
+    },
+    {
+      "name": "public_suffix_naive_last2_split_trap_rejected",
+      "passed": true,
+      "result": {
+        "dmarc": "fail",
+        "record_found": true,
+        "policy_domain": "mail.example.co.uk",
+        "policy": "reject",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "reject",
+        "reason": "policy-applied",
+        "spf_aligned": [],
+        "dkim_aligned": []
+      }
+    },
+    {
+      "name": "same_org_co_uk_relaxed_aligns",
+      "passed": true,
+      "result": {
+        "dmarc": "pass",
+        "record_found": true,
+        "policy_domain": "mail.example.co.uk",
+        "policy": "reject",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "none",
+        "reason": "dmarc-pass",
+        "spf_aligned": [
+          "mx.example.co.uk"
+        ],
+        "dkim_aligned": []
+      }
+    },
+    {
+      "name": "sp_tag_overrides_p_on_subdomain",
+      "passed": true,
+      "result": {
+        "dmarc": "fail",
+        "record_found": true,
+        "policy_domain": "example.com",
+        "policy": "reject",
+        "policy_tag": "sp",
+        "pct": 100,
+        "disposition": "reject",
+        "reason": "policy-applied",
+        "spf_aligned": [],
+        "dkim_aligned": []
+      }
+    },
+    {
+      "name": "sp_absent_falls_back_to_org_p",
+      "passed": true,
+      "result": {
+        "dmarc": "fail",
+        "record_found": true,
+        "policy_domain": "example.com",
+        "policy": "quarantine",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "quarantine",
+        "reason": "policy-applied",
+        "spf_aligned": [],
+        "dkim_aligned": []
+      }
+    },
+    {
+      "name": "pct_zero_exempts_failing_message",
+      "passed": true,
+      "result": {
+        "dmarc": "fail",
+        "record_found": true,
+        "policy_domain": "example.com",
+        "policy": "reject",
+        "policy_tag": "p",
+        "pct": 0,
+        "disposition": "none",
+        "reason": "pct-exempt",
+        "spf_aligned": [],
+        "dkim_aligned": []
+      }
+    },
+    {
+      "name": "pct_boundary_roll_49_vs_50_at_50pct",
+      "passed": true,
+      "result": {
+        "dmarc": "fail",
+        "record_found": true,
+        "policy_domain": "example.com",
+        "policy": "reject",
+        "policy_tag": "p",
+        "pct": 50,
+        "disposition": "reject",
+        "reason": "policy-applied",
+        "spf_aligned": [],
+        "dkim_aligned": []
+      }
+    },
+    {
+      "name": "pct_boundary_roll_50_exempt",
+      "passed": true,
+      "result": {
+        "dmarc": "fail",
+        "record_found": true,
+        "policy_domain": "example.com",
+        "policy": "reject",
+        "policy_tag": "p",
+        "pct": 50,
+        "disposition": "none",
+        "reason": "pct-exempt",
+        "spf_aligned": [],
+        "dkim_aligned": []
+      }
+    },
+    {
+      "name": "p_none_never_rejects",
+      "passed": true,
+      "result": {
+        "dmarc": "fail",
+        "record_found": true,
+        "policy_domain": "example.com",
+        "policy": "none",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "none",
+        "reason": "policy-none",
+        "spf_aligned": [],
+        "dkim_aligned": []
+      }
+    },
+    {
+      "name": "multiple_from_domains_not_evaluated",
+      "passed": true,
+      "result": {
+        "dmarc": "not-evaluated",
+        "reason": "multi-or-duplicate-from",
+        "record_found": false,
+        "policy": null,
+        "disposition": "none"
+      }
+    },
+    {
+      "name": "multiple_dkim_signatures_one_aligned_pass_suffices",
+      "passed": true,
+      "result": {
+        "dmarc": "pass",
+        "record_found": true,
+        "policy_domain": "example.com",
+        "policy": "reject",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "none",
+        "reason": "dmarc-pass",
+        "spf_aligned": [],
+        "dkim_aligned": [
+          "brand.example"
+        ]
+      }
+    },
+    {
+      "name": "external_report_authorized_by_txt",
+      "passed": true,
+      "result": {
+        "dmarc": "fail",
+        "record_found": true,
+        "policy_domain": "brand.example",
+        "policy": "reject",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "reject",
+        "reason": "policy-applied",
+        "spf_aligned": [],
+        "dkim_aligned": [],
+        "report_auth_query": "brand.example._report._dmarc.thirdparty.example",
+        "report_authorized": true
+      }
+    },
+    {
+      "name": "external_report_unauthorized_without_txt",
+      "passed": true,
+      "result": {
+        "dmarc": "fail",
+        "record_found": true,
+        "policy_domain": "brand.example",
+        "policy": "reject",
+        "policy_tag": "p",
+        "pct": 100,
+        "disposition": "reject",
+        "reason": "policy-applied",
+        "spf_aligned": [],
+        "dkim_aligned": [],
+        "report_auth_query": "brand.example._report._dmarc.thirdparty.example",
+        "report_authorized": false
+      }
+    },
+    {
+      "name": "spf_only_unrelated_txt_is_none",
+      "passed": true
+    },
+    {
+      "name": "spf_valid_plus_unrelated_txt_uses_spf_record",
+      "passed": true
+    },
+    {
+      "name": "spf_two_vspf1_records_permerror",
+      "passed": true
+    },
+    {
+      "name": "spf_include_fail_does_not_abort_next_mechanism",
+      "passed": true
+    },
+    {
+      "name": "spf_include_permerror_propagates",
+      "passed": true
+    },
+    {
+      "name": "spf_11_dns_terms_permerror",
+      "passed": true
+    },
+    {
+      "name": "spf_10_dns_terms_allowed_reaches_all",
+      "passed": true
+    },
+    {
+      "name": "spf_3_void_lookups_permerror",
+      "passed": true
+    },
+    {
+      "name": "spf_redirect_evaluated_when_no_match",
+      "passed": true
+    },
+    {
+      "name": "public_suffix_org_domain_is_none",
+      "passed": true
+    },
+    {
+      "name": "org_domain_deep_subdomain",
+      "passed": true
+    }
+  ]
+}
