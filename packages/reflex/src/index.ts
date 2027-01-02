@@ -96,7 +96,7 @@ export function validateReflexManifestV1(
   for (const key of required.slice(1)) {
     const ids = value[key];
     if (
-      !Array.isArray(ids) ||
+      !safeIsArray(ids) ||
       ids.some((id) => typeof id !== 'string' || !DIGEST_PATTERN.test(id))
     ) {
       throw new Error(`Invalid Reflex manifest IDs: ${key}.`);
@@ -166,7 +166,7 @@ export function validateReflexAtomV1(
   }
   if (value.scope.requiredInputs !== undefined) {
     if (
-      !Array.isArray(value.scope.requiredInputs) ||
+      !safeIsArray(value.scope.requiredInputs) ||
       value.scope.requiredInputs.some(
         (input) => typeof input !== 'string' || !input.trim()
       )
@@ -244,64 +244,291 @@ export function validateReflexBundleV1(
   validateReflexOutputSchemaV1(value.outputSchema);
 }
 
+const MAX_OUTPUT_SCHEMA_DEPTH = 64;
+const OUTPUT_SCHEMA_ALLOWED_KEYS = new Set([
+  'type',
+  'required',
+  'properties',
+  'additionalProperties',
+  'items',
+  'enum',
+  'const',
+]);
+const OUTPUT_SCHEMA_TYPES = new Set([
+  'object',
+  'array',
+  'string',
+  'number',
+  'integer',
+  'boolean',
+  'null',
+]);
+
+function safeOwnKeys(value: object, message: string): string[] {
+  try {
+    return Object.keys(value);
+  } catch {
+    throw new Error(message);
+  }
+}
+
+function safeReadOwn(
+  value: object,
+  key: PropertyKey,
+  message: string
+): { present: boolean; value: unknown } {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) {
+      return { present: false, value: undefined };
+    }
+    return {
+      present: true,
+      value: (value as Record<PropertyKey, unknown>)[key],
+    };
+  } catch {
+    throw new Error(message);
+  }
+}
+
+function safeArrayLength(value: unknown[], message: string): number {
+  let len: unknown;
+  try {
+    len = value.length;
+  } catch {
+    throw new Error(message);
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
+    throw new Error(message);
+  }
+  return len;
+}
+
+function assertFiniteJsonValue(
+  value: unknown,
+  label: string,
+  ancestors: Set<object>,
+  depth: number
+): void {
+  if (depth > MAX_OUTPUT_SCHEMA_DEPTH) {
+    throw new Error(`Reflex output ${label} exceeds maximum nesting depth.`);
+  }
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error(`Invalid Reflex output ${label}.`);
+    }
+    return;
+  }
+  const invalidMsg = `Invalid Reflex output ${label}.`;
+  if (safeIsArray(value)) {
+    if (ancestors.has(value)) {
+      throw new Error(`Reflex output ${label} cannot be circular.`);
+    }
+    ancestors.add(value);
+    try {
+      const len = safeArrayLength(value, invalidMsg);
+      for (let i = 0; i < len; i += 1) {
+        const elem = safeReadOwn(value, i, invalidMsg);
+        if (!elem.present) {
+          throw new Error(invalidMsg);
+        }
+        assertFiniteJsonValue(elem.value, label, ancestors, depth + 1);
+      }
+    } finally {
+      ancestors.delete(value);
+    }
+    return;
+  }
+  if (isPlainJsonObject(value)) {
+    if (ancestors.has(value)) {
+      throw new Error(`Reflex output ${label} cannot be circular.`);
+    }
+    ancestors.add(value);
+    try {
+      const keys = safeOwnKeys(value, invalidMsg);
+      for (const key of keys) {
+        const entry = safeReadOwn(value, key, invalidMsg);
+        if (!entry.present) {
+          throw new Error(invalidMsg);
+        }
+        assertFiniteJsonValue(entry.value, label, ancestors, depth + 1);
+      }
+    } finally {
+      ancestors.delete(value);
+    }
+    return;
+  }
+  throw new Error(invalidMsg);
+}
+
+function validateOutputSchemaNode(
+  schema: unknown,
+  ancestors: Set<object>,
+  depth: number
+): void {
+  if (!isPlainJsonObject(schema)) {
+    throw new Error('Invalid Reflex output schema.');
+  }
+  if (ancestors.has(schema)) {
+    throw new Error('Reflex output schema cannot be circular.');
+  }
+  if (depth > MAX_OUTPUT_SCHEMA_DEPTH) {
+    throw new Error('Reflex output schema exceeds maximum nesting depth.');
+  }
+  ancestors.add(schema);
+  try {
+    const keys = safeOwnKeys(schema, 'Invalid Reflex output schema.');
+    for (const key of keys) {
+      if (!OUTPUT_SCHEMA_ALLOWED_KEYS.has(key))
+        throw new Error(`Unsupported Reflex output schema keyword: ${key}.`);
+    }
+    const typeEntry = safeReadOwn(
+      schema,
+      'type',
+      'Invalid Reflex output schema.'
+    );
+    const schemaType = typeEntry.present ? typeEntry.value : undefined;
+    if (schemaType !== undefined) {
+      if (
+        typeof schemaType !== 'string' ||
+        !OUTPUT_SCHEMA_TYPES.has(schemaType)
+      )
+        throw new Error('Invalid Reflex output schema type.');
+    }
+    const requiredEntry = safeReadOwn(
+      schema,
+      'required',
+      'Invalid Reflex output schema required fields.'
+    );
+    const required = requiredEntry.present ? requiredEntry.value : undefined;
+    if (required !== undefined) {
+      if (!safeIsArray(required))
+        throw new Error('Invalid Reflex output schema required fields.');
+      const reqLen = safeArrayLength(
+        required,
+        'Invalid Reflex output schema required fields.'
+      );
+      const seenRequired = new Set<string>();
+      for (let i = 0; i < reqLen; i += 1) {
+        const fieldEntry = safeReadOwn(
+          required,
+          i,
+          'Invalid Reflex output schema required fields.'
+        );
+        if (!fieldEntry.present || typeof fieldEntry.value !== 'string') {
+          throw new Error('Invalid Reflex output schema required fields.');
+        }
+        if (seenRequired.has(fieldEntry.value)) {
+          throw new Error('Duplicate Reflex output schema required field.');
+        }
+        seenRequired.add(fieldEntry.value);
+      }
+    }
+    const propertiesEntry = safeReadOwn(
+      schema,
+      'properties',
+      'Invalid Reflex output schema properties.'
+    );
+    const properties = propertiesEntry.present
+      ? propertiesEntry.value
+      : undefined;
+    if (properties !== undefined) {
+      if (!isPlainJsonObject(properties))
+        throw new Error('Invalid Reflex output schema properties.');
+      const propKeys = safeOwnKeys(
+        properties,
+        'Invalid Reflex output schema properties.'
+      );
+      for (const propKey of propKeys) {
+        const childEntry = safeReadOwn(
+          properties,
+          propKey,
+          'Invalid Reflex output schema properties.'
+        );
+        if (!childEntry.present || !isPlainJsonObject(childEntry.value))
+          throw new Error('Invalid Reflex output property schema.');
+        validateOutputSchemaNode(childEntry.value, ancestors, depth + 1);
+      }
+    }
+    const additionalEntry = safeReadOwn(
+      schema,
+      'additionalProperties',
+      'Invalid Reflex output additionalProperties flag.'
+    );
+    const additionalProperties = additionalEntry.present
+      ? additionalEntry.value
+      : undefined;
+    if (
+      additionalProperties !== undefined &&
+      typeof additionalProperties !== 'boolean'
+    )
+      throw new Error('Invalid Reflex output additionalProperties flag.');
+    const itemsEntry = safeReadOwn(
+      schema,
+      'items',
+      'Invalid Reflex output array item schema.'
+    );
+    const items = itemsEntry.present ? itemsEntry.value : undefined;
+    if (items !== undefined) {
+      if (!isPlainJsonObject(items))
+        throw new Error('Invalid Reflex output array item schema.');
+      validateOutputSchemaNode(items, ancestors, depth + 1);
+    }
+    const enumEntry = safeReadOwn(
+      schema,
+      'enum',
+      'Invalid Reflex output enum.'
+    );
+    const enumValues = enumEntry.present ? enumEntry.value : undefined;
+    if (enumValues !== undefined) {
+      if (!safeIsArray(enumValues))
+        throw new Error('Invalid Reflex output enum.');
+      const enumLen = safeArrayLength(
+        enumValues,
+        'Invalid Reflex output enum.'
+      );
+      if (enumLen === 0) throw new Error('Invalid Reflex output enum.');
+      for (let i = 0; i < enumLen; i += 1) {
+        const itemEntry = safeReadOwn(
+          enumValues,
+          i,
+          'Invalid Reflex output enum.'
+        );
+        if (!itemEntry.present) {
+          throw new Error('Invalid Reflex output enum.');
+        }
+        assertFiniteJsonValue(itemEntry.value, 'enum', new Set(), depth + 1);
+      }
+    }
+    const constEntry = safeReadOwn(
+      schema,
+      'const',
+      'Invalid Reflex output const.'
+    );
+    if (constEntry.present) {
+      assertFiniteJsonValue(constEntry.value, 'const', new Set(), depth + 1);
+    }
+  } finally {
+    ancestors.delete(schema);
+  }
+}
+
 /** Validate the deliberately small, fail-closed output-schema subset. */
 export function validateReflexOutputSchemaV1(
   schema: Record<string, unknown>
 ): void {
-  const allowed = new Set([
-    'type',
-    'required',
-    'properties',
-    'additionalProperties',
-    'items',
-    'enum',
-    'const',
-  ]);
-  for (const key of Object.keys(schema)) {
-    if (!allowed.has(key))
-      throw new Error(`Unsupported Reflex output schema keyword: ${key}.`);
-  }
-  if (schema.type !== undefined) {
-    const types = new Set([
-      'object',
-      'array',
-      'string',
-      'number',
-      'integer',
-      'boolean',
-      'null',
-    ]);
-    if (typeof schema.type !== 'string' || !types.has(schema.type))
-      throw new Error('Invalid Reflex output schema type.');
-  }
-  if (schema.required !== undefined) {
-    if (
-      !Array.isArray(schema.required) ||
-      schema.required.some((field) => typeof field !== 'string')
-    )
-      throw new Error('Invalid Reflex output schema required fields.');
-  }
-  if (schema.properties !== undefined) {
-    if (!isRecord(schema.properties))
-      throw new Error('Invalid Reflex output schema properties.');
-    for (const child of Object.values(schema.properties)) {
-      if (!isRecord(child))
-        throw new Error('Invalid Reflex output property schema.');
-      validateReflexOutputSchemaV1(child);
-    }
-  }
-  if (
-    schema.additionalProperties !== undefined &&
-    typeof schema.additionalProperties !== 'boolean'
-  )
-    throw new Error('Invalid Reflex output additionalProperties flag.');
-  if (schema.items !== undefined) {
-    if (!isRecord(schema.items))
-      throw new Error('Invalid Reflex output array item schema.');
-    validateReflexOutputSchemaV1(schema.items);
-  }
-  if (schema.enum !== undefined && !Array.isArray(schema.enum))
-    throw new Error('Invalid Reflex output enum.');
+  validateOutputSchemaNode(schema, new Set(), 0);
 }
 
 function assertKnownFields(
@@ -320,7 +547,7 @@ function assertDigestArray(
   label: string
 ): asserts value is string[] {
   if (
-    !Array.isArray(value) ||
+    !safeIsArray(value) ||
     value.some((id) => typeof id !== 'string' || !DIGEST_PATTERN.test(id))
   ) {
     throw new Error(`Invalid Reflex ${label}.`);
@@ -334,7 +561,7 @@ function assertRelationArray(
   label: string
 ): asserts value is string[] {
   if (
-    !Array.isArray(value) ||
+    !safeIsArray(value) ||
     value.some(
       (id) =>
         typeof id !== 'string' ||
@@ -357,8 +584,126 @@ function sameStringArray(left: string[], right: string[]): boolean {
 const LOGICAL_KEY_PATTERN =
   /^[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)+$/;
 
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+const EXOTIC_BRAND_PROBE: object = {};
+const EXOTIC_BRAND_NOOP = (): void => {};
+const EXOTIC_BRAND_CALLS: Array<[Function, unknown[]]> = [
+  [Date.prototype.getTime, []],
+  [WeakMap.prototype.has, [EXOTIC_BRAND_PROBE]],
+  [WeakSet.prototype.has, [EXOTIC_BRAND_PROBE]],
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  ...(typeof BigInt === 'function'
+    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof WeakRef === 'function'
+    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? ([
+        [FinalizationRegistry.prototype.unregister, [EXOTIC_BRAND_PROBE]],
+      ] as Array<[Function, unknown[]]>)
+    : []),
+];
+const EXOTIC_BRAND_GETTERS: Array<(() => unknown) | undefined> = [
+  Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get,
+  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get,
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined,
+  Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get,
+];
+const EXOTIC_TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+
+function hasExoticBuiltInBrand(value: object): boolean {
+  if (ArrayBuffer.isView(value) || value instanceof Error) return true;
+  try {
+    if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) {
+      return true;
+    }
+    if (Object.prototype.toString.call(value) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try {
+    const derived = Reflect.apply(Promise.prototype.then, value, [
+      EXOTIC_BRAND_NOOP,
+      EXOTIC_BRAND_NOOP,
+    ]) as Promise<unknown> | undefined;
+    if (derived && typeof derived.catch === 'function') {
+      derived.catch(EXOTIC_BRAND_NOOP);
+    }
+    return true;
+  } catch {
+    // Not a Promise.
+  }
+  for (const [fn, args] of EXOTIC_BRAND_CALLS) {
+    try {
+      Reflect.apply(fn, value, args);
+      return true;
+    } catch {
+      // Not this built-in slot.
+    }
+  }
+  for (const getter of EXOTIC_BRAND_GETTERS) {
+    if (!getter) continue;
+    try {
+      Reflect.apply(getter, value, []);
+      return true;
+    } catch {
+      // Not this built-in slot.
+    }
+  }
+  if (EXOTIC_TYPED_ARRAY_TAG) {
+    try {
+      if (Reflect.apply(EXOTIC_TYPED_ARRAY_TAG, value, []) !== undefined) {
+        return true;
+      }
+    } catch {
+      // Not a TypedArray.
+    }
+  }
+  return false;
+}
+
+function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBuiltInBrand(value);
+  } catch {
+    return false;
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    Object.getPrototypeOf(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export { buildReflexImageV1, computeReflexBehaviorRootV1 } from './compiler.js';
