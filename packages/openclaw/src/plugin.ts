@@ -8,6 +8,12 @@ import {
   executeWithCurrentToolContext,
   type KnoloToolContext,
 } from './tool_context.js';
+import {
+  assertStatusParameters,
+  snapshotGetParameters,
+  snapshotSearchParameters,
+  snapshotVerifyImageId,
+} from './tool_parameters.js';
 
 const serviceFor = createServiceCache();
 
@@ -68,7 +74,11 @@ export default defineToolPlugin({
           config: api.pluginConfig,
           toolContext,
           operation: (service, parameters, caller, assertCurrent) =>
-            service.search(parameters as never, caller, assertCurrent),
+            service.search(
+              snapshotSearchParameters(parameters),
+              caller,
+              assertCurrent
+            ),
         });
       },
     }),
@@ -99,7 +109,7 @@ export default defineToolPlugin({
           config: api.pluginConfig,
           toolContext,
           operation: (service, parameters, caller) =>
-            service.get(parameters as never, caller),
+            service.get(snapshotGetParameters(parameters), caller),
         });
       },
     }),
@@ -122,10 +132,7 @@ export default defineToolPlugin({
           config: api.pluginConfig,
           toolContext,
           operation: (service, parameters, caller) =>
-            service.verify(
-              (parameters as { imageId?: string }).imageId,
-              caller
-            ),
+            service.verify(snapshotVerifyImageId(parameters), caller),
         });
       },
     }),
@@ -143,8 +150,10 @@ export default defineToolPlugin({
           parameters: Type.Object({}),
           config: api.pluginConfig,
           toolContext,
-          operation: async (service, _parameters, caller) =>
-            service.status(caller),
+          operation: async (service, parameters, caller) => {
+            assertStatusParameters(parameters);
+            return service.status(caller);
+          },
         });
       },
     }),
