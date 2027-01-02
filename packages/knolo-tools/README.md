@@ -54,3 +54,31 @@ host-supplied identity. A verdict describes the contract, not real-world
 truth. `BOUND_EXCEEDED` returns no certificate.
 A clean install resolves that range to the published 0.1.0 package, because
 `0.2.5` does not satisfy it. This tree stamps `@knolo/tools@0.2.5`. `@knolo/tools@0.2.3` stays published. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools.
+
+## Fit search results into a JSON byte limit
+
+A host may need to fit a response into one message. Per-excerpt limits
+cannot account for receipts, other images, or escaping in the JSON body.
+Pass the unmodified service result to `fitSearchJson` before sending it.
+
+```js
+import { fitSearchJson } from '@knolo/tools';
+
+const result = await service.search({ query: 'parcel' }, caller);
+const reply = fitSearchJson(result, 8192);
+if (reply.ok) {
+  sendBody(reply.json, { omittedHits: reply.omittedHits });
+} else {
+  requestLargerBudget(reply.minimumBytes);
+}
+```
+
+The budget covers only the compact UTF-8 JSON string. Send it directly,
+report omissions separately, and allow for transport framing. A model
+token limit needs its own tokenizer. The helper keeps all receipt references,
+including misses, and the first hit from each image that returned hits.
+If these cannot fit, it reports their exact combined size with the envelope.
+It tries further hits one rank at a time across images in first-seen order.
+When one hit is too large, that image's remaining hits are skipped. Output
+keeps the original order, excerpts and byte ranges. Receipts still describe
+the full search. No new search or audit write occurs.

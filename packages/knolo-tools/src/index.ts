@@ -2161,6 +2161,7 @@ function safeErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'unknown error';
 }
 
+export { fitSearchJson, type KnoloSearchJson } from './search-json.js';
 export {
   citeReceiptBundle,
   buildVerifiedAnswer,
