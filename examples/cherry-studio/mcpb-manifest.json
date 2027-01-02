@@ -1,0 +1,58 @@
+{
+  "manifest_version": "0.3",
+  "name": "knolo",
+  "display_name": "Knolo",
+  "version": "0.2.7",
+  "description": "Read-only Knolo search and verification over a pinned local Knowledge Image.",
+  "author": {
+    "name": "HiveForensics-AI",
+    "url": "https://github.com/HiveForensics-AI/knolo-core"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HiveForensics-AI/knolo-core"
+  },
+  "server": {
+    "type": "node",
+    "mcp_config": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@knolo/mcp@0.2.7",
+        "--config",
+        "${user_config.knolo_mcp_config}"
+      ],
+      "env": {
+        "KNOLO_MCP_CONFIG": "${user_config.knolo_mcp_config}"
+      }
+    }
+  },
+  "user_config": {
+    "knolo_mcp_config": {
+      "type": "file",
+      "title": "Knolo MCP config file",
+      "description": "Absolute path to your local knolo-mcp.json pointing at a pinned Knowledge Image.",
+      "required": true,
+      "sensitive": false
+    }
+  },
+  "tools": [
+    {
+      "name": "knolo_search",
+      "description": "Search a pinned Knowledge Image and write a query receipt."
+    },
+    {
+      "name": "knolo_get",
+      "description": "Read an authorized evidence object at the pinned state root."
+    },
+    {
+      "name": "knolo_verify",
+      "description": "Verify local bytes, state root, and policy root of pinned mounts."
+    },
+    {
+      "name": "knolo_status",
+      "description": "Show caller-visible mounted Knowledge Images and status."
+    }
+  ]
+}
