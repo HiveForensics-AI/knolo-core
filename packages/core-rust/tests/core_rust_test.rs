@@ -81,6 +81,32 @@ fn namespace_filter_works() {
     assert_eq!(hits[0].namespace.as_deref(), Some("docs"));
 }
 
+/// `JSON.stringify` escapes line breaks, tabs, and backslashes. The state root is
+/// the one `migrateV4ToV5` in @knolo/core gives for the same bytes.
+#[test]
+fn legacy_block_text_decodes_json_escapes_like_typescript() {
+    let postings: [u32; 6] = [1, 1, 2, 4, 0, 0];
+    let blocks = r#"[{"text":"first line\nsecond line\tC:\\temp\\new \u0001 a\/b","heading":"Setup\r\nWindows \ud83d\ude00 \u00e9","docId":"docs\\setup.md","namespace":"team\\ops","len":9}]"#;
+    let mut bytes = Vec::new();
+    push_section(&mut bytes, br#"{"version":3,"stats":{"docs":1,"blocks":1,"terms":1}}"#);
+    push_section(&mut bytes, br#"[["line",1]]"#);
+    bytes.extend_from_slice(&(postings.len() as u32).to_le_bytes());
+    for posting in postings {
+        bytes.extend_from_slice(&posting.to_le_bytes());
+    }
+    push_section(&mut bytes, blocks.as_bytes());
+
+    let pack = mount_pack_from_bytes(&bytes).expect("mount should succeed");
+    assert_eq!(pack.blocks[0], "first line\nsecond line\tC:\\temp\\new \u{1} a/b");
+    assert_eq!(pack.headings[0].as_deref(), Some("Setup\r\nWindows \u{1F600} \u{E9}"));
+    assert_eq!(pack.doc_ids[0].as_deref(), Some("docs\\setup.md"));
+    let hits = query(&pack, "line", QueryOptions { namespace: Some(vec!["team\\ops".to_string()]), ..Default::default() });
+    assert_eq!(hits.len(), 1);
+
+    let migrated = migrate_v4_to_v5(&bytes).expect("migration should succeed");
+    assert_eq!(migrated.state_root, "sha256-1b2674371912f6dac2271b6f4d5860e7a73f6537e36eb387fa10642ff0bf900c");
+}
+
 #[test]
 fn rust_migration_roundtrips_through_v5_verifier() {
     let bytes = build_test_pack_bytes();
