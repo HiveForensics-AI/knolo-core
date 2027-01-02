@@ -389,6 +389,36 @@ test('a finding omits chunk paths and scopes that match credential rules', () =>
   assert.equal(JSON.stringify(report).includes(marker), false);
 });
 
+test('a bearer token is found whatever the case of the scheme name', () => {
+  const token = 'SyntheticFixtureOnly.12345-abcde';
+  for (const text of [
+    `Authorization: Bearer ${token}`,
+    `Authorization: bearer ${token}`,
+    `curl -H "authorization: bearer ${token}" https://api.example.com/v1`,
+    `AUTHORIZATION: BEARER ${token}`,
+  ]) {
+    assert.deepEqual(matchKnowledgePublishSecretsV5(text), ['bearer-token']);
+    const report = check(image({ text }));
+    assert.equal(report.ok, false, text);
+    assert.deepEqual(
+      report.findings.map((finding) => finding.detail),
+      ['matched bearer-token']
+    );
+    assert.equal(JSON.stringify(report).includes(token), false, text);
+  }
+
+  for (const text of [
+    'Send a bearer token with every request.',
+    'The response says token_type: bearer and expires_in: 3600.',
+    'Authorization: bearer <token>',
+    'authorization: bearer $ACCESS_TOKEN',
+    'Read about bearer authentication/authorization first.',
+  ]) {
+    assert.deepEqual(matchKnowledgePublishSecretsV5(text), [], text);
+    assert.equal(check(image({ text })).ok, true, text);
+  }
+});
+
 test('memory and transcripts need an explicit allow', () => {
   const built = image({ scope: 'memory', path: 'topics/note.md' });
   const refused = check(built);
