@@ -262,7 +262,12 @@ export async function httpsJson(
   if (typeof url !== 'string' || !url || /[\u0000-\u001f\u007f\s#]/.test(url)) {
     throw new Error('V5 exchange URL must be a valid https URL.');
   }
-  const target = new URL(url);
+  let target: URL;
+  try {
+    target = new URL(url);
+  } catch {
+    throw new Error('V5 exchange URL must be a valid https URL.');
+  }
   const schemeEnd = url.indexOf('://');
   const rest = schemeEnd >= 0 ? url.slice(schemeEnd + 3) : '';
   const authorityEnd = rest.search(/[/?#]/);
