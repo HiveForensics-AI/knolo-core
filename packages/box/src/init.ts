@@ -1,3 +1,4 @@
+import { types } from 'node:util';
 import {
   lstat,
   mkdir,
@@ -37,6 +38,310 @@ export const TRANSCRIPT_CANDIDATES = [
 const AGENT_ID = /^(?!\.\.?$)[a-zA-Z0-9_.-]+$/u;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const MAX_BOX_CONFIG_BYTES = 1024 * 1024;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
+const IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const SENTINEL_OBJ: object = {};
+const WELL_KNOWN_SYMBOLS = new Set<symbol>(
+  Object.getOwnPropertyNames(Symbol)
+    .map((key) => (Symbol as unknown as Record<string, unknown>)[key])
+    .filter((val): val is symbol => typeof val === 'symbol')
+);
+
+const DOM_EXCEPTION_GETTER: ((this: unknown) => unknown) | undefined = (() => {
+  if (typeof DOMException !== 'function' || !DOMException.prototype) {
+    return undefined;
+  }
+  const plainEmpty = {};
+  const plainWithFields = { name: 'x', message: 'y', code: 1 };
+  let strippedNull: object;
+  let strippedObjProto: object;
+  try {
+    strippedNull = Object.setPrototypeOf(new DOMException(''), null);
+    strippedObjProto = Object.setPrototypeOf(
+      new DOMException(''),
+      Object.prototype
+    );
+  } catch {
+    return undefined;
+  }
+  for (const prop of ['name', 'message', 'code'] as const) {
+    const getter = Object.getOwnPropertyDescriptor(
+      DOMException.prototype,
+      prop
+    )?.get;
+    if (typeof getter !== 'function') continue;
+    let throwsPlainEmpty = false;
+    try {
+      REFLECT_APPLY(getter, plainEmpty, []);
+    } catch {
+      throwsPlainEmpty = true;
+    }
+    if (!throwsPlainEmpty) continue;
+    let throwsPlainFields = false;
+    try {
+      REFLECT_APPLY(getter, plainWithFields, []);
+    } catch {
+      throwsPlainFields = true;
+    }
+    if (!throwsPlainFields) continue;
+    try {
+      REFLECT_APPLY(getter, strippedNull, []);
+      REFLECT_APPLY(getter, strippedObjProto, []);
+      return getter;
+    } catch {
+      // try next getter
+    }
+  }
+  return undefined;
+})();
+
+const DOM_EXCEPTION_BRAND_SYMBOLS: readonly symbol[] = (() => {
+  if (typeof DOMException !== 'function') return [];
+  try {
+    const sample = new DOMException('');
+    const plain = {};
+    return Object.getOwnPropertySymbols(sample).filter(
+      (sym) =>
+        !WELL_KNOWN_SYMBOLS.has(sym) && !REFLECT_APPLY(HAS_OWN, plain, [sym])
+    );
+  } catch {
+    return [];
+  }
+})();
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value: object): boolean {
+  if (
+    types.isNativeError(value) ||
+    types.isDate(value) ||
+    types.isMap(value) ||
+    types.isSet(value) ||
+    types.isRegExp(value) ||
+    types.isPromise(value) ||
+    types.isWeakMap(value) ||
+    types.isWeakSet(value) ||
+    types.isBoxedPrimitive(value) ||
+    types.isArrayBuffer(value) ||
+    types.isSharedArrayBuffer(value) ||
+    types.isDataView(value) ||
+    types.isTypedArray(value) ||
+    types.isArgumentsObject(value) ||
+    types.isGeneratorObject(value) ||
+    types.isMapIterator(value) ||
+    types.isSetIterator(value) ||
+    types.isModuleNamespaceObject(value)
+  ) {
+    return true;
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  if (URL_HREF) {
+    try {
+      REFLECT_APPLY(URL_HREF, value, []);
+      return true;
+    } catch {
+      // not a URL
+    }
+  }
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['k']);
+      return true;
+    } catch {
+      // not a URLSearchParams
+    }
+  }
+  if (DOM_EXCEPTION_GETTER) {
+    try {
+      REFLECT_APPLY(DOM_EXCEPTION_GETTER, value, []);
+      return true;
+    } catch {
+      // not a DOMException
+    }
+  }
+  if (DOM_EXCEPTION_BRAND_SYMBOLS.length > 0) {
+    try {
+      for (const sym of DOM_EXCEPTION_BRAND_SYMBOLS) {
+        if (REFLECT_APPLY(HAS_OWN, value, [sym])) return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (IS_ARRAY(value)) return false;
+    if (hasExoticBrand(value)) return false;
+    const proto = OBJ_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readOwnStrict(record: Record<string, unknown>, key: string): unknown {
+  try {
+    return REFLECT_APPLY(HAS_OWN, record, [key]) ? record[key] : undefined;
+  } catch {
+    throw new BoxError('BOX_CONFIG', `${key} could not be read safely.`);
+  }
+}
+
+function assertPathString(value: unknown, label: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.trim().length === 0 ||
+    value.includes('\0')
+  ) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `${label} must be a non-empty NUL-free path.`
+    );
+  }
+  return value;
+}
+
+function assertOptionalPathString(
+  value: unknown,
+  label: string
+): string | undefined {
+  if (value === undefined) return undefined;
+  return assertPathString(value, label);
+}
+
+function snapshotInitRequest(raw: InitRequest): InitRequest {
+  if (!isPlainRecord(raw)) {
+    throw new BoxError('BOX_CONFIG', 'initBox request must be a plain object.');
+  }
+  const configPath = assertPathString(
+    readOwnStrict(raw, 'configPath'),
+    'configPath'
+  );
+  const home = assertPathString(readOwnStrict(raw, 'home'), 'home');
+  const rawRoots = readOwnStrict(raw, 'roots');
+  if (!isArraySafe(rawRoots)) {
+    throw new BoxError('BOX_CONFIG', 'roots must be an array of paths.');
+  }
+  let len: number;
+  try {
+    len = rawRoots.length;
+  } catch {
+    throw new BoxError('BOX_CONFIG', 'roots must be an array of paths.');
+  }
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new BoxError('BOX_CONFIG', 'roots must be an array of paths.');
+  }
+  const roots: string[] = [];
+  for (let i = 0; i < len; i += 1) {
+    let present: boolean;
+    let entry: unknown;
+    try {
+      present = Boolean(REFLECT_APPLY(HAS_OWN, rawRoots, [i]));
+      entry = present ? rawRoots[i] : undefined;
+    } catch {
+      throw new BoxError('BOX_CONFIG', 'roots must be an array of paths.');
+    }
+    if (!present) {
+      throw new BoxError('BOX_CONFIG', 'roots must not be sparse.');
+    }
+    roots.push(assertPathString(entry, 'root'));
+  }
+  let endLen: number;
+  try {
+    endLen = rawRoots.length;
+  } catch {
+    throw new BoxError('BOX_CONFIG', 'roots must not mutate.');
+  }
+  if (!Object.is(endLen, len)) {
+    throw new BoxError('BOX_CONFIG', 'roots must not mutate.');
+  }
+  const rawEnv = readOwnStrict(raw, 'env');
+  let safeEnv: NodeJS.ProcessEnv | undefined;
+  if (rawEnv === undefined) {
+    safeEnv = undefined;
+  } else if (rawEnv === process.env || isPlainRecord(rawEnv)) {
+    safeEnv = rawEnv as NodeJS.ProcessEnv;
+  } else {
+    throw new BoxError('BOX_CONFIG', 'env must be a plain object.');
+  }
+  const rawAgentId = readOwnStrict(raw, 'agentId');
+  if (rawAgentId !== undefined && typeof rawAgentId !== 'string') {
+    throw new BoxError('BOX_CONFIG', 'agentId must be a string when provided.');
+  }
+  return {
+    configPath,
+    roots,
+    skills: assertOptionalPathString(readOwnStrict(raw, 'skills'), 'skills'),
+    managedSkills: assertOptionalPathString(
+      readOwnStrict(raw, 'managedSkills'),
+      'managedSkills'
+    ),
+    memory: assertOptionalPathString(readOwnStrict(raw, 'memory'), 'memory'),
+    transcripts: assertOptionalPathString(
+      readOwnStrict(raw, 'transcripts'),
+      'transcripts'
+    ),
+    files: assertOptionalPathString(readOwnStrict(raw, 'files'), 'files'),
+    home,
+    env: safeEnv,
+    tolerant: readOwnStrict(raw, 'tolerant') === true,
+    agentId: rawAgentId,
+    autoRebuild: readOwnStrict(raw, 'autoRebuild') === true,
+    hubSkills: assertOptionalPathString(
+      readOwnStrict(raw, 'hubSkills'),
+      'hubSkills'
+    ),
+    force: readOwnStrict(raw, 'force') === true,
+    merge: readOwnStrict(raw, 'merge') === true,
+  };
+}
 
 export type InitRequest = {
   configPath: string;
@@ -58,10 +363,12 @@ export type InitRequest = {
 
 export type InitResult = BoxConfig & { reports: string[] };
 
-export async function initBox(request: InitRequest): Promise<InitResult> {
+export async function initBox(rawRequest: InitRequest): Promise<InitResult> {
+  const request = snapshotInitRequest(rawRequest);
   if (request.force === true && request.merge === true) {
     throw new BoxError('BOX_CONFIG', 'Pass either --merge or --force.');
   }
+  await assertWritableConfigTarget(request.configPath);
   // --force replaces the file. A malformed config must not block that.
   const existing =
     request.force === true
@@ -151,6 +458,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     recursive: true,
     mode: 0o700,
   });
+  await assertWritableConfigTarget(request.configPath);
   await writeFile(request.configPath, `${JSON.stringify(stored, null, 2)}\n`, {
     mode: 0o600,
   });
@@ -171,6 +479,29 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     ...(stored.autoRebuild === true ? { autoRebuild: true as const } : {}),
     reports,
   };
+}
+
+async function assertWritableConfigTarget(configPath: string): Promise<void> {
+  let info;
+  try {
+    info = await lstat(configPath);
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+    ) {
+      return;
+    }
+    throw new BoxError('BOX_CONFIG', `Could not inspect ${configPath}.`);
+  }
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Box config path ${configPath} must be a regular file or absent.`
+    );
+  }
 }
 
 async function readConfigFile(
@@ -428,7 +759,7 @@ function hubSkillsAllowed(real: string): boolean {
   const base = parts.at(-1)?.toLowerCase();
   const parent = parts.at(-2)?.toLowerCase();
   if (parent === '.knolo' && base === 'skills') {
-    const rest = path.join(path.sep, ...parts.slice(0, -2));
+    const rest = path.dirname(path.dirname(real));
     return !isDeniedInitPath(rest);
   }
   return !isDeniedInitPath(real);

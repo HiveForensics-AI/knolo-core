@@ -1,3 +1,10 @@
+import {
+  mkdirSync as mkdirSyncFold,
+  mkdtempSync as mkdtempSyncFold,
+  rmSync as rmSyncFold,
+} from 'node:fs';
+import { tmpdir as tmpdirFold } from 'node:os';
+import { initBox as initBoxFold } from '../dist/init.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -3539,5 +3546,323 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
     );
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('initBox rejects symlinked and non-regular configPath targets', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-init-link-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+
+  const skillsDir = path.join(home, 'agent-data', 'workflows');
+  const managedDir = path.join(home, 'agent-data', 'managed-skills', 'skills');
+  await mkdir(skillsDir, { recursive: true });
+  await mkdir(managedDir, { recursive: true });
+
+  // Directory at configPath is rejected even with --force.
+  const dirConfig = path.join(home, 'config-dir');
+  await mkdir(dirConfig, { recursive: true });
+  await assert.rejects(
+    () =>
+      initBox({
+        configPath: dirConfig,
+        roots: [home],
+        home,
+        env: {},
+        force: true,
+      }),
+    (error) =>
+      error instanceof BoxError &&
+      error.code === 'BOX_CONFIG' &&
+      /regular file or absent/.test(error.message)
+  );
+
+  // Dangling symlink at configPath must not be followed even without --force.
+  const danglingTarget = path.join(home, 'outside-created.json');
+  const danglingLink = path.join(home, 'dangling-box.json');
+  try {
+    await symlink(danglingTarget, danglingLink, 'file');
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error.code === 'EPERM' ||
+        error.code === 'EACCES' ||
+        error.code === 'ENOSYS')
+    ) {
+      t.skip(`symlink creation unavailable: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+
+  await assert.rejects(
+    () =>
+      initBox({
+        configPath: danglingLink,
+        roots: [home],
+        home,
+        env: {},
+      }),
+    (error) =>
+      error instanceof BoxError &&
+      error.code === 'BOX_CONFIG' &&
+      /regular file or absent/.test(error.message)
+  );
+  await assert.rejects(() => readFile(danglingTarget, 'utf8'), {
+    code: 'ENOENT',
+  });
+
+  // Live symlink at configPath must not be overwritten with --force or --merge.
+  const liveTarget = path.join(home, 'outside-live.json');
+  const sentinel = '{"sentinel":true}\n';
+  await writeFile(liveTarget, sentinel, 'utf8');
+  const liveLink = path.join(home, 'live-box.json');
+  await symlink(liveTarget, liveLink, 'file');
+
+  await assert.rejects(
+    () =>
+      initBox({
+        configPath: liveLink,
+        roots: [home],
+        home,
+        env: {},
+        force: true,
+      }),
+    (error) =>
+      error instanceof BoxError &&
+      error.code === 'BOX_CONFIG' &&
+      /regular file or absent/.test(error.message)
+  );
+  assert.equal(await readFile(liveTarget, 'utf8'), sentinel);
+
+  await assert.rejects(
+    () =>
+      initBox({
+        configPath: liveLink,
+        roots: [home],
+        home,
+        env: {},
+        merge: true,
+      }),
+    (error) =>
+      error instanceof BoxError &&
+      error.code === 'BOX_CONFIG' &&
+      /regular file or absent/.test(error.message)
+  );
+  assert.equal(await readFile(liveTarget, 'utf8'), sentinel);
+});
+
+test('initBox snapshots request fields once and rejects prototype-stripped errors, sparse roots, and NUL paths', async () => {
+  const strippedErr = Object.setPrototypeOf(new Error('x'), null);
+  await assert.rejects(() => initBoxFold(strippedErr), /plain object/);
+
+  const dir = mkdtempSyncFold(path.join(tmpdirFold(), 'knolo-box-init-guard-'));
+  try {
+    await assert.rejects(
+      () => initBoxFold({ configPath: 'bad\0.json', roots: [], home: dir }),
+      /NUL-free path/
+    );
+    await assert.rejects(
+      () =>
+        initBoxFold({
+          configPath: path.join(dir, 'box.json'),
+          roots: [],
+          home: 'bad\0home',
+        }),
+      /NUL-free path/
+    );
+
+    const sparse = [dir];
+    delete sparse[0];
+    await assert.rejects(
+      () =>
+        initBoxFold({
+          configPath: path.join(dir, 'box.json'),
+          roots: sparse,
+          home: dir,
+        }),
+      /must not be sparse/
+    );
+
+    // Single-read TOCTOU: force and merge getters must only be read once
+    let forceReads = 0;
+    let mergeReads = 0;
+    const cfgPath = path.join(dir, 'box.json');
+    const hubSkills = path.join(dir, '.knolo', 'skills');
+    mkdirSyncFold(path.join(dir, '.knolo'), { recursive: true });
+
+    const req = {
+      configPath: cfgPath,
+      roots: [],
+      home: dir,
+      tolerant: true,
+      hubSkills,
+      get force() {
+        forceReads += 1;
+        return forceReads === 1 ? true : false;
+      },
+      get merge() {
+        mergeReads += 1;
+        return false;
+      },
+    };
+    const res = await initBoxFold(req);
+    assert.equal(forceReads, 1);
+    assert.equal(mergeReads, 1);
+    assert.equal(res.scopes.skills.roots.length, 1);
+
+    // Revoked Proxy and prototype-stripped WeakRef/FinalizationRegistry/Promise fail closed.
+    const validShape = { configPath: cfgPath, roots: [], home: dir };
+    const { proxy: revokedReq, revoke: revokeReq } = Proxy.revocable(
+      validShape,
+      {}
+    );
+    revokeReq();
+    const strippedWeakRef = Object.assign(
+      Object.setPrototypeOf(new WeakRef({}), null),
+      validShape
+    );
+    const strippedRegistry = Object.assign(
+      Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+      validShape
+    );
+    const strippedPromise = Object.assign(
+      Object.setPrototypeOf(Promise.resolve(1), null),
+      validShape
+    );
+    const rejectedPromise = Promise.reject(new Error('silent'));
+    rejectedPromise.catch(() => {});
+    const strippedRejected = Object.assign(
+      Object.setPrototypeOf(rejectedPromise, null),
+      validShape
+    );
+    for (const badReq of [
+      revokedReq,
+      strippedWeakRef,
+      strippedRegistry,
+      strippedPromise,
+      strippedRejected,
+    ]) {
+      await assert.rejects(
+        () => initBoxFold(badReq),
+        (err) => err?.code === 'BOX_CONFIG' && /plain object/.test(err.message)
+      );
+    }
+
+    const { proxy: revokedRoots, revoke: revokeRoots } = Proxy.revocable(
+      [],
+      {}
+    );
+    revokeRoots();
+    await assert.rejects(
+      () =>
+        initBoxFold({ configPath: cfgPath, roots: revokedRoots, home: dir }),
+      (err) => err?.code === 'BOX_CONFIG' && /array of paths/.test(err.message)
+    );
+  } finally {
+    rmSyncFold(dir, { recursive: true, force: true });
+  }
+});
+
+test('initBox rejects stripped URL/URLSearchParams/DOMException, sparse 10M roots, 0->-0 mutLen, and throwing optional getters', async () => {
+  const dir = mkdtempSyncFold(
+    path.join(tmpdirFold(), 'knolo-box-init-exotic-')
+  );
+  try {
+    const cfgPath = path.join(dir, 'box.json');
+    for (const exotic of [
+      Object.setPrototypeOf(new URL('https://example.com'), null),
+      Object.setPrototypeOf(new URL('https://example.com'), Object.prototype),
+      Object.setPrototypeOf(new URLSearchParams('a=1'), null),
+      Object.setPrototypeOf(new DOMException('boom'), null),
+      Object.setPrototypeOf(new DOMException('boom'), Object.prototype),
+    ]) {
+      await assert.rejects(
+        () => initBoxFold(exotic),
+        (err) => err?.code === 'BOX_CONFIG' && /plain object/.test(err.message)
+      );
+    }
+
+    const sparse10M = new Array(10_000_000);
+    const t0 = performance.now();
+    await assert.rejects(
+      () => initBoxFold({ configPath: cfgPath, roots: sparse10M, home: dir }),
+      (err) =>
+        err?.code === 'BOX_CONFIG' && /must not be sparse/.test(err.message)
+    );
+    assert.ok(performance.now() - t0 < 500);
+
+    let reads = 0;
+    const mutLen = new Proxy([], {
+      get(target, prop, receiver) {
+        if (prop === 'length') {
+          reads += 1;
+          return reads === 1 ? 0 : -0;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    await assert.rejects(
+      () => initBoxFold({ configPath: cfgPath, roots: mutLen, home: dir }),
+      (err) => err?.code === 'BOX_CONFIG' && /must not mutate/.test(err.message)
+    );
+
+    await assert.rejects(
+      () =>
+        initBoxFold({
+          configPath: cfgPath,
+          roots: [],
+          home: dir,
+          get skills() {
+            throw new Error('boom');
+          },
+        }),
+      (err) =>
+        err?.code === 'BOX_CONFIG' && /could not be read/.test(err.message)
+    );
+  } finally {
+    rmSyncFold(dir, { recursive: true, force: true });
+  }
+});
+
+test('initBox accepts env: process.env and rejects invalid, exotic, or revoked env fail-closed', async () => {
+  const dir = mkdtempSyncFold(path.join(tmpdirFold(), 'knolo-box-init-env-'));
+  try {
+    const cfgPath = path.join(dir, 'box.json');
+    const revEnv = Proxy.revocable({}, {});
+    revEnv.revoke();
+    for (const badEnv of [
+      revEnv.proxy,
+      new Map(),
+      Object.setPrototypeOf(new WeakRef({}), null),
+      'bad',
+      null,
+      [],
+    ]) {
+      await assert.rejects(
+        () =>
+          initBoxFold({
+            configPath: cfgPath,
+            roots: [],
+            home: dir,
+            env: badEnv,
+          }),
+        (err) =>
+          err?.code === 'BOX_CONFIG' &&
+          /env must be a plain object/.test(err.message)
+      );
+    }
+
+    const ok = await initBoxFold({
+      configPath: cfgPath,
+      roots: [],
+      home: dir,
+      env: process.env,
+      tolerant: true,
+    });
+    assert.equal(typeof ok.output, 'string');
+  } finally {
+    rmSyncFold(dir, { recursive: true, force: true });
   }
 });
