@@ -15,6 +15,18 @@ function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
+function ownField(value: object, key: string | number): unknown {
+  return hasOwn(value, key)
+    ? (value as Record<string | number, unknown>)[key]
+    : undefined;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 export function expandQueryWithGraph(
   pack: Pack,
   queryString: string,
@@ -24,16 +36,30 @@ export function expandQueryWithGraph(
   if (!graph || graph.nodes.length === 0 || graph.edges.length === 0)
     return queryString;
 
-  const rawMax = opts.maxExtraTerms;
+  const safeOpts = isPlainRecord(opts) ? opts : {};
+  const rawMax = ownField(safeOpts, 'maxExtraTerms');
   const maxExtraTerms =
-    typeof rawMax === 'number' && Number.isFinite(rawMax)
+    typeof rawMax === 'number' &&
+    Number.isFinite(rawMax) &&
+    !Object.is(rawMax, -0)
       ? Math.max(1, Math.trunc(rawMax))
       : 12;
-  const predicates = new Set(
-    (opts.predicates ?? ['defined_as', 'is', 'mentions', 'ref']).map((p) =>
-      normalize(p)
-    )
-  );
+  const rawPredicates = ownField(safeOpts, 'predicates');
+  const predicateList: string[] = [];
+  if (Array.isArray(rawPredicates)) {
+    for (let i = 0; i < rawPredicates.length; i += 1) {
+      if (!hasOwn(rawPredicates, i)) continue;
+      const entry = rawPredicates[i];
+      if (typeof entry === 'string') {
+        predicateList.push(normalize(entry));
+      }
+    }
+  } else {
+    for (const entry of ['defined_as', 'is', 'mentions', 'ref']) {
+      predicateList.push(normalize(entry));
+    }
+  }
+  const predicates = new Set(predicateList);
   const qTokens = tokenize(queryString).map((t) => t.term);
   if (qTokens.length === 0) return queryString;
 
