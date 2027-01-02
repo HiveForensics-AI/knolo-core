@@ -16,6 +16,8 @@ The base64 fixtures are checked-in byte fixtures, not generated test output:
   `sha256-fbd098cf220b414a1dea60fe237da2bfbe4728831db6bd6f43b3c8125987d059`.
 - `runtime-diagnostics-studio-v1.fixture.json` binds the shared image to the
   TypeScript and Rust KIP-0025 diagnostics root and KIP-0026 management root.
+- `query-joins-ordering-v1.fixture.json` lists KIP-0018 queries with their plan
+  and result roots for the image in `query-joins-ordering-v1.fixture.base64`.
 
 TypeScript and Rust tests load these exact bytes and compare verification or
 migration output byte-for-byte, including the diagnostics and Studio snapshot

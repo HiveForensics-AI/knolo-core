@@ -58,6 +58,17 @@ let result = query_knowledge_image_v5(&image, "FROM chunk SEARCH \"retention\" L
 println!("{}", result.result_root);
 ```
 
+Queries take the `JOIN` and `ORDER BY` clauses of
+[KIP-0018](../../spec/KIP-0018-bounded-eql-joins-ordering-v1.md). Each hit lists
+the objects that the clauses found in `joined_object_ids`:
+
+```rust
+let query = "FROM order JOIN customer ON meta.customer = meta.customer ORDER BY meta.amount DESC";
+for hit in query_knowledge_image_v5(&image, query)?.hits {
+    println!("{} {:?}", hit.object_id, hit.joined_object_ids);
+}
+```
+
 ## KAR V5 vectors
 
 `evaluate_kar_v5` and `verify_kar_v5` run the frozen `kar-1-research-1` evaluator on a mounted V5 image and a committed evidence graph. `SATISFIED` means the evidence requirements were met. It does not mean a claim is proven. `UNSATISFIED_EVIDENCE_REQUIREMENTS` is a completed evaluation.

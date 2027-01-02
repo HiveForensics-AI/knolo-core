@@ -224,6 +224,42 @@ fn v5_authority_envelope_root_and_injected_verifier_match() {
 }
 
 #[test]
+fn v5_eql_joins_and_ordering_match_shared_query_roots() {
+    let fixture = include_str!("../../../conformance/v5/query-joins-ordering-v1.fixture.json");
+    let bytes = decode_base64(include_str!("../../../conformance/v5/query-joins-ordering-v1.fixture.base64"));
+    let image = mount_knowledge_image(&bytes).expect("shared V5 fixture should mount");
+    assert!(fixture.contains(&image.state_root));
+    let expressions = fixture.lines().filter_map(|line| line.trim().strip_prefix("\"expression\": \"")?.strip_suffix("\","));
+    let mut count = 0;
+    for expression in expressions {
+        let expression = expression.replace("\\\"", "\"");
+        let result = query_knowledge_image_v5(&image, &expression).expect("V5 EQL should execute");
+        let roots = format!("\"planRoot\": \"{}\",\n      \"resultRoot\": \"{}\"", result.plan_root, result.result_root);
+        assert!(fixture.contains(&roots), "{expression}");
+        count += 1;
+    }
+    assert_eq!(count, 7);
+}
+
+#[test]
+fn v5_eql_joins_report_the_joined_objects_and_reject_bad_clauses() {
+    let bytes = decode_base64(include_str!("../../../conformance/v5/query-joins-ordering-v1.fixture.base64"));
+    let image = mount_knowledge_image(&bytes).expect("shared V5 fixture should mount");
+    let text = |id: &str| String::from_utf8(image.objects.iter().find(|object| object.id == id).unwrap().bytes.clone()).unwrap();
+    let query = "FROM order JOIN customer ON meta.customer = meta.customer ORDER BY meta.amount DESC LIMIT 2";
+    let result = query_knowledge_image_v5(&image, query).expect("V5 EQL should execute");
+    let hits = result.hits.iter().map(|hit| (text(&hit.object_id), hit.joined_object_ids.iter().map(|id| text(id)).collect::<Vec<_>>())).collect::<Vec<_>>();
+    assert_eq!(hits, vec![
+        ("One table.".to_string(), vec!["Contract of Apfel AG.".to_string()]),
+        ("Two chairs. A refund is open.".to_string(), vec!["Contract of Aerger GmbH.".to_string()]),
+    ]);
+    let five_joins = format!("FROM order{}", " JOIN * ON id = id".repeat(5));
+    for query in ["FROM order JOIN customer", "FROM order JOIN customer ON meta.customer", "FROM order JOIN customer ON meta.customer = \"c-1\"", "FROM order JOIN customer ON text = id", "FROM order ORDER meta.amount", "FROM order ORDER BY", "FROM order ORDER BY amount", "FROM order LIMIT 2 ORDER BY id", &five_joins] {
+        assert!(query_knowledge_image_v5(&image, query).is_err(), "{query}");
+    }
+}
+
+#[test]
 fn v5_key_rotation_roots_match_typescript_contract() {
     let key = KnowledgeAuthorityKeyV1 { version: 1, principal: "root".into(), key_id: "root-old".into(), algorithm: "Ed25519".into(), public_key: (1u8..=32).collect(), not_before: Some(0), not_after: None, revoked_at: None };
     let record = KnowledgeKeyRotationRecordV1 { version: 1, kind: "key-rotation".into(), issuer: "root".into(), issuer_key_id: "root-old".into(), principal: "root".into(), previous_key_id: Some("root-old".into()), key_id: "root-2027".into(), algorithm: "Ed25519".into(), public_key: (1u8..=32).rev().collect(), not_before: 100, not_after: None, revoked_at: None, issued_at: 100, expires_at: 500, signature: vec![7, 8] };
