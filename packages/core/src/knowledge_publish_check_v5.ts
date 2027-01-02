@@ -86,10 +86,13 @@ export function matchKnowledgePublishSecretsV5(text: string): string[] {
   if (typeof text !== 'string') {
     throw new Error('Publish secret scan input must be a string.');
   }
-  const normalized = normalizeControlSeparators(text);
+  const separated = normalizeControlSeparators(text);
+  // A control character can also sit between a name and its value, where a line
+  // break would hide the value. Scan the text with controls removed as well.
+  const joined = text.replace(TEXT_CONTROLS, '');
   const matched: string[] = [];
   for (const rule of KNOWLEDGE_PUBLISH_SECRET_RULES_V5) {
-    if (rule.pattern.test(normalized)) {
+    if (rule.pattern.test(separated) || rule.pattern.test(joined)) {
       matched.push(rule.id);
     }
   }
