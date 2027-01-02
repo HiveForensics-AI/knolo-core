@@ -153,6 +153,17 @@ const result = queryKnowledgeImageV5(
 console.log(result.planRoot, result.resultRoot, result.hits);
 ```
 
+String equality filters in a structured V5 plan follow the same rules as EQL
+`WHERE`: comparisons ignore case, trim surrounding whitespace, and collapse
+runs of whitespace to a single space. For example, a `meta.owner` filter with
+`value: '\tTeam   A\n'` matches `'team a'` with or without a query index.
+Matching does not change the supplied plan or its `planRoot`.
+
+`verifyKnowledgeQueryResultV5` replays the supplied plan. If an older result
+missed hits because of case or whitespace, it will no longer verify. Rerun
+that plan against the same image to get the corrected hits and `resultRoot`.
+Already normalized filters produce the same results as before.
+
 EQL `SEARCH` matches every space-separated term as a substring and orders hits
 by object id. An optional `textQuery` on the plan is a separate whole-word
 mode. Old plans omit it and keep the substring matcher.
