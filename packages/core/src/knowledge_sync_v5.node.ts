@@ -1,3 +1,4 @@
+import { storeFileError } from './store_file.node.js';
 import {
   closeSync,
   constants as fsConstants,
@@ -196,6 +197,16 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     return true;
   } catch {
     return false;
+  }
+}
+
+function readReplayState(filePath: string): KnowledgeSyncReplayStateV1 {
+  try {
+    return deserializeKnowledgeSyncReplayStateV1(
+      readRegularFileBounded(filePath)
+    );
+  } catch (error) {
+    throw storeFileError(error, 'V5 durable sync replay store', filePath);
   }
 }
 
@@ -403,9 +414,7 @@ export class DurableKnowledgeSyncReplayStoreV5 {
       );
     };
     try {
-      const state = deserializeKnowledgeSyncReplayStateV1(
-        readRegularFileBounded(resolvedPath)
-      );
+      const state = readReplayState(resolvedPath);
       if (maxEntries !== undefined && maxEntries !== state.maxEntries)
         return new DurableKnowledgeSyncReplayStoreV5(
           resolvedPath,
