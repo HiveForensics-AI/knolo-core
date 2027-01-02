@@ -578,6 +578,12 @@ export class KnoloOpenClawService {
         'stateRoot must be a V5 SHA-256 root.'
       );
     }
+    if (hasLoneSurrogate(request.objectId)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'objectId must not contain lone UTF-16 surrogates.'
+      );
+    }
     if (request.stateRoot !== mount.image.stateRoot) {
       throw new KnoloPluginError(
         'STATE_ROOT_MISMATCH',
@@ -1500,6 +1506,22 @@ async function loadMount(
   return { config, image, policy, byteSha256, size, mtimeNs };
 }
 
+// A lone UTF-16 surrogate cannot be encoded as UTF-8, so it can never match an
+// object in an image. JSON.parse accepts it, so an MCP client can send one.
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function normalizeQuery(query: string, maxBytes: number): string {
   if (typeof query !== 'string') {
     throw new KnoloPluginError('QUERY_INVALID', 'query must be a string.');
@@ -1507,6 +1529,12 @@ function normalizeQuery(query: string, maxBytes: number): string {
   const normalized = query.normalize('NFKC').trim().replace(/\s+/gu, ' ');
   if (!normalized)
     throw new KnoloPluginError('QUERY_INVALID', 'query must not be empty.');
+  if (hasLoneSurrogate(normalized)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'query must not contain lone UTF-16 surrogates.'
+    );
+  }
   if (new TextEncoder().encode(normalized).length > maxBytes) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
