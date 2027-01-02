@@ -1,3 +1,4 @@
+import { getTextEncoder } from '../../../utils/utf8.js';
 import { CEG_LIMITS, type CegLimits } from './constants.js';
 import { diagnostic, type CegDiagnostic } from './diagnostics.js';
 import { parseJsonText } from './json.js';
@@ -151,9 +152,9 @@ function sanitizeLimits(
     };
   }
   const resolved: CegLimits = { ...DEFAULT_LIMITS };
-  let keys: string[];
+  let keys: Array<string | symbol>;
   try {
-    keys = Object.keys(limits);
+    keys = Reflect.ownKeys(limits);
   } catch {
     return {
       ok: false,
@@ -163,11 +164,12 @@ function sanitizeLimits(
     };
   }
   for (const key of keys) {
-    if (!LIMIT_KEY_SET.has(key)) {
+    if (typeof key !== 'string' || !LIMIT_KEY_SET.has(key)) {
+      const label = typeof key === 'string' ? key : String(key);
       return {
         ok: false,
         diagnostics: [
-          diagnostic('error', 'CEG_LIMIT_INVALID', key, `Unknown CEG limit "${key}".`),
+          diagnostic('error', 'CEG_LIMIT_INVALID', label, `Unknown CEG limit "${label}".`),
         ],
       };
     }
@@ -217,7 +219,7 @@ function parseAuthoringDocumentWithLimits(
       diagnostics: [diagnostic('error', 'CEG_PARSE', '', 'CEG source must be a string.')],
     };
   }
-  if (text.length > resolved.maxSourceBytes) {
+  if (text.length > resolved.maxSourceBytes || getTextEncoder().encode(text).byteLength > resolved.maxSourceBytes) {
     return {
       ok: false,
       diagnostics: [
