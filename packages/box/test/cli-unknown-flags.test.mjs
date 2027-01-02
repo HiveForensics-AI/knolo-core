@@ -124,3 +124,35 @@ test('valid invocations and --help still work', async () => {
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('duplicate boolean flags are rejected', async () => {
+  const { home, configPath } = await setup();
+  try {
+    for (const argv of [
+      ['verify', '--config', configPath, '--strict', '--strict'],
+      [
+        'export',
+        '--config',
+        configPath,
+        '--out',
+        home,
+        '--license',
+        'MIT',
+        '--allow-private',
+        '--allow-private',
+      ],
+    ]) {
+      const result = await runMain(argv, home);
+      assert.equal(result.code, 1, argv.join(' '));
+      assert.match(result.errs, /Duplicate flag/, argv.join(' '));
+    }
+    // A single boolean still works.
+    assert.equal(
+      (await runMain(['verify', '--config', configPath, '--strict'], home))
+        .code,
+      0
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

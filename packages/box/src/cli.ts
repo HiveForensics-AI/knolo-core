@@ -56,9 +56,21 @@ function validateArgs(command: string, argv: readonly string[]): void {
   if (!spec) {
     throw new BoxError('BOX_CONFIG', `Unknown command ${command}.`);
   }
+  const seenBooleans = new Set<string>();
   for (let index = 1; index < argv.length; index += 1) {
     const token = argv[index] ?? '';
-    if (spec.booleans.has(token)) continue;
+    if (spec.booleans.has(token)) {
+      // A repeated boolean is almost always a copy-paste mistake; reject
+      // it like any other malformed flag instead of silently accepting.
+      if (seenBooleans.has(token)) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Duplicate flag ${token} for ${command}.`
+        );
+      }
+      seenBooleans.add(token);
+      continue;
+    }
     if (spec.values.has(token)) {
       const value = argv[index + 1];
       if (!value || value.startsWith('--')) {
