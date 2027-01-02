@@ -16,11 +16,75 @@ const readOnly = {
   openWorldHint: false,
 } as const;
 
-function hasOwnProtoKey(root: unknown): boolean {
-  const stack: unknown[] = [root];
+const SAFE_KEY = /^[A-Za-z_$][A-Za-z0-9_$-]{0,63}$/;
+const ARRAY_INDEX = /^(?:0|[1-9]\d*)$/;
+const ANSI_ESCAPE = /\x1b\[[0-9;]*[A-Za-z]/g;
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function isAccessibleObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || isArraySafe(value)) return false;
+  try {
+    Object.getPrototypeOf(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeProp(target: object, key: string): unknown {
+  try {
+    return (target as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+function describeType(value: unknown): string {
+  if (value === null) return 'null';
+  if (isArraySafe(value)) return 'array';
+  return typeof value;
+}
+
+function formatPathSegment(
+  parent: string,
+  key: string,
+  isArray: boolean
+): string {
+  if (isArray && ARRAY_INDEX.test(key)) {
+    return `${parent}[${key}]`;
+  }
+  if (SAFE_KEY.test(key)) {
+    return parent ? `${parent}.${key}` : key;
+  }
+  const cleaned = key
+    .replace(ANSI_ESCAPE, '')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .trim();
+  const shown =
+    cleaned.length === 0
+      ? '(unprintable)'
+      : cleaned.length > 48
+        ? `${cleaned.slice(0, 48)}...`
+        : cleaned;
+  return `${parent}[${JSON.stringify(shown)}]`;
+}
+
+function findOwnProtoPath(root: unknown): string | null {
+  const stack: Array<{ value: unknown; path: string }> = [
+    { value: root, path: '' },
+  ];
   const seen = new Set<object>();
   while (stack.length > 0) {
-    const current = stack.pop();
+    const entry = stack.pop();
+    if (!entry) continue;
+    const { value: current, path } = entry;
     if (typeof current !== 'object' || current === null) {
       continue;
     }
@@ -28,32 +92,54 @@ function hasOwnProtoKey(root: unknown): boolean {
       continue;
     }
     seen.add(current);
-    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
-      return true;
+    let isArray: boolean;
+    let keys: string[];
+    try {
+      if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+        return path ? `${path}.__proto__` : '__proto__';
+      }
+      isArray = isArraySafe(current);
+      keys = Object.keys(current);
+    } catch {
+      continue;
     }
-    for (const key of Object.keys(current)) {
-      stack.push((current as Record<string, unknown>)[key]);
+    for (let idx = keys.length - 1; idx >= 0; idx -= 1) {
+      const key = keys[idx]!;
+      let nextValue: unknown;
+      try {
+        nextValue = (current as Record<string, unknown>)[key];
+      } catch {
+        continue;
+      }
+      stack.push({
+        value: nextValue,
+        path: formatPathSegment(path, key, isArray),
+      });
     }
   }
-  return false;
+  return null;
 }
 
 // Zod's z.record() silently skips own "__proto__" keys when building its output
 // object, which would hide tampered fields from KITE validation and hashing.
 const jsonObject = z.preprocess(
   (value, context) => {
-    if (
-      typeof value === 'object' &&
-      value !== null &&
-      !Array.isArray(value) &&
-      hasOwnProtoKey(value)
-    ) {
-      context.addIssue({
-        code: 'custom',
-        message:
-          'KITE JSON objects must not contain an own __proto__ property.',
-      });
-      return z.NEVER;
+    if (typeof value === 'object' && value !== null && !isArraySafe(value)) {
+      if (!isAccessibleObject(value)) {
+        context.addIssue({
+          code: 'custom',
+          message: 'KITE JSON objects must be accessible plain objects.',
+        });
+        return z.NEVER;
+      }
+      const protoPath = findOwnProtoPath(value);
+      if (protoPath !== null) {
+        context.addIssue({
+          code: 'custom',
+          message: `KITE JSON objects must not contain an own __proto__ property. Found at ${protoPath}.`,
+        });
+        return z.NEVER;
+      }
     }
     return value;
   },
@@ -91,9 +177,13 @@ function kiteRequest(value: {
 }
 
 function ownField(record: object, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? (record as Record<string, unknown>)[key]
-    : undefined;
+  try {
+    return Object.prototype.hasOwnProperty.call(record, key)
+      ? (record as Record<string, unknown>)[key]
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const nonBlankString = z
@@ -112,53 +202,71 @@ export function registerKiteTools(
     prepare: () => Promise<void>;
   }
 ): void {
-  if (
-    !server ||
-    typeof server !== 'object' ||
-    typeof server.registerTool !== 'function'
-  ) {
+  if (!isAccessibleObject(server)) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      'KITE tool registration requires an MCP server.'
+      `KITE tool registration requires an MCP server. server must be an object, got ${describeType(server)}.`
     );
   }
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  const registerTool = safeProp(server, 'registerTool');
+  if (typeof registerTool !== 'function') {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      'KITE tool registration options must be an object.'
+      `KITE tool registration requires an MCP server. server.registerTool must be a function, got ${describeType(registerTool)}.`
+    );
+  }
+  if (!isAccessibleObject(options)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `KITE tool registration options must be an object. Got ${describeType(options)}.`
     );
   }
   const service = ownField(options, 'service') as KnoloOpenClawService;
-  if (
-    !service ||
-    typeof service !== 'object' ||
-    typeof service.evaluateKite !== 'function' ||
-    typeof service.verifyKite !== 'function'
-  ) {
+  if (!isAccessibleObject(service)) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      'KITE tool registration requires a valid service.'
+      `KITE tool registration requires a valid service. options.service must be an object, got ${describeType(service)}.`
+    );
+  }
+  const evaluateKite = safeProp(service, 'evaluateKite');
+  if (typeof evaluateKite !== 'function') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `KITE tool registration requires a valid service. options.service.evaluateKite must be a function, got ${describeType(evaluateKite)}.`
+    );
+  }
+  const verifyKite = safeProp(service, 'verifyKite');
+  if (typeof verifyKite !== 'function') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `KITE tool registration requires a valid service. options.service.verifyKite must be a function, got ${describeType(verifyKite)}.`
     );
   }
   const agentId = ownField(options, 'agentId');
-  if (typeof agentId !== 'string' || !agentId.trim()) {
+  if (typeof agentId !== 'string') {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      'KITE tool registration requires a non-empty agentId.'
+      `KITE tool registration requires a non-empty agentId. options.agentId must be a string, got ${describeType(agentId)}.`
+    );
+  }
+  if (!agentId.trim()) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KITE tool registration requires a non-empty agentId. options.agentId must not be blank.'
     );
   }
   const sessionId = ownField(options, 'sessionId');
   if (sessionId !== undefined && typeof sessionId !== 'string') {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      'KITE tool registration sessionId must be a string when present.'
+      `KITE tool registration sessionId must be a string when present. Got ${describeType(sessionId)}.`
     );
   }
   const prepare = ownField(options, 'prepare');
   if (typeof prepare !== 'function') {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      'KITE tool registration requires a prepare function.'
+      `KITE tool registration requires a prepare function. options.prepare must be a function, got ${describeType(prepare)}.`
     );
   }
   const fields = {
