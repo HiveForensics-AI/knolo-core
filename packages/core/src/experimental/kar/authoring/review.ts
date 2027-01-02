@@ -34,12 +34,384 @@ export type CegReview = {
   diagnostics: CegDiagnostic[];
 };
 
+type HostTypeCheck = (value: unknown) => boolean;
+
+const MAX_ARRAY_LENGTH = 0xffff_ffff;
+const DENSE_SCAN_THRESHOLD = 256;
+const NOOP = (): void => {};
+const WEAK_PROBE_KEY: object = {};
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const WEAK_SET_ADD = WeakSet.prototype.add;
+const CLEARED_PLAIN_OBJECTS = new WeakSet<object>();
+
+const UTIL_TYPES = ((): Record<string, HostTypeCheck> | undefined => {
+  try {
+    const host = globalThis as {
+      process?: {
+        getBuiltinModule?: (
+          id: string
+        ) => Record<string, HostTypeCheck> | undefined;
+      };
+    };
+    return host.process?.getBuiltinModule?.('node:util/types');
+  } catch {
+    return undefined;
+  }
+})();
+
+const HOST_BRAND_CHECK_NAMES = [
+  'isNativeError',
+  'isDate',
+  'isRegExp',
+  'isMap',
+  'isSet',
+  'isWeakMap',
+  'isWeakSet',
+  'isPromise',
+  'isBoxedPrimitive',
+  'isAnyArrayBuffer',
+  'isArrayBufferView',
+  'isArgumentsObject',
+  'isGeneratorObject',
+  'isMapIterator',
+  'isSetIterator',
+  'isModuleNamespaceObject',
+  'isExternal',
+  'isAsyncFunction',
+  'isDataView',
+  'isTypedArray',
+  'isKeyObject',
+  'isCryptoKey',
+] as const;
+
+const HOST_BRAND_CHECKS: HostTypeCheck[] = UTIL_TYPES
+  ? HOST_BRAND_CHECK_NAMES.map((name) => UTIL_TYPES[name]).filter(
+      (fn): fn is HostTypeCheck => typeof fn === 'function'
+    )
+  : [];
+const HOST_IS_PROMISE =
+  typeof UTIL_TYPES?.isPromise === 'function'
+    ? UTIL_TYPES.isPromise
+    : undefined;
+const HOST_IS_PROXY =
+  typeof UTIL_TYPES?.isProxy === 'function' ? UTIL_TYPES.isProxy : undefined;
+
+function getterOf(
+  proto: object | undefined,
+  key: string
+): Function | undefined {
+  if (!proto) return undefined;
+  return Object.getOwnPropertyDescriptor(proto, key)?.get;
+}
+
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
+const WELL_KNOWN_SYMBOLS = new Set<symbol>(
+  Object.getOwnPropertyNames(Symbol)
+    .map((key) => (Symbol as unknown as Record<string, unknown>)[key])
+    .filter((item): item is symbol => typeof item === 'symbol')
+);
+const DOM_EXCEPTION_PROTO: object | undefined =
+  typeof DOMException === 'function' &&
+  typeof DOMException.prototype === 'object' &&
+  DOMException.prototype !== null
+    ? DOMException.prototype
+    : undefined;
+
+const DOM_EXCEPTION_GETTER: Function | undefined = (() => {
+  if (typeof DOMException !== 'function' || !DOM_EXCEPTION_PROTO) {
+    return undefined;
+  }
+  let strippedNull: object;
+  let strippedObj: object;
+  try {
+    strippedNull = Object.setPrototypeOf(new DOMException(''), null);
+    strippedObj = Object.setPrototypeOf(new DOMException(''), Object.prototype);
+  } catch {
+    return undefined;
+  }
+  const plainEmpty = {};
+  const plainFields = { name: 'x', message: 'y', code: 1 };
+  for (const key of ['name', 'message', 'code']) {
+    const getter = getterOf(DOM_EXCEPTION_PROTO, key);
+    if (!getter) continue;
+    let throwsOnEmpty = false;
+    try {
+      Reflect.apply(getter, plainEmpty, []);
+    } catch {
+      throwsOnEmpty = true;
+    }
+    if (!throwsOnEmpty) continue;
+    let throwsOnFields = false;
+    try {
+      Reflect.apply(getter, plainFields, []);
+    } catch {
+      throwsOnFields = true;
+    }
+    if (!throwsOnFields) continue;
+    try {
+      Reflect.apply(getter, strippedNull, []);
+      Reflect.apply(getter, strippedObj, []);
+      return getter;
+    } catch {
+      // getter does not succeed on stripped DOMException
+    }
+  }
+  return undefined;
+})();
+
+const DOM_EXCEPTION_BRAND_SYMBOLS: readonly symbol[] = (() => {
+  if (typeof DOMException !== 'function') return [];
+  try {
+    return Object.getOwnPropertySymbols(new DOMException('')).filter(
+      (sym) => Symbol.keyFor(sym) === undefined && !WELL_KNOWN_SYMBOLS.has(sym)
+    );
+  } catch {
+    return [];
+  }
+})();
+
+function hasDomExceptionBrandSymbol(value: object): boolean {
+  if (DOM_EXCEPTION_BRAND_SYMBOLS.length === 0) return false;
+  try {
+    for (const sym of DOM_EXCEPTION_BRAND_SYMBOLS) {
+      if (Reflect.apply(OBJ_HAS_OWN, value, [sym])) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+const MAP_ITER_NEXT: Function | undefined = (() => {
+  try {
+    const proto = Object.getPrototypeOf(new Map().entries());
+    return typeof proto?.next === 'function' ? proto.next : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const SET_ITER_NEXT: Function | undefined = (() => {
+  try {
+    const proto = Object.getPrototypeOf(new Set().values());
+    return typeof proto?.next === 'function' ? proto.next : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const ARRAY_ITER_NEXT: Function | undefined = (() => {
+  try {
+    const proto = Object.getPrototypeOf([].values());
+    return typeof proto?.next === 'function' ? proto.next : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const STRING_ITER_NEXT: Function | undefined = (() => {
+  try {
+    const proto = Object.getPrototypeOf(''[Symbol.iterator]());
+    return typeof proto?.next === 'function' ? proto.next : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const REGEXP_STRING_ITER_NEXT: Function | undefined = (() => {
+  try {
+    const proto = Object.getPrototypeOf('a'.matchAll(/a/g));
+    return typeof proto?.next === 'function' ? proto.next : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+const SYNC_GEN_RETURN: Function | undefined = (() => {
+  try {
+    const proto = Object.getPrototypeOf((function* () {})());
+    return typeof proto?.return === 'function' ? proto.return : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
+type BrandProbe = [Function | undefined, unknown[]];
+
+const ALWAYS_PROBES: BrandProbe[] = [
+  [DOM_EXCEPTION_GETTER, []],
+  [typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined, []],
+  [
+    typeof FinalizationRegistry === 'function'
+      ? FinalizationRegistry.prototype.unregister
+      : undefined,
+    [WEAK_PROBE_KEY],
+  ],
+  [typeof URL === 'function' ? getterOf(URL.prototype, 'href') : undefined, []],
+  [
+    typeof URLSearchParams === 'function'
+      ? URLSearchParams.prototype.has
+      : undefined,
+    [''],
+  ],
+  [
+    typeof AbortController === 'function'
+      ? getterOf(AbortController.prototype, 'signal')
+      : undefined,
+    [],
+  ],
+];
+
+const SYMBOL_GUARDED_PROBES: BrandProbe[] = [
+  [
+    typeof Blob === 'function' ? getterOf(Blob.prototype, 'size') : undefined,
+    [],
+  ],
+  [
+    typeof AbortSignal === 'function'
+      ? getterOf(AbortSignal.prototype, 'aborted')
+      : undefined,
+    [],
+  ],
+];
+
+const FALLBACK_PROBES: BrandProbe[] = [
+  [Date.prototype.getTime, []],
+  [Map.prototype.has, [undefined]],
+  [Set.prototype.has, [undefined]],
+  [WeakMap.prototype.has, [WEAK_PROBE_KEY]],
+  [WeakSet.prototype.has, [WEAK_PROBE_KEY]],
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  [typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined, []],
+  [getterOf(RegExp.prototype, 'source'), []],
+  [getterOf(ArrayBuffer.prototype, 'byteLength'), []],
+  [
+    typeof SharedArrayBuffer === 'function'
+      ? getterOf(SharedArrayBuffer.prototype, 'byteLength')
+      : undefined,
+    [],
+  ],
+  [PROMISE_THEN, [NOOP, NOOP]],
+  [MAP_ITER_NEXT, []],
+  [SET_ITER_NEXT, []],
+  [ARRAY_ITER_NEXT, []],
+  [STRING_ITER_NEXT, []],
+  [REGEXP_STRING_ITER_NEXT, []],
+  [SYNC_GEN_RETURN, []],
+];
+
+function matchesProbeList(
+  value: object,
+  probes: readonly BrandProbe[]
+): boolean {
+  for (const [fn, args] of probes) {
+    if (!fn) continue;
+    try {
+      Reflect.apply(fn, value, args);
+      return true;
+    } catch {
+      // value does not carry this built-in slot
+    }
+  }
+  return false;
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  const canCache = HOST_IS_PROXY !== undefined && !HOST_IS_PROXY(value);
+  if (canCache && WEAK_SET_HAS.call(CLEARED_PLAIN_OBJECTS, value)) {
+    return false;
+  }
+  if (DOM_EXCEPTION_PROTO !== undefined && value === DOM_EXCEPTION_PROTO) {
+    return true;
+  }
+  if (HOST_BRAND_CHECKS.length > 0) {
+    for (const check of HOST_BRAND_CHECKS) {
+      if (check(value)) {
+        if (HOST_IS_PROMISE && HOST_IS_PROMISE(value)) {
+          try {
+            Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+          } catch {
+            // ignore hostile constructor getter
+          }
+        }
+        return true;
+      }
+    }
+  } else {
+    if (value instanceof Error) return true;
+    if (matchesProbeList(value, FALLBACK_PROBES)) return true;
+  }
+  if (matchesProbeList(value, ALWAYS_PROBES)) return true;
+  if (hasDomExceptionBrandSymbol(value)) return true;
+  if (
+    Object.getOwnPropertySymbols(value).length > 0 &&
+    matchesProbeList(value, SYMBOL_GUARDED_PROBES)
+  ) {
+    return true;
+  }
+  if (canCache) {
+    WEAK_SET_ADD.call(CLEARED_PLAIN_OBJECTS, value);
+  }
+  return false;
+}
+
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeIfRevoked(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value;
+  try {
+    Object.getPrototypeOf(value);
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+function isValidArrayLength(len: unknown): len is number {
+  return (
+    typeof len === 'number' &&
+    Number.isSafeInteger(len) &&
+    len >= 0 &&
+    len <= MAX_ARRAY_LENGTH &&
+    !Object.is(len, -0)
+  );
+}
+
+function isValidDenseArray(arr: unknown[], len: unknown): len is number {
+  if (!isValidArrayLength(len)) return false;
+  if (len === 0) return true;
+  try {
+    if (!hasOwn(arr, 0) || !hasOwn(arr, len - 1)) return false;
+    if (
+      len > DENSE_SCAN_THRESHOLD &&
+      Object.getOwnPropertyNames(arr).length < len + 1
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
+  if (typeof value !== 'object' || value === null || safeIsArray(value))
     return false;
   try {
+    if (ArrayBuffer.isView(value)) return false;
     const proto = Object.getPrototypeOf(value);
-    return proto === Object.prototype || proto === null;
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (Symbol.toStringTag in value) return false;
+    if (Object.prototype.toString.call(value) !== '[object Object]')
+      return false;
+    return !hasBuiltinBrand(value);
   } catch {
     return false;
   }
@@ -111,7 +483,7 @@ function snapshotPlainShallow(
 function snapshotCatalog(catalog: unknown): EvidenceCatalog | null {
   if (!isPlainRecord(catalog)) return null;
   const rawObjectsField = safeOwnField(catalog, 'objects');
-  if (!rawObjectsField.ok || !Array.isArray(rawObjectsField.value)) return null;
+  if (!rawObjectsField.ok || !safeIsArray(rawObjectsField.value)) return null;
   const rawObjects = rawObjectsField.value;
   let objLen: number;
   try {
@@ -119,14 +491,15 @@ function snapshotCatalog(catalog: unknown): EvidenceCatalog | null {
   } catch {
     return null;
   }
+  if (!isValidDenseArray(rawObjects, objLen)) return null;
   const objects: EvidenceObject[] = [];
   for (let i = 0; i < objLen; i += 1) {
     let raw: unknown;
     try {
-      if (rawObjects.length !== objLen) return null;
+      if (!Object.is(rawObjects.length, objLen)) return null;
       if (!hasOwn(rawObjects, i)) return null;
       raw = rawObjects[i];
-      if (rawObjects.length !== objLen) return null;
+      if (!Object.is(rawObjects.length, objLen)) return null;
     } catch {
       return null;
     }
@@ -191,7 +564,7 @@ function snapshotCatalog(catalog: unknown): EvidenceCatalog | null {
     });
   }
   try {
-    if (rawObjects.length !== objLen) return null;
+    if (!Object.is(rawObjects.length, objLen)) return null;
   } catch {
     return null;
   }
@@ -270,8 +643,8 @@ export function reviewCegSource(
     format !== 'ceg-source-1' ||
     !isPlainRecord(rawConcepts) ||
     !isPlainRecord(rawEvidence) ||
-    !Array.isArray(rawRelations) ||
-    !Array.isArray(rawBindings)
+    !safeIsArray(rawRelations) ||
+    !safeIsArray(rawBindings)
   ) {
     return invalidSourceReview();
   }
@@ -393,7 +766,11 @@ export function reviewCegSource(
       }
       defineOwn(evidenceSnapshot, alias, cloned as CegEvidenceSelector);
     } else {
-      defineOwn(evidenceSnapshot, alias, rawSelector as CegEvidenceSelector);
+      defineOwn(
+        evidenceSnapshot,
+        alias,
+        sanitizeIfRevoked(rawSelector) as CegEvidenceSelector
+      );
     }
   }
 
@@ -404,16 +781,25 @@ export function reviewCegSource(
   } catch {
     return invalidSourceReview();
   }
+  if (
+    !isValidArrayLength(relLen) ||
+    (relLen > DENSE_SCAN_THRESHOLD && !isValidDenseArray(rawRelations, relLen))
+  ) {
+    return invalidSourceReview();
+  }
   for (let i = 0; i < relLen; i += 1) {
     try {
-      if (rawRelations.length !== relLen) return invalidSourceReview();
+      if (!Object.is(rawRelations.length, relLen)) return invalidSourceReview();
       if (!hasOwn(rawRelations, i)) {
         relationsSnapshot.push(undefined);
       } else {
         const rel = rawRelations[i];
-        if (rawRelations.length !== relLen) return invalidSourceReview();
+        if (!Object.is(rawRelations.length, relLen))
+          return invalidSourceReview();
         relationsSnapshot.push(
-          isPlainRecord(rel) ? (snapshotPlainShallow(rel) ?? undefined) : rel
+          isPlainRecord(rel)
+            ? (snapshotPlainShallow(rel) ?? undefined)
+            : sanitizeIfRevoked(rel)
         );
       }
     } catch {
@@ -421,7 +807,7 @@ export function reviewCegSource(
     }
   }
   try {
-    if (rawRelations.length !== relLen) return invalidSourceReview();
+    if (!Object.is(rawRelations.length, relLen)) return invalidSourceReview();
   } catch {
     return invalidSourceReview();
   }
@@ -433,16 +819,23 @@ export function reviewCegSource(
   } catch {
     return invalidSourceReview();
   }
+  if (
+    !isValidArrayLength(bindLen) ||
+    (bindLen > DENSE_SCAN_THRESHOLD && !isValidDenseArray(rawBindings, bindLen))
+  ) {
+    return invalidSourceReview();
+  }
   for (let i = 0; i < bindLen; i += 1) {
     try {
-      if (rawBindings.length !== bindLen) return invalidSourceReview();
+      if (!Object.is(rawBindings.length, bindLen)) return invalidSourceReview();
       if (!hasOwn(rawBindings, i)) {
         bindingsSnapshot.push(undefined);
       } else {
         const rawBinding = rawBindings[i];
-        if (rawBindings.length !== bindLen) return invalidSourceReview();
+        if (!Object.is(rawBindings.length, bindLen))
+          return invalidSourceReview();
         if (!isPlainRecord(rawBinding)) {
-          bindingsSnapshot.push(rawBinding);
+          bindingsSnapshot.push(sanitizeIfRevoked(rawBinding));
         } else {
           const cloned = snapshotPlainShallow(rawBinding);
           if (!cloned) {
@@ -451,37 +844,37 @@ export function reviewCegSource(
             const rawBindingReqs = hasOwn(cloned, 'requirements')
               ? cloned.requirements
               : undefined;
-            if (Array.isArray(rawBindingReqs)) {
+            if (safeIsArray(rawBindingReqs)) {
               let reqLen: number;
               let mutated = false;
               const reqs: unknown[] = [];
               try {
                 reqLen = rawBindingReqs.length;
-                if (reqLen > 100_000 && !hasOwn(rawBindingReqs, 0)) {
-                  reqs.push(undefined);
+                if (!isValidDenseArray(rawBindingReqs, reqLen)) {
+                  mutated = true;
                 } else {
                   for (let j = 0; j < reqLen; j += 1) {
-                    if (rawBindingReqs.length !== reqLen) {
+                    if (!Object.is(rawBindingReqs.length, reqLen)) {
                       mutated = true;
                       break;
                     }
                     if (!hasOwn(rawBindingReqs, j)) {
-                      reqs.push(undefined);
-                    } else {
-                      let item: unknown;
-                      try {
-                        item = rawBindingReqs[j];
-                      } catch {
-                        item = undefined;
-                      }
-                      if (rawBindingReqs.length !== reqLen) {
-                        mutated = true;
-                        break;
-                      }
-                      reqs.push(item);
+                      mutated = true;
+                      break;
                     }
+                    let item: unknown;
+                    try {
+                      item = rawBindingReqs[j];
+                    } catch {
+                      item = undefined;
+                    }
+                    if (!Object.is(rawBindingReqs.length, reqLen)) {
+                      mutated = true;
+                      break;
+                    }
+                    reqs.push(item);
                   }
-                  if (!mutated && rawBindingReqs.length !== reqLen) {
+                  if (!mutated && !Object.is(rawBindingReqs.length, reqLen)) {
                     mutated = true;
                   }
                 }
@@ -489,6 +882,18 @@ export function reviewCegSource(
                 mutated = true;
               }
               defineOwn(cloned, 'requirements', mutated ? null : reqs);
+            } else if (rawBindingReqs !== undefined) {
+              // Revoked Proxy or non-array value: ensure lint rejects safely without raw IsArray throw.
+              try {
+                if (
+                  typeof rawBindingReqs === 'object' &&
+                  rawBindingReqs !== null
+                ) {
+                  Object.getPrototypeOf(rawBindingReqs);
+                }
+              } catch {
+                defineOwn(cloned, 'requirements', null);
+              }
             }
             bindingsSnapshot.push(cloned);
           }
@@ -499,7 +904,7 @@ export function reviewCegSource(
     }
   }
   try {
-    if (rawBindings.length !== bindLen) return invalidSourceReview();
+    if (!Object.is(rawBindings.length, bindLen)) return invalidSourceReview();
   } catch {
     return invalidSourceReview();
   }
@@ -518,7 +923,7 @@ export function reviewCegSource(
     requirementsSnapshot = [];
   } else if (rawRequirementsField.value !== undefined) {
     const rawRequirements = rawRequirementsField.value;
-    if (!Array.isArray(rawRequirements)) {
+    if (!safeIsArray(rawRequirements)) {
       extraDiagnostics.push(
         diagnostic(
           'error',
@@ -533,33 +938,39 @@ export function reviewCegSource(
       let malformedReq = false;
       try {
         const reqLen = rawRequirements.length;
-        for (let i = 0; i < reqLen; i += 1) {
-          if (rawRequirements.length !== reqLen) {
-            malformedReq = true;
-            break;
+        if (!isValidDenseArray(rawRequirements, reqLen)) {
+          malformedReq = true;
+        } else {
+          for (let i = 0; i < reqLen; i += 1) {
+            if (!Object.is(rawRequirements.length, reqLen)) {
+              malformedReq = true;
+              break;
+            }
+            if (!hasOwn(rawRequirements, i)) {
+              malformedReq = true;
+              break;
+            }
+            let item: unknown;
+            try {
+              item = rawRequirements[i];
+            } catch {
+              malformedReq = true;
+              continue;
+            }
+            if (!Object.is(rawRequirements.length, reqLen)) {
+              malformedReq = true;
+              break;
+            }
+            if (typeof item !== 'string') {
+              malformedReq = true;
+              continue;
+            }
+            reqs.push(item);
           }
-          if (!hasOwn(rawRequirements, i)) {
+          if (!malformedReq && !Object.is(rawRequirements.length, reqLen)) {
             malformedReq = true;
-            continue;
           }
-          let item: unknown;
-          try {
-            item = rawRequirements[i];
-          } catch {
-            malformedReq = true;
-            continue;
-          }
-          if (rawRequirements.length !== reqLen) {
-            malformedReq = true;
-            break;
-          }
-          if (typeof item !== 'string') {
-            malformedReq = true;
-            continue;
-          }
-          reqs.push(item);
         }
-        if (rawRequirements.length !== reqLen) malformedReq = true;
       } catch {
         malformedReq = true;
       }
@@ -677,7 +1088,7 @@ export function reviewCegSource(
         const evidence =
           typeof binding.evidence === 'string' ? binding.evidence : '';
         const resolved = texts.get(evidence);
-        const rawReqs = Array.isArray(binding.requirements)
+        const rawReqs = safeIsArray(binding.requirements)
           ? binding.requirements
           : [];
         const requirements: string[] = [];
@@ -717,20 +1128,54 @@ function safeArraySnapshot(value: unknown[]): unknown[] | null {
   } catch {
     return null;
   }
+  if (!isValidArrayLength(len)) return null;
   const out: unknown[] = [];
-  for (let i = 0; i < len; i += 1) {
+  if (len <= DENSE_SCAN_THRESHOLD) {
+    for (let i = 0; i < len; i += 1) {
+      try {
+        if (!Object.is(value.length, len)) return null;
+        if (!hasOwn(value, i)) continue;
+        const item = value[i];
+        if (!Object.is(value.length, len)) return null;
+        out.push(item);
+      } catch {
+        continue;
+      }
+    }
+  } else {
+    let names: string[];
     try {
-      if (value.length !== len) return null;
-      if (!hasOwn(value, i)) continue;
-      const item = value[i];
-      if (value.length !== len) return null;
-      out.push(item);
+      names = Object.getOwnPropertyNames(value);
     } catch {
-      continue;
+      return null;
+    }
+    const indices: number[] = [];
+    for (const key of names) {
+      const idx = Number(key);
+      if (
+        Number.isInteger(idx) &&
+        idx >= 0 &&
+        idx < len &&
+        String(idx) === key
+      ) {
+        indices.push(idx);
+      }
+    }
+    indices.sort((a, b) => a - b);
+    for (const idx of indices) {
+      try {
+        if (!Object.is(value.length, len)) return null;
+        if (!hasOwn(value, idx)) continue;
+        const item = value[idx];
+        if (!Object.is(value.length, len)) return null;
+        out.push(item);
+      } catch {
+        continue;
+      }
     }
   }
   try {
-    return value.length === len ? out : null;
+    return Object.is(value.length, len) ? out : null;
   } catch {
     return null;
   }
@@ -749,10 +1194,10 @@ export function renderCegReview(review: CegReview): string {
     !rawRelationsField.ok ||
     !rawBindingsField.ok ||
     !rawDiagnosticsField.ok ||
-    !Array.isArray(rawConceptsField.value) ||
-    !Array.isArray(rawRelationsField.value) ||
-    !Array.isArray(rawBindingsField.value) ||
-    !Array.isArray(rawDiagnosticsField.value)
+    !safeIsArray(rawConceptsField.value) ||
+    !safeIsArray(rawRelationsField.value) ||
+    !safeIsArray(rawBindingsField.value) ||
+    !safeIsArray(rawDiagnosticsField.value)
   ) {
     return 'CEG SOURCE REVIEW\ninvalid review';
   }
@@ -790,7 +1235,7 @@ export function renderCegReview(review: CegReview): string {
     const evidenceId = ownString(binding, 'evidenceId');
     const rawReqsField = safeOwnField(binding, 'requirements');
     const reqs: string[] = [];
-    if (rawReqsField.ok && Array.isArray(rawReqsField.value)) {
+    if (rawReqsField.ok && safeIsArray(rawReqsField.value)) {
       const reqItems = safeArraySnapshot(rawReqsField.value);
       if (reqItems) {
         for (const reqItem of reqItems) {
