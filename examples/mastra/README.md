@@ -9,7 +9,7 @@ It depends on `@knolo/core` `^6.2.3` and `@knolo/tools` `^0.2.2`. The peer
 dependency is `@mastra/core` `^1.82.0`.
 
 Search keeps each remaining term as a whole word. Unquoted stopwords and
-terms shorter than 3 characters are dropped. A receipt is an integrity check.
+terms shorter than 2 characters are dropped. A receipt is an integrity check.
 It does not mean a claim is proven. `SATISFIED` means evidence requirements
 were met.
 
