@@ -40,6 +40,58 @@ import type { CegBindingSource, CegSourceFragment } from './model.js';
 
 export type ProducerCache = Map<string, string>;
 
+const OBJECT_PROTO = Object.prototype;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const DATE_GET_TIME = Date.prototype.getTime;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ERROR_TO_STRING = Error.prototype.toString;
+
+function hasExoticBrand(value: object): boolean {
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return true;
+  try { DATE_GET_TIME.call(value); return true; } catch {}
+  try { REGEXP_EXEC.call(value, ''); return true; } catch {}
+  if (MAP_SIZE) { try { MAP_SIZE.call(value); return true; } catch {} }
+  if (SET_SIZE) { try { SET_SIZE.call(value); return true; } catch {} }
+  if (ARRAY_BUFFER_BYTE_LENGTH) { try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {} }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) { try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {} }
+  try { WEAK_MAP_HAS.call(value, value); return true; } catch {}
+  try { WEAK_SET_HAS.call(value, value); return true; } catch {}
+  try { PROMISE_THEN.call(value); return true; } catch {}
+  try {
+    if (typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError === 'function' && (Error as unknown as { isError: (v: unknown) => boolean }).isError(value)) {
+      return true;
+    }
+  } catch {}
+  try {
+    if (Object.prototype.toString.call(value) === '[object Error]') {
+      ERROR_TO_STRING.call(value);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== OBJECT_PROTO && proto !== null) return false;
+  return !hasExoticBrand(value);
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return HAS_OWN.call(record, key) ? record[key] : undefined;
+}
+
 type Hit = {
   rule: DomainRule;
   evidence: EvidenceObject;
@@ -88,20 +140,31 @@ export function runRuleProducer(input: {
   limits?: Partial<ProducerLimits>;
   cache?: ProducerCache;
 }): { ok: true; run: CegProducerRun } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const interpreted = interpretDomainPack(input.pack);
+  if (!isPlainRecord(input)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_INPUT', 'input', 'Rule producer input must be a plain object.')] };
+  }
+  const rawPack = ownField(input, 'pack');
+  const rawLimits = ownField(input, 'limits');
+  if (rawLimits !== undefined && !isPlainRecord(rawLimits)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_INPUT', 'limits', 'Rule producer limits must be a plain object.')] };
+  }
+  const rawCatalog = ownField(input, 'catalog') as EvidenceCatalog | undefined;
+  const rawImage = ownField(input, 'image') as KarImageInput | undefined;
+  const rawCache = ownField(input, 'cache') as ProducerCache | undefined;
+  const interpreted = interpretDomainPack(rawPack);
   if (!interpreted.ok) return interpreted;
   const pack = interpreted.pack;
-  const limitResult = resolveProducerLimits({ ...pack.limits, ...input.limits });
+  const limitResult = resolveProducerLimits({ ...pack.limits, ...(rawLimits as Partial<ProducerLimits> | undefined) });
   if ('severity' in limitResult) return { ok: false, diagnostics: [limitResult] };
-  const opened = input.catalog ? { ok: true as const, catalog: input.catalog } : input.image ? openEvidenceCatalog(input.image) : { ok: false as const, diagnostics: [diagnostic('error', 'CEG_PRODUCER_INPUT', 'image', 'Rule production needs a Knowledge Image.')] };
+  const opened = rawCatalog ? { ok: true as const, catalog: rawCatalog } : rawImage ? openEvidenceCatalog(rawImage) : { ok: false as const, diagnostics: [diagnostic('error', 'CEG_PRODUCER_INPUT', 'image', 'Rule production needs a Knowledge Image.')] };
   if (!opened.ok) return opened;
-  const key = input.cache ? ruleProducerCacheKey(pack, opened.catalog, limitResult) : '';
-  if (input.cache && key) {
-    const cached = input.cache.get(key);
+  const key = rawCache ? ruleProducerCacheKey(pack, opened.catalog, limitResult) : '';
+  if (rawCache && key) {
+    const cached = rawCache.get(key);
     if (cached !== undefined) return { ok: true, run: JSON.parse(cached) as CegProducerRun };
   }
   const run = produceRun(pack, opened.catalog, limitResult);
-  if (input.cache && key && run.ok) input.cache.set(key, canonicalize(canonicalRun(run.run)));
+  if (rawCache && key && run.ok) rawCache.set(key, canonicalize(canonicalRun(run.run)));
   return run;
 }
 
