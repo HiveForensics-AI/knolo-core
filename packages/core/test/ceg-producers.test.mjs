@@ -238,6 +238,32 @@ test('review states admit only accepted proposals', () => {
   assert.equal(explainCegProposal(tampered, proposal.id).ok, false);
 });
 
+test('merging producer fragments reads each fragment a fixed number of times', () => {
+  let reads = 0;
+  const parts = Array.from({ length: 200 }, (_, index) => {
+    const concepts = { [`clause-${index}`]: {}, agreement: {} };
+    return {
+      get concepts() {
+        reads += 1;
+        return concepts;
+      },
+      evidence: { [`item-${index}`]: { objectId: `object-${index}` } },
+      relations: [{ from: 'agreement', type: 'permits', to: `clause-${index}` }],
+      bindings: [{ concept: `clause-${index}`, evidence: `item-${index}`, requirements: ['right'] }],
+      requirements: ['right'],
+    };
+  });
+  const merged = mergeProducerFragments(parts.map((_, index) => parts[(index * 73) % parts.length]));
+  // One read for the sorted text, one for the names, and one per concept.
+  assert.equal(reads <= parts.length * 4, true, `${reads} reads for ${parts.length} fragments`);
+  assert.deepEqual(merged, mergeProducerFragments(parts));
+  assert.deepEqual(merged.diagnostics, []);
+  assert.equal(Object.keys(merged.source.concepts).length, 201);
+  assert.equal(merged.source.relations.length, 200);
+  assert.equal(merged.source.bindings.length, 200);
+  assert.deepEqual(merged.source.requirements, ['right']);
+});
+
 test('merge keeps both sides of a conflict and ignores fragment order', () => {
   const left = { concepts: { agreement: { label: 'Zebra' }, termination: {} }, relations: [{ from: 'agreement', type: 'permits', to: 'termination' }], evidence: { a: { objectId: 'sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } } };
   const right = { concepts: { agreement: { label: 'Alpha' } }, relations: [{ from: 'agreement', type: 'prohibits', to: 'termination' }], evidence: { a: { objectId: 'sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } } };
