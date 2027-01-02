@@ -740,16 +740,28 @@ def _validate_floors(value: Json) -> list[tuple[str, str]] | None:
 
 
 def floor_micros(floor: str) -> int | None:
+    if not isinstance(floor, str):
+        return None
     pieces = floor.split(".")
     if len(pieces) > 2:
         return None
     whole = pieces[0]
+    if len(pieces) == 2 and not pieces[1]:
+        return None
     fraction = pieces[1] if len(pieces) == 2 else ""
-    if not whole or not whole.isdigit():
+    if not whole or not (whole.isascii() and whole.isdigit()):
         return None
-    if fraction and (len(fraction) > 6 or not fraction.isdigit()):
+    if fraction and (
+        len(fraction) > 6 or not (fraction.isascii() and fraction.isdigit())
+    ):
         return None
-    whole_number = int(whole)
+    trimmed_whole = whole.lstrip("0") or "0"
+    if len(trimmed_whole) > 16:
+        return None
+    try:
+        whole_number = int(trimmed_whole)
+    except ValueError:
+        return None
     if whole_number > _MAX_SAFE:
         return None
     # Rust format!("{fraction:0<6}") pads with zeros on the right.
