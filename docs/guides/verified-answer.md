@@ -68,10 +68,18 @@ node packages/cli/bin/knolo.mjs receipt cite \
   --receipt refund.receipt.json
 ```
 
-Repeat `--receipt` when several bundles back one answer. `--cortex-answer`
-adds `answerRoot` from `cortexAnswerRoot`. Changing one character of the
-answer, or swapping a referenced bundle, makes verification fail. v1
-output is unchanged when no answer is supplied.
+Repeat `--receipt` when several bundles back one answer. Changing one
+character of the answer or swapping a referenced bundle makes verification
+fail. Without an answer, `cite` still prints v1.
+
+For a Cortex answer, pass `--cortex-answer trace.json` to both commands
+above. Use the file that `knolo cortex ask ... --out trace.json` writes,
+or pass the standalone answer object. The text in `answer.txt` must match
+the answer's `text` field, including any final newline.
+
+For a full trace, Knolo checks its structure and recomputes its roots before
+using the nested answer. The v2 record stores the structured answer's
+`answerRoot`. Use `knolo cortex verify` to replay the trace against the image.
 
 These commands need a bundle and an image that already exist. The receipt
 tests build that fixture. `knolo receipt cite` is in the published

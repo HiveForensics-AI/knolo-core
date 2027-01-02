@@ -1770,6 +1770,63 @@ test('cite v2 answerRoot matches cortexAnswerRoot', async () => {
   }
 });
 
+test('cite binds and verifies the trace file written by cortex ask', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await exportQuery(cwd, home);
+  const ask = spawnSync(
+    process.execPath,
+    [
+      cliPath,
+      'cortex',
+      'ask',
+      'skills.v5',
+      '--question',
+      'billing',
+      '--out',
+      'trace.json',
+    ],
+    { cwd, encoding: 'utf8' }
+  );
+  assert.equal(ask.status, 0, ask.stderr);
+  const tracePath = path.join(cwd, 'trace.json');
+  const trace = JSON.parse(await readFile(tracePath, 'utf8'));
+  const text = path.join(cwd, 'answer.txt');
+  await writeFile(text, trace.answer.text);
+  const run = (...args) =>
+    runReceiptCli(
+      [
+        'cite',
+        ...args,
+        '--pack',
+        'skills.v5',
+        '--answer',
+        'answer.txt',
+        '--cortex-answer',
+        'trace.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+  const answer = await run('refund.receipt.json', '--out', 'verified.json');
+  assert.equal(answer.answerRoot, trace.receipt.answerRoot);
+  const { cortexAnswerRoot } = await import('@knolo/core/cortex');
+  assert.equal(answer.answerRoot, cortexAnswerRoot(trace.answer));
+  const verify = () =>
+    run('--verify-answer', 'verified.json', '--receipt', 'refund.receipt.json');
+  assert.equal((await verify()).ok, true);
+
+  await writeFile(text, trace.answer.text + '!');
+  await assert.rejects(
+    run('refund.receipt.json'),
+    /Cortex answer text does not match/
+  );
+  await writeFile(text, trace.answer.text);
+  trace.receipt.answerRoot = 'sha256-' + '0'.repeat(64);
+  await writeFile(tracePath, JSON.stringify(trace));
+  await assert.rejects(verify(), /Trace roots do not match/);
+});
+
 test('cite resolves a previous lockfile pin from history when the bytes are cached', async () => {
   const { cwd, home } = await layout();
   try {
