@@ -1,33 +1,13 @@
 import type { SemanticSidecar } from './types.js';
 import { cosineSimilarity, normalizeVector } from './cosine.js';
+import { hasBuiltInSlot } from '../utils/builtin_slots.js';
 
 const OBJECT_PROTO = Object.prototype;
 const HAS_OWN = Object.prototype.hasOwnProperty;
-const DATE_GET_TIME = Date.prototype.getTime;
-const REGEXP_EXEC = RegExp.prototype.exec;
-const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
-const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
-    : undefined;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
 const ERROR_TO_STRING = Error.prototype.toString;
 
 function hasExoticBrand(value: object): boolean {
-  if (Array.isArray(value) || ArrayBuffer.isView(value)) return true;
-  try { DATE_GET_TIME.call(value); return true; } catch {}
-  try { REGEXP_EXEC.call(value, ''); return true; } catch {}
-  if (MAP_SIZE) { try { MAP_SIZE.call(value); return true; } catch {} }
-  if (SET_SIZE) { try { SET_SIZE.call(value); return true; } catch {} }
-  if (ARRAY_BUFFER_BYTE_LENGTH) { try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {} }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) { try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {} }
-  try { WEAK_MAP_HAS.call(value, value); return true; } catch {}
-  try { WEAK_SET_HAS.call(value, value); return true; } catch {}
-  try { PROMISE_THEN.call(value); return true; } catch {}
+  if (Array.isArray(value) || hasBuiltInSlot(value)) return true;
   try {
     if (typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError === 'function' && (Error as unknown as { isError: (v: unknown) => boolean }).isError(value)) {
       return true;
