@@ -283,9 +283,18 @@ export function sameCertificate(
   actual: KiteCertificate,
   claimed: KiteCertificate
 ): boolean {
-  return (
-    JSON.stringify(parseKiteCertificate(actual)) ===
-    JSON.stringify(parseKiteCertificate(claimed))
+  return certificateDifferences(actual, claimed).length === 0;
+}
+
+/** The fields that differ, in the order of the certificate. */
+export function certificateDifferences(
+  actual: KiteCertificate,
+  claimed: KiteCertificate
+): string[] {
+  const left = parseKiteCertificate(actual);
+  const right = parseKiteCertificate(claimed);
+  return (Object.keys(left) as (keyof KiteCertificate)[]).filter(
+    (field) => JSON.stringify(left[field]) !== JSON.stringify(right[field])
   );
 }
 
