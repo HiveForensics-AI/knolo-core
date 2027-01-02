@@ -120,3 +120,26 @@ test('compileCegSource returns CEG_INVALID_AUTHORITY instead of throwing on -0 a
     )
   );
 });
+
+test('compileCegSource accepts the negative authority that the source format allows', () => {
+  const image = createKnowledgeImageV5({
+    actor: 'ceg-model-negative-test',
+    sequence: 1,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('Policy text.'),
+        meta: { source: 'policy.md' },
+      },
+    ],
+  });
+
+  const ids = [-1, -100, 0].map((authority) => {
+    const compiled = compileCegSource({ source: baseSource(authority), image });
+    assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
+    const [binding] = compiled.sidecar.graph.bindings;
+    assert.equal(binding.authority, authority);
+    return binding.id;
+  });
+  assert.equal(new Set(ids).size, 3);
+});

@@ -36,10 +36,7 @@ test('cegNodeId, cegRelationId, and cegBindingId reject NUL bytes and lone UTF-1
   assert.match(cegNodeId('concept-\ud83d\ude80'), /^sha256-[0-9a-f]{64}$/);
 });
 
-test('cegBindingId rejects negative authority and large sparse requirements arrays fast', () => {
-  assert.throws(() => cegBindingId({ ...validParts, authority: -1 }), TypeError);
-  assert.throws(() => cegBindingId({ ...validParts, authority: -100 }), TypeError);
-
+test('cegBindingId rejects large sparse requirements arrays fast', () => {
   const largeSparse = new Array(50_000);
   largeSparse[0] = 'req-1';
   assert.throws(

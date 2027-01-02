@@ -443,10 +443,9 @@ export function cegBindingId(parts: {
     authority !== null &&
     (typeof authority !== 'number' ||
       !Number.isSafeInteger(authority) ||
-      authority < 0 ||
       Object.is(authority, -0))
   ) {
-    throw new TypeError('authority must be a non-negative safe integer (not -0) or null.');
+    throw new TypeError('authority must be a safe integer (not -0) or null.');
   }
   const unauthorized = requiredField('unauthorized');
   if (unauthorized !== null && unauthorized !== true) {
