@@ -379,6 +379,10 @@ for (const vector of vectors) {
   if (vector.id === 'commerce-ignored' && vector.code !== 'COMPOSITION_INVALID') process.exitCode = 1;
   if (vector.id === 'host-untouched' && !vector.ok) process.exitCode = 1;
 }
+if (!Array.isArray(vectors) || vectors.length === 0) {
+  console.error('composition-conformance-v1 produced no vectors');
+  process.exit(1);
+}
 if (process.exitCode) {
   console.error(JSON.stringify(vectors, null, 2));
   process.exit(process.exitCode);
