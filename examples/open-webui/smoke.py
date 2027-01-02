@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -36,6 +37,9 @@ def free_port() -> int:
 
 
 def request(url: str, api_key: str | None, body: dict | None = None) -> tuple[int, str]:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"Unsupported URL for mcpo smoke request: {url!r}")
     data = None if body is None else json.dumps(body).encode("utf-8")
     headers = {}
     if data is not None:
@@ -131,8 +135,14 @@ def assert_bridge(config_path: Path) -> tuple[str, str]:
             raise SystemExit(f"excerpt {excerpt!r}")
         if not isinstance(receipts, list) or not receipts:
             raise SystemExit("missing receipt")
-        receipt_id = receipts[0].get("receiptId")
-        if not isinstance(receipt_id, str) or not receipt_id.startswith("qr_"):
+        receipt_id = receipts[0].get("receiptId") if isinstance(receipts[0], dict) else None
+        if (
+            not isinstance(receipt_id, str)
+            or not receipt_id.startswith("qr_")
+            or "/" in receipt_id
+            or "\\" in receipt_id
+            or ".." in receipt_id
+        ):
             raise SystemExit(f"receiptId {receipt_id!r}")
         config = json.loads(config_path.read_text(encoding="utf-8"))
         receipt_path = Path(config["auditDir"]) / f"{receipt_id}.json"
