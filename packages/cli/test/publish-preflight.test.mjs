@@ -93,6 +93,59 @@ test('a V5 finding fails before any network request', async () => {
   assert.equal(printed.join('\n').includes('kno_PublishToken'), false);
 });
 
+test('a file that is not a Knowledge Image fails before any network request', async () => {
+  const { cwd, homeDir, env } = publishHome();
+  await runHubLogin(['--token', 'kno_PublishToken012345678901234567890'], {
+    env,
+    homeDir,
+    print: () => {},
+  });
+  const pack = await core.buildPack([
+    { id: 'note.md', text: 'Refunds take five days.' },
+  ]);
+  const files = [
+    ['notes.env', encoder.encode('API_KEY=synthetic-fixture-value')],
+    ['empty.knolo', new Uint8Array(0)],
+    ['cut.knolo', pack.slice(0, pack.length - 10)],
+  ];
+  const calls = [];
+  for (const [name, bytes] of files) {
+    writeFileSync(path.join(cwd, name), bytes);
+    await assert.rejects(
+      runHubPublish(
+        [
+          name,
+          '--slug',
+          'refund-notes',
+          '--version',
+          '1.0.0',
+          '--license',
+          'Apache-2.0',
+        ],
+        {
+          env,
+          cwd,
+          homeDir,
+          print: () => {},
+          fetchImpl: async (url) => {
+            calls.push(String(url));
+            throw new Error(`network ${url}`);
+          },
+        }
+      ),
+      (error) => {
+        assert.match(
+          error.message,
+          /^Cannot publish \S+: .*Knowledge Image.*Nothing was uploaded\.$/
+        );
+        assert.equal(error.message.includes(name), true);
+        return true;
+      }
+    );
+  }
+  assert.deepEqual(calls, []);
+});
+
 test('publish preflight refuses a credential finding in a migrated agent prompt', async () => {
   const placeholder = 'synthetic-fixture-value';
   const v4 = await core.buildPack(
