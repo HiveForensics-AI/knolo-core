@@ -806,7 +806,7 @@ async function readVerifiedPack(packDir) {
   }
   let manifest;
   try {
-    manifest = JSON.parse(manifestBytes.toString('utf8'));
+    manifest = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes));
   } catch {
     throw new Error('SKILL_PIN: manifest.json is not valid JSON.');
   }
