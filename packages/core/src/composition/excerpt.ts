@@ -1,3 +1,11 @@
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 import {
   mountKnowledgeImageV5,
   type CborValue,
@@ -159,7 +167,7 @@ export function createBoundedExcerpt(input: { image: Uint8Array | KnowledgeImage
   }
   const image = mounted(ownField(input, 'image') as Uint8Array | KnowledgeImageV5);
   const rawObjectIds = ownField(input, 'objectIds');
-  if (!Array.isArray(rawObjectIds)) {
+  if (!safeIsArray(rawObjectIds)) {
     throw new CompositionError('EXCERPT_INVALID', `An excerpt contains 1–${EXCERPT_MAX_OBJECTS} objects.`, 'objects');
   }
   const idCount = rawObjectIds.length;
@@ -268,7 +276,7 @@ export function parseExcerpt(value: unknown): ExcerptRecord {
     commitDigest: requireDigest(ownField(rawParent, 'commitDigest'), 'parent.commitDigest', 'EXCERPT_INVALID'),
   };
   const rawObjects = ownField(value, 'objects');
-  if (!Array.isArray(rawObjects)) {
+  if (!safeIsArray(rawObjects)) {
     throw new CompositionError('EXCERPT_INVALID', `An excerpt contains 1–${EXCERPT_MAX_OBJECTS} objects.`, 'objects');
   }
   const objectCount = rawObjects.length;
@@ -370,7 +378,7 @@ function mounted(image: Uint8Array | KnowledgeImageV5): KnowledgeImageV5 {
   }
   const claimedObjects = ownField(image, 'objects');
   if (claimedObjects !== undefined) {
-    if (!Array.isArray(claimedObjects) || claimedObjects.length !== verified.objects.length) {
+    if (!safeIsArray(claimedObjects) || claimedObjects.length !== verified.objects.length) {
       throw new CompositionError('EXCERPT_INVALID', 'Mounted image objects do not match its V5 bytes.', 'image');
     }
     for (let i = 0; i < verified.objects.length; i += 1) {
