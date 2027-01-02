@@ -20,173 +20,376 @@ export const CORTEX_DEFAULT_POLICY: Readonly<CortexPolicyV1> = Object.freeze({
   allowAbstain: true,
 });
 
-const TO_STRING = Object.prototype.toString;
 const HAS_OWN = Object.prototype.hasOwnProperty;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
-  RegExp.prototype,
-  'source'
-)?.get;
-const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
-const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get
-    : undefined;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const WEAK_REF_DEREF =
-  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
-const FINALIZATION_REGISTRY_UNREGISTER =
-  typeof FinalizationRegistry === 'function'
-    ? FinalizationRegistry.prototype.unregister
-    : undefined;
+const GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const GET_OWN_PROPERTY_NAMES = Object.getOwnPropertyNames;
+const GET_OWN_PROPERTY_SYMBOLS = Object.getOwnPropertySymbols;
+const GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const ARRAY_IS_ARRAY = Array.isArray;
+const ARRAY_BUFFER_IS_VIEW = ArrayBuffer.isView;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const REGEXP_PROTO = RegExp.prototype;
+const NOOP = (): void => {};
 const SENTINEL_TARGET = {};
-const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
-  .isError;
-const NOOP = () => {};
+
+type NodeUtilTypes = {
+  isNativeError?: (value: unknown) => boolean;
+  isDate?: (value: unknown) => boolean;
+  isMap?: (value: unknown) => boolean;
+  isSet?: (value: unknown) => boolean;
+  isRegExp?: (value: unknown) => boolean;
+  isPromise?: (value: unknown) => boolean;
+  isWeakMap?: (value: unknown) => boolean;
+  isWeakSet?: (value: unknown) => boolean;
+  isBoxedPrimitive?: (value: unknown) => boolean;
+  isAnyArrayBuffer?: (value: unknown) => boolean;
+  isArrayBufferView?: (value: unknown) => boolean;
+  isArgumentsObject?: (value: unknown) => boolean;
+  isGeneratorObject?: (value: unknown) => boolean;
+  isMapIterator?: (value: unknown) => boolean;
+  isSetIterator?: (value: unknown) => boolean;
+  isModuleNamespaceObject?: (value: unknown) => boolean;
+  isCryptoKey?: (value: unknown) => boolean;
+  isKeyObject?: (value: unknown) => boolean;
+  isExternal?: (value: unknown) => boolean;
+};
+
+type BrandProbe = {
+  fn: Function;
+  args: readonly unknown[];
+};
+
+function loadNodeUtilTypes(): NodeUtilTypes | undefined {
+  try {
+    const proc = (
+      globalThis as {
+        process?: { getBuiltinModule?: (id: string) => unknown };
+      }
+    ).process;
+    if (typeof proc?.getBuiltinModule !== 'function') return undefined;
+    const utilMod = proc.getBuiltinModule('node:util') as
+      { types?: NodeUtilTypes } | undefined;
+    if (utilMod && typeof utilMod.types === 'object' && utilMod.types) {
+      return utilMod.types;
+    }
+    const utilTypes = proc.getBuiltinModule('node:util/types') as
+      NodeUtilTypes | undefined;
+    return utilTypes && typeof utilTypes === 'object' ? utilTypes : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function getGetter(
+  proto: object | null | undefined,
+  prop: string
+): Function | undefined {
+  if (!proto) return undefined;
+  return GET_OWN_PROPERTY_DESCRIPTOR(proto, prop)?.get;
+}
+
+function pushProbe(
+  out: BrandProbe[],
+  fn: Function | undefined,
+  args: readonly unknown[] = []
+): void {
+  if (typeof fn === 'function') {
+    out.push({ fn, args });
+  }
+}
+
+const INTL_OBJ =
+  typeof Intl === 'object' && Intl !== null
+    ? (Intl as unknown as Record<string, { prototype?: object } | undefined>)
+    : undefined;
+
+function getIntlMethod(name: string, prop: string): Function | undefined {
+  const ctor = INTL_OBJ?.[name];
+  const proto = ctor?.prototype as Record<string, unknown> | undefined;
+  return typeof proto?.[prop] === 'function'
+    ? (proto[prop] as Function)
+    : undefined;
+}
+
+function getIntlGetter(name: string, prop: string): Function | undefined {
+  const ctor = INTL_OBJ?.[name];
+  return ctor?.prototype ? getGetter(ctor.prototype, prop) : undefined;
+}
+
+const HOST_BRAND_SYMBOLS: symbol[] = (() => {
+  const syms = new Set<symbol>();
+  const collect = (factory: () => object): void => {
+    try {
+      const sample = factory();
+      for (const sym of GET_OWN_PROPERTY_SYMBOLS(sample)) {
+        syms.add(sym);
+      }
+    } catch {
+      // Optional host API unavailable.
+    }
+  };
+  if (typeof EventTarget === 'function') collect(() => new EventTarget());
+  if (typeof Event === 'function') collect(() => new Event('x'));
+  if (typeof ReadableStream === 'function') collect(() => new ReadableStream());
+  if (typeof WritableStream === 'function') collect(() => new WritableStream());
+  if (typeof TransformStream === 'function') {
+    collect(() => new TransformStream());
+  }
+  if (typeof FormData === 'function') collect(() => new FormData());
+  if (typeof Response === 'function') collect(() => new Response(''));
+  if (typeof Request === 'function') {
+    collect(() => new Request('https://example.com'));
+  }
+  if (typeof AbortController === 'function') {
+    collect(() => new AbortController());
+    collect(() => new AbortController().signal);
+  }
+  if (typeof Blob === 'function') collect(() => new Blob([]));
+  return [...syms];
+})();
+
+const HEADERS_SYM_GETTERS: Function[] = (() => {
+  const out: Function[] = [];
+  if (typeof Headers === 'function') {
+    try {
+      for (const sym of GET_OWN_PROPERTY_SYMBOLS(Headers.prototype)) {
+        const getter = GET_OWN_PROPERTY_DESCRIPTOR(Headers.prototype, sym)?.get;
+        if (typeof getter === 'function') out.push(getter);
+      }
+    } catch {
+      // Optional host API unavailable.
+    }
+  }
+  return out;
+})();
+
+const NODE_UTIL_TYPES = loadNodeUtilTypes();
+const NODE_UTIL_CHECKS: Array<(value: unknown) => boolean> | null =
+  NODE_UTIL_TYPES
+    ? ([
+        NODE_UTIL_TYPES.isNativeError,
+        NODE_UTIL_TYPES.isDate,
+        NODE_UTIL_TYPES.isMap,
+        NODE_UTIL_TYPES.isSet,
+        NODE_UTIL_TYPES.isRegExp,
+        NODE_UTIL_TYPES.isPromise,
+        NODE_UTIL_TYPES.isWeakMap,
+        NODE_UTIL_TYPES.isWeakSet,
+        NODE_UTIL_TYPES.isBoxedPrimitive,
+        NODE_UTIL_TYPES.isAnyArrayBuffer,
+        NODE_UTIL_TYPES.isArrayBufferView,
+        NODE_UTIL_TYPES.isArgumentsObject,
+        NODE_UTIL_TYPES.isGeneratorObject,
+        NODE_UTIL_TYPES.isMapIterator,
+        NODE_UTIL_TYPES.isSetIterator,
+        NODE_UTIL_TYPES.isModuleNamespaceObject,
+        NODE_UTIL_TYPES.isCryptoKey,
+        NODE_UTIL_TYPES.isKeyObject,
+        NODE_UTIL_TYPES.isExternal,
+      ].filter((fn) => typeof fn === 'function') as Array<
+        (value: unknown) => boolean
+      >)
+    : null;
+
+const ALWAYS_BRAND_PROBES: BrandProbe[] = [];
+const FALLBACK_BRAND_PROBES: BrandProbe[] = [];
+
+if (typeof WeakRef === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, WeakRef.prototype.deref);
+}
+if (typeof FinalizationRegistry === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, FinalizationRegistry.prototype.unregister, [
+    SENTINEL_TARGET,
+  ]);
+}
+if (typeof URL === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, getGetter(URL.prototype, 'href'));
+}
+if (typeof URLSearchParams === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, URLSearchParams.prototype.has, ['']);
+}
+pushProbe(
+  ALWAYS_BRAND_PROBES,
+  (GET_PROTOTYPE_OF([][Symbol.iterator]()) as { next?: Function } | null)?.next
+);
+pushProbe(
+  ALWAYS_BRAND_PROBES,
+  (GET_PROTOTYPE_OF(''[Symbol.iterator]()) as { next?: Function } | null)?.next
+);
+pushProbe(
+  ALWAYS_BRAND_PROBES,
+  (GET_PROTOTYPE_OF(''.matchAll(/a/g)) as { next?: Function } | null)?.next
+);
+if (typeof DOMException === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, getGetter(DOMException.prototype, 'name'));
+}
+if (typeof AbortController === 'function') {
+  pushProbe(
+    ALWAYS_BRAND_PROBES,
+    getGetter(AbortController.prototype, 'signal')
+  );
+}
+if (typeof AbortSignal === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, getGetter(AbortSignal.prototype, 'aborted'));
+}
+if (typeof EventTarget === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, EventTarget.prototype.removeEventListener, [
+    '__knolo_probe__',
+    NOOP,
+  ]);
+}
+if (typeof Event === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, getGetter(Event.prototype, 'type'));
+}
+if (typeof ReadableStream === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, getGetter(ReadableStream.prototype, 'locked'));
+}
+if (typeof WritableStream === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, getGetter(WritableStream.prototype, 'locked'));
+}
+if (typeof TransformStream === 'function') {
+  pushProbe(
+    ALWAYS_BRAND_PROBES,
+    getGetter(TransformStream.prototype, 'readable')
+  );
+}
+if (typeof Headers === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, Headers.prototype.has, ['x']);
+  for (const getter of HEADERS_SYM_GETTERS) {
+    pushProbe(ALWAYS_BRAND_PROBES, getter);
+  }
+}
+if (typeof FormData === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, FormData.prototype.has, ['x']);
+}
+if (typeof Response === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, getGetter(Response.prototype, 'status'));
+}
+if (typeof Request === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, getGetter(Request.prototype, 'url'));
+}
+if (typeof Blob === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, getGetter(Blob.prototype, 'size'));
+}
+if (typeof TextEncoder === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, getGetter(TextEncoder.prototype, 'encoding'));
+}
+if (typeof TextDecoder === 'function') {
+  pushProbe(ALWAYS_BRAND_PROBES, getGetter(TextDecoder.prototype, 'encoding'));
+}
+for (const intlName of [
+  'DateTimeFormat',
+  'NumberFormat',
+  'Collator',
+  'PluralRules',
+  'RelativeTimeFormat',
+  'ListFormat',
+  'Segmenter',
+  'DisplayNames',
+]) {
+  pushProbe(ALWAYS_BRAND_PROBES, getIntlMethod(intlName, 'resolvedOptions'));
+}
+pushProbe(ALWAYS_BRAND_PROBES, getIntlGetter('Locale', 'baseName'));
+
+if (!NODE_UTIL_CHECKS || NODE_UTIL_CHECKS.length === 0) {
+  pushProbe(
+    FALLBACK_BRAND_PROBES,
+    getGetter(ArrayBuffer.prototype, 'byteLength')
+  );
+  if (typeof SharedArrayBuffer === 'function') {
+    pushProbe(
+      FALLBACK_BRAND_PROBES,
+      getGetter(SharedArrayBuffer.prototype, 'byteLength')
+    );
+  }
+  pushProbe(FALLBACK_BRAND_PROBES, getGetter(DataView.prototype, 'byteLength'));
+  pushProbe(FALLBACK_BRAND_PROBES, Date.prototype.valueOf);
+  pushProbe(FALLBACK_BRAND_PROBES, getGetter(RegExp.prototype, 'source'));
+  pushProbe(FALLBACK_BRAND_PROBES, getGetter(Map.prototype, 'size'));
+  pushProbe(FALLBACK_BRAND_PROBES, getGetter(Set.prototype, 'size'));
+  pushProbe(FALLBACK_BRAND_PROBES, WeakMap.prototype.has, [SENTINEL_TARGET]);
+  pushProbe(FALLBACK_BRAND_PROBES, WeakSet.prototype.has, [SENTINEL_TARGET]);
+  pushProbe(FALLBACK_BRAND_PROBES, String.prototype.valueOf);
+  pushProbe(FALLBACK_BRAND_PROBES, Number.prototype.valueOf);
+  pushProbe(FALLBACK_BRAND_PROBES, Boolean.prototype.valueOf);
+  if (typeof BigInt === 'function') {
+    pushProbe(FALLBACK_BRAND_PROBES, BigInt.prototype.valueOf);
+  }
+  pushProbe(FALLBACK_BRAND_PROBES, Symbol.prototype.valueOf);
+  pushProbe(FALLBACK_BRAND_PROBES, Promise.prototype.then, [NOOP, NOOP]);
+  pushProbe(FALLBACK_BRAND_PROBES, getGetter(Error.prototype, 'stack'));
+  pushProbe(
+    FALLBACK_BRAND_PROBES,
+    (GET_PROTOTYPE_OF(new Map().entries()) as { next?: Function } | null)?.next
+  );
+  pushProbe(
+    FALLBACK_BRAND_PROBES,
+    (GET_PROTOTYPE_OF(new Set().values()) as { next?: Function } | null)?.next
+  );
+  const genProto = GET_PROTOTYPE_OF(
+    (function* () {
+      yield undefined;
+    })()
+  ) as { return?: Function } | null;
+  pushProbe(FALLBACK_BRAND_PROBES, genProto?.return, [undefined]);
+}
+
+function runBrandProbes(probes: readonly BrandProbe[], value: object): boolean {
+  if (probes.length === 0) return false;
+  const errCtor = Error as unknown as { stackTraceLimit?: number };
+  const limitDesc = GET_OWN_PROPERTY_DESCRIPTOR(Error, 'stackTraceLimit');
+  const canAdjustLimit = Boolean(
+    limitDesc && HAS_OWN.call(limitDesc, 'value') && limitDesc.writable
+  );
+  const prevLimit = canAdjustLimit ? errCtor.stackTraceLimit : undefined;
+  if (canAdjustLimit) {
+    errCtor.stackTraceLimit = 0;
+  }
+  try {
+    for (let i = 0; i < probes.length; i += 1) {
+      const probe = probes[i];
+      try {
+        REFLECT_APPLY(probe.fn, value, probe.args);
+        return true;
+      } catch {
+        // Expected when value lacks the probed internal slot.
+      }
+    }
+    return false;
+  } finally {
+    if (canAdjustLimit) {
+      errCtor.stackTraceLimit = prevLimit;
+    }
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ARRAY_BUFFER_IS_VIEW(value) || value === REGEXP_PROTO) return true;
+  if (value instanceof Error) return true;
+  for (let i = 0; i < HOST_BRAND_SYMBOLS.length; i += 1) {
+    if (HAS_OWN.call(value, HOST_BRAND_SYMBOLS[i])) return true;
+  }
+  if (NODE_UTIL_CHECKS && NODE_UTIL_CHECKS.length > 0) {
+    for (let i = 0; i < NODE_UTIL_CHECKS.length; i += 1) {
+      if (NODE_UTIL_CHECKS[i](value)) return true;
+    }
+  } else if (runBrandProbes(FALLBACK_BRAND_PROBES, value)) {
+    return true;
+  }
+  return runBrandProbes(ALWAYS_BRAND_PROBES, value);
+}
 
 function isBuiltInNonRecord(value: object): boolean {
-  if (ArrayBuffer.isView(value)) return true;
-  if (typeof ERROR_IS_ERROR === 'function') {
-    try {
-      if (ERROR_IS_ERROR(value)) return true;
-    } catch {
-      return true;
-    }
-  }
-  try {
-    DATE_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a Date
-  }
-  if (REGEXP_SOURCE) {
-    try {
-      REGEXP_SOURCE.call(value);
-      return true;
-    } catch {
-      // not a RegExp
-    }
-  }
-  if (MAP_SIZE) {
-    try {
-      MAP_SIZE.call(value);
-      return true;
-    } catch {
-      // not a Map
-    }
-  }
-  if (SET_SIZE) {
-    try {
-      SET_SIZE.call(value);
-      return true;
-    } catch {
-      // not a Set
-    }
-  }
-  try {
-    WEAK_MAP_HAS.call(value as WeakMap<object, unknown>, value);
-    return true;
-  } catch {
-    // not a WeakMap
-  }
-  try {
-    WEAK_SET_HAS.call(value as WeakSet<object>, value);
-    return true;
-  } catch {
-    // not a WeakSet
-  }
-  try {
-    PROMISE_THEN.call(value, NOOP, NOOP);
-    return true;
-  } catch {
-    // not a Promise
-  }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      ARRAY_BUFFER_BYTE_LENGTH.call(value);
-      return true;
-    } catch {
-      // not an ArrayBuffer
-    }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
-      return true;
-    } catch {
-      // not a SharedArrayBuffer
-    }
-  }
-  try {
-    BOOLEAN_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed Boolean
-  }
-  try {
-    NUMBER_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed Number
-  }
-  try {
-    STRING_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed String
-  }
-  try {
-    SYMBOL_VALUE_OF.call(value);
-    return true;
-  } catch {
-    // not a boxed Symbol
-  }
-  if (BIGINT_VALUE_OF) {
-    try {
-      BIGINT_VALUE_OF.call(value);
-      return true;
-    } catch {
-      // not a boxed BigInt
-    }
-  }
-  if (WEAK_REF_DEREF) {
-    try {
-      WEAK_REF_DEREF.call(value);
-      return true;
-    } catch {
-      // not a WeakRef
-    }
-  }
-  if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try {
-      FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET);
-      return true;
-    } catch {
-      // not a FinalizationRegistry
-    }
-  }
   try {
     if (HAS_OWN.call(value, Symbol.toStringTag)) return true;
-    let cursor: unknown = Object.getPrototypeOf(value);
+    let cursor: unknown = GET_PROTOTYPE_OF(value);
     while (cursor && typeof cursor === 'object') {
       if (HAS_OWN.call(cursor, Symbol.toStringTag)) return true;
-      cursor = Object.getPrototypeOf(cursor);
+      cursor = GET_PROTOTYPE_OF(cursor);
     }
-    return TO_STRING.call(value) !== '[object Object]';
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+    return hasBuiltinBrand(value);
   } catch {
     return true;
   }
@@ -201,22 +404,42 @@ const ALLOWED_POLICY_KEYS = new Set<string>([
   'allowAbstain',
 ]);
 
+function isCortexError(error: unknown): error is CortexError {
+  try {
+    return error instanceof CortexError;
+  } catch {
+    return false;
+  }
+}
+
 function assertPolicyObject(value: unknown): Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    isBuiltInNonRecord(value) ||
-    Object.prototype.toString.call(value) !== '[object Object]'
-  ) {
+  if (!value || typeof value !== 'object') {
     throw new CortexError(
       'CORTEX_POLICY_INVALID',
       'Policy must be an object.',
       'policy'
     );
   }
-  const record = value as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
+  let keys: string[];
+  try {
+    if (ARRAY_IS_ARRAY(value) || isBuiltInNonRecord(value)) {
+      throw new CortexError(
+        'CORTEX_POLICY_INVALID',
+        'Policy must be an object.',
+        'policy'
+      );
+    }
+    keys = Object.keys(value);
+  } catch (error) {
+    if (isCortexError(error)) throw error;
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Policy must be an object.',
+      'policy'
+    );
+  }
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i];
     if (!ALLOWED_POLICY_KEYS.has(key)) {
       throw new CortexError(
         'CORTEX_POLICY_INVALID',
@@ -225,16 +448,28 @@ function assertPolicyObject(value: unknown): Record<string, unknown> {
       );
     }
   }
-  return record;
+  return value as Record<string, unknown>;
 }
 
 function ownField<K extends keyof CortexPolicyV1>(
   record: Record<string, unknown>,
   key: K
 ): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? record[key]
-    : undefined;
+  try {
+    const desc = GET_OWN_PROPERTY_DESCRIPTOR(record, key);
+    if (!desc) return undefined;
+    if (HAS_OWN.call(desc, 'value')) return desc.value;
+    if (typeof desc.get === 'function') {
+      return REFLECT_APPLY(desc.get, record, []);
+    }
+    return undefined;
+  } catch {
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      `Policy field ${String(key)} could not be read.`,
+      String(key)
+    );
+  }
 }
 
 function ownFieldOrDefault<K extends keyof CortexPolicyV1>(
@@ -331,7 +566,13 @@ function assertInteger(
   max: number,
   path: string
 ): void {
-  if (!Number.isInteger(value) || value < min || value > max) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    Object.is(value, -0) ||
+    value < min ||
+    value > max
+  ) {
     throw new CortexError(
       'CORTEX_POLICY_INVALID',
       `${path} must be an integer from ${min} to ${max}.`,
