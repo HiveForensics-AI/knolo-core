@@ -6,12 +6,84 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createKnowledgeImageV5 } from '../dist/index.js';
-import { loadDomainDirectory } from '../../cli/bin/kar-produce.mjs';
-import * as authoring from '../dist/experimental/kar/authoring/index.js';
-import { createKarSession, evaluateKar } from '../dist/experimental/kar/index.js';
 
-const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const scriptPath = fileURLToPath(import.meta.url);
+const repo = path.resolve(path.dirname(scriptPath), '../../..');
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+let depsPromise = null;
+function loadDeps() {
+  if (!depsPromise) {
+    depsPromise = Promise.all([
+      import('../dist/index.js'),
+      import('../../cli/bin/kar-produce.mjs'),
+      import('../dist/experimental/kar/authoring/index.js'),
+      import('../dist/experimental/kar/index.js'),
+    ]).then(([coreMod, produceMod, authoringMod, karMod]) => ({
+      createKnowledgeImageV5: coreMod.createKnowledgeImageV5,
+      loadDomainDirectory: produceMod.loadDomainDirectory,
+      authoring: authoringMod,
+      createKarSession: karMod.createKarSession,
+      evaluateKar: karMod.evaluateKar,
+    }));
+  }
+  return depsPromise;
+}
+
+export function compareStrings(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function readOwnSafe(target, key) {
+  try {
+    if (!HAS_OWN.call(target, key)) return { ok: true, present: false, value: undefined };
+    return { ok: true, present: true, value: target[key] };
+  } catch {
+    return { ok: false, present: false, value: undefined };
+  }
+}
+
+function readDenseArrayLength(arr, label) {
+  if (!isArraySafe(arr)) {
+    throw new TypeError(`${label} must be an array.`);
+  }
+  let len;
+  try {
+    len = arr.length;
+  } catch {
+    throw new TypeError(`${label} length is unreadable.`);
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    Object.is(len, -0) ||
+    len < 0
+  ) {
+    throw new TypeError(`${label} length must be a non-negative safe integer.`);
+  }
+  return len;
+}
+
+function snapshotStringArray(arr, label) {
+  const len = readDenseArrayLength(arr, label);
+  const out = [];
+  for (let i = 0; i < len; i += 1) {
+    const entry = readOwnSafe(arr, i);
+    if (!entry.ok || !entry.present || typeof entry.value !== 'string') {
+      throw new TypeError(`${label}[${i}] must be a string.`);
+    }
+    out.push(entry.value);
+  }
+  return out;
+}
 const encoder = new TextEncoder();
 const SCENARIOS = 100;
 
@@ -127,23 +199,121 @@ function score(pairs) {
   return ratio(hit, proposed.size, reference.size);
 }
 
-function relationKey(relation) {
-  return `${relation[0] ?? relation.from} ${relation[1] ?? relation.type} ${relation[2] ?? relation.to}`;
+export function relationKey(relation) {
+  if (!relation || typeof relation !== 'object') {
+    throw new TypeError('Relation must be an object or tuple.');
+  }
+  if (isArraySafe(relation)) {
+    const len = readDenseArrayLength(relation, 'relation');
+    if (len < 3) throw new TypeError('Relation tuple must have 3 elements.');
+    const from = readOwnSafe(relation, 0);
+    const type = readOwnSafe(relation, 1);
+    const to = readOwnSafe(relation, 2);
+    if (!from.ok || !type.ok || !to.ok) {
+      throw new TypeError('Relation tuple is unreadable.');
+    }
+    return JSON.stringify([
+      from.value ?? null,
+      type.value ?? null,
+      to.value ?? null,
+    ]);
+  }
+  let proto;
+  try {
+    proto = Object.getPrototypeOf(relation);
+  } catch {
+    throw new TypeError('Relation is unreadable.');
+  }
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError('Relation must be a plain object or tuple.');
+  }
+  const from = readOwnSafe(relation, 'from');
+  const type = readOwnSafe(relation, 'type');
+  const to = readOwnSafe(relation, 'to');
+  if (!from.ok || !type.ok || !to.ok) {
+    throw new TypeError('Relation is unreadable.');
+  }
+  return JSON.stringify([
+    from.value ?? null,
+    type.value ?? null,
+    to.value ?? null,
+  ]);
 }
 
-function bindingKey(binding) {
-  return [binding.concept, binding.source, [...binding.requirements].sort().join(','), binding.authority ?? '', binding.validFrom ?? '', binding.validUntil ?? ''].join(' ');
+export function bindingKey(binding) {
+  if (!binding || typeof binding !== 'object' || isArraySafe(binding)) {
+    throw new TypeError('Binding must be a plain object.');
+  }
+  let proto;
+  try {
+    proto = Object.getPrototypeOf(binding);
+  } catch {
+    throw new TypeError('Binding is unreadable.');
+  }
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError('Binding must be a plain object.');
+  }
+  const concept = readOwnSafe(binding, 'concept');
+  const source = readOwnSafe(binding, 'source');
+  const requirementsField = readOwnSafe(binding, 'requirements');
+  const authorityField = readOwnSafe(binding, 'authority');
+  const validFrom = readOwnSafe(binding, 'validFrom');
+  const validUntil = readOwnSafe(binding, 'validUntil');
+  if (
+    !concept.ok ||
+    !source.ok ||
+    !requirementsField.ok ||
+    !authorityField.ok ||
+    !validFrom.ok ||
+    !validUntil.ok
+  ) {
+    throw new TypeError('Binding is unreadable.');
+  }
+  if (Object.is(authorityField.value, -0)) {
+    throw new TypeError('Invalid binding authority: -0 is not allowed.');
+  }
+  const requirements = snapshotStringArray(
+    requirementsField.value,
+    'binding.requirements'
+  ).sort(compareStrings);
+  return JSON.stringify([
+    concept.value ?? null,
+    source.value ?? null,
+    requirements,
+    authorityField.value === undefined ? null : authorityField.value,
+    validFrom.value ?? null,
+    validUntil.value ?? null,
+  ]);
 }
 
-function evaluate(pack, image, source, template) {
-  const plan = authoring.instantiatePlanTemplate(pack, template);
-  const compiled = authoring.compileCegSource({ source, image: image.bytes });
+export function selectedEvidenceKey(selectedEvidence) {
+  const len = readDenseArrayLength(selectedEvidence, 'selectedEvidence');
+  const ids = [];
+  for (let i = 0; i < len; i += 1) {
+    const entry = readOwnSafe(selectedEvidence, i);
+    if (!entry.ok || !entry.present || !entry.value || typeof entry.value !== 'object') {
+      throw new TypeError(`selectedEvidence[${i}] must be an object.`);
+    }
+    const idField = readOwnSafe(entry.value, 'id');
+    if (!idField.ok || typeof idField.value !== 'string') {
+      throw new TypeError(`selectedEvidence[${i}].id must be a string.`);
+    }
+    ids.push(idField.value);
+  }
+  ids.sort(compareStrings);
+  return JSON.stringify(ids);
+}
+
+function evaluate(deps, pack, image, source, template) {
+  const plan = deps.authoring.instantiatePlanTemplate(pack, template);
+  const compiled = deps.authoring.compileCegSource({ source, image: image.bytes });
   if (!plan.ok || !compiled.ok) return null;
-  const session = createKarSession({ image: image.bytes, graph: compiled.sidecar });
-  return evaluateKar(session, { proposition: 'producer benchmark', plan: plan.plan });
+  const session = deps.createKarSession({ image: image.bytes, graph: compiled.sidecar });
+  return deps.evaluateKar(session, { proposition: 'producer benchmark', plan: plan.plan });
 }
 
-function measure(id, spec) {
+function measure(deps, id, spec) {
+  const { createKnowledgeImageV5, loadDomainDirectory, authoring } = deps;
   const loaded = loadDomainDirectory(authoring, path.join(repo, 'domains', id));
   if (!loaded.ok) throw new Error(`domain ${id} failed to load`);
   const totals = {
@@ -215,14 +385,14 @@ function measure(id, spec) {
       if ((types.has('permits') || types.has('requires')) && types.has('prohibits')) totals.contradictionsKept += 1;
     }
     const referenceSource = referenceOf(expected, bySource);
-    const referenceResult = evaluate(loaded.pack, image, referenceSource, expected.template);
-    const producedResult = evaluate(loaded.pack, image, ran.run.fragment, expected.template);
+    const referenceResult = evaluate(deps, loaded.pack, image, referenceSource, expected.template);
+    const producedResult = evaluate(deps, loaded.pack, image, ran.run.fragment, expected.template);
     totals.cases += 1;
     if (referenceResult && producedResult) {
       if (referenceResult.status === producedResult.status) totals.status += 1;
       if (JSON.stringify(referenceResult.frontiers) === JSON.stringify(producedResult.frontiers)) totals.frontiers += 1;
-      const referenceSelected = referenceResult.selectedEvidence.map((item) => item.id).sort().join(',');
-      const producedSelected = producedResult.selectedEvidence.map((item) => item.id).sort().join(',');
+      const referenceSelected = selectedEvidenceKey(referenceResult.selectedEvidence);
+      const producedSelected = selectedEvidenceKey(producedResult.selectedEvidence);
       if (referenceSelected === producedSelected) totals.selected += 1;
       if (abstains(referenceResult.status) === abstains(producedResult.status)) totals.abstention += 1;
     }
@@ -296,7 +466,8 @@ function round(value) {
   return Math.round(value * 10000) / 10000;
 }
 
-function ontologyBench() {
+function ontologyBench(deps) {
+  const { authoring } = deps;
   let grounded = 0;
   let relations = 0;
   for (let index = 0; index < SCENARIOS; index += 1) {
@@ -325,25 +496,37 @@ function ontologyBench() {
   };
 }
 
-const rows = Object.entries(DOMAINS).map(([id, spec]) => measure(id, spec));
-rows.push(ontologyBench());
-rows.push({
-  producer: 'model-producer',
-  classification: 'MODEL_PRODUCER_EXPERIMENTAL_ONLY',
-  measured: false,
-  autoAcceptModelOutput: false,
-  note: 'No live local model was scored. Malformed and ungrounded JSON is rejected by the core validator. Model output stays PROPOSED.',
-});
-const report = {
-  benchmark: 'ceg-producer-quality',
-  scenariosPerDomain: SCENARIOS,
-  producers: rows,
-};
-const out = path.join(repo, 'docs/kar/producer-benchmarks.json');
-mkdirSync(path.dirname(out), { recursive: true });
-writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
-for (const row of rows) {
-  if (row.kar) {
-    console.log(`${row.producer} grounding ${row.evidenceGroundingPrecision} relationP ${row.relation.microPrecision} relationR ${row.relation.microRecall} status ${row.kar.statusAgreement}`);
-  } else console.log(`${row.producer} ${row.classification ?? row.evidenceGroundingPrecision}`);
+export async function runBenchProducers() {
+  const deps = await loadDeps();
+  const rows = Object.entries(DOMAINS).map(([id, spec]) => measure(deps, id, spec));
+  rows.push(ontologyBench(deps));
+  rows.push({
+    producer: 'model-producer',
+    classification: 'MODEL_PRODUCER_EXPERIMENTAL_ONLY',
+    measured: false,
+    autoAcceptModelOutput: false,
+    note: 'No live local model was scored. Malformed and ungrounded JSON is rejected by the core validator. Model output stays PROPOSED.',
+  });
+  const report = {
+    benchmark: 'ceg-producer-quality',
+    scenariosPerDomain: SCENARIOS,
+    producers: rows,
+  };
+  const out = path.join(repo, 'docs/kar/producer-benchmarks.json');
+  mkdirSync(path.dirname(out), { recursive: true });
+  writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
+  for (const row of rows) {
+    if (row.kar) {
+      console.log(`${row.producer} grounding ${row.evidenceGroundingPrecision} relationP ${row.relation.microPrecision} relationR ${row.relation.microRecall} status ${row.kar.statusAgreement}`);
+    } else console.log(`${row.producer} ${row.classification ?? row.evidenceGroundingPrecision}`);
+  }
+  return report;
+}
+
+const isDirectRun =
+  typeof process.argv[1] === 'string' &&
+  path.resolve(process.argv[1]) === path.resolve(scriptPath);
+
+if (isDirectRun) {
+  await runBenchProducers();
 }
