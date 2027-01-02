@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Sequence
 from typing import Any
 
@@ -25,13 +25,13 @@ class PackMeta:
 @dataclass(slots=True)
 class Pack:
     meta: PackMeta
-    lexicon: dict[str, int]
-    postings: tuple[int, ...]
-    blocks: tuple[str, ...]
-    headings: tuple[str | None, ...]
-    doc_ids: tuple[str | None, ...]
-    namespaces: tuple[str | None, ...]
-    block_token_lens: tuple[int, ...]
+    lexicon: dict[str, int] = field(repr=False)
+    postings: tuple[int, ...] = field(repr=False)
+    blocks: tuple[str, ...] = field(repr=False)
+    headings: tuple[str | None, ...] = field(repr=False)
+    doc_ids: tuple[str | None, ...] = field(repr=False)
+    namespaces: tuple[str | None, ...] = field(repr=False)
+    block_token_lens: tuple[int, ...] = field(repr=False)
 
 
 @dataclass(slots=True)
@@ -55,20 +55,32 @@ class Hit:
 class KnowledgeObjectV5:
     id: str
     kind: str
-    bytes: bytes
+    bytes: bytes = field(repr=False)
     meta: dict[str, Any]
+
+    @property
+    def text(self) -> str:
+        """The bytes as UTF-8 text. An invalid sequence becomes U+FFFD."""
+        return self.bytes.decode("utf-8", errors="replace")
 
 
 @dataclass(slots=True)
 class KnowledgeImageV5:
-    bytes: bytes
+    bytes: bytes = field(repr=False)
     state_root: str
     commit_digest: str
-    commit: dict[str, Any]
-    objects: tuple[KnowledgeObjectV5, ...]
-    events: tuple[dict[str, Any], ...]
-    segments: tuple[dict[str, Any], ...]
+    commit: dict[str, Any] = field(repr=False)
+    objects: tuple[KnowledgeObjectV5, ...] = field(repr=False)
+    events: tuple[dict[str, Any], ...] = field(repr=False)
+    segments: tuple[dict[str, Any], ...] = field(repr=False)
     active_superblock: str
+    _objects_by_id: dict[str, KnowledgeObjectV5] | None = field(default=None, init=False, repr=False, compare=False)
+
+    def get_object(self, object_id: str) -> KnowledgeObjectV5:
+        """Return the object with this id, or raise KeyError."""
+        if self._objects_by_id is None:
+            self._objects_by_id = {obj.id: obj for obj in self.objects}
+        return self._objects_by_id[object_id]
 
 
 @dataclass(slots=True)

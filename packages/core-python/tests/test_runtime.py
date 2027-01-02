@@ -49,6 +49,10 @@ def test_mounts_from_path_and_bytes(fixture_bytes: bytes):
     assert pack_from_path == pack_from_bytes
 
 
+def test_repr_of_a_pack_leaves_out_its_content(fixture_pack):
+    assert repr(fixture_pack) == f"Pack(meta={fixture_pack.meta!r})"
+
+
 def test_preserves_metadata_and_block_fields(fixture_pack):
     assert fixture_pack.meta.version == 3
     assert fixture_pack.meta.stats.docs == 3
