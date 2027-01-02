@@ -33,6 +33,7 @@ import {
   runHubYank,
 } from './registry/commands.mjs';
 import { runHubAsk } from './registry/ask.mjs';
+import { readUserFile } from './read-user-file.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
 import { describeRegistryListPages } from './registry/pages.mjs';
 
@@ -977,7 +978,7 @@ async function cmdIcpUpload(args) {
     );
 
   const label = flags.label || defaultPackLabel(packPath);
-  const bytes = readFileSync(packPath);
+  const bytes = readUserFile(packPath);
   const didArgs = `(vec {${renderDidNat8Vec(bytes)}}, ${JSON.stringify(label)})\n`;
 
   withArgumentFile('knolo-icp-upload-', didArgs, (argumentFile) =>
@@ -1147,7 +1148,7 @@ async function cmdQuery(core, args) {
   if (!Number.isInteger(topK) || topK <= 0)
     throw createError('--k must be a positive integer.');
 
-  const packBuffer = readFileSync(packPath);
+  const packBuffer = readUserFile(packPath);
   const bytes = Uint8Array.from(packBuffer);
   if (core.isKnowledgeImageV5?.(bytes)) {
     if (opts.k !== undefined)
@@ -1296,7 +1297,7 @@ async function cmdInspect(core, args) {
     throw createError(
       `Pack file not found at ${path.relative(process.cwd(), packPath)}.`
     );
-  const bytes = Uint8Array.from(readFileSync(packPath));
+  const bytes = Uint8Array.from(readUserFile(packPath));
   if (core.isKnowledgeImageV5?.(bytes)) {
     const image = core.mountKnowledgeImageV5(bytes);
     console.log(
@@ -1341,7 +1342,7 @@ async function cmdVerify(core, args) {
     throw createError(
       `Pack file not found at ${path.relative(process.cwd(), packPath)}.`
     );
-  const bytes = Uint8Array.from(readFileSync(packPath));
+  const bytes = Uint8Array.from(readUserFile(packPath));
   if (core.isKnowledgeImageV5?.(bytes)) {
     const verification = core.verifyKnowledgeImageV5(bytes);
     console.log(
@@ -1390,7 +1391,7 @@ async function cmdMigrate(core, args) {
     throw createError(
       `Pack file not found at ${path.relative(process.cwd(), inputPath)}.`
     );
-  const bytes = Uint8Array.from(readFileSync(inputPath));
+  const bytes = Uint8Array.from(readUserFile(inputPath));
   const pack = await mountPackFromBytes(core, bytes);
   if (core.isPackV4?.(bytes.buffer))
     throw createError('Input pack is already v4.');
@@ -1418,9 +1419,9 @@ async function cmdExplain(core, args) {
     );
   const packPath = path.resolve(process.cwd(), flags.pack);
   const receipt = JSON.parse(
-    readFileSync(path.resolve(process.cwd(), receiptPath), 'utf8')
+    readUserFile(path.resolve(process.cwd(), receiptPath), 'utf8')
   );
-  const bytes = Uint8Array.from(readFileSync(packPath));
+  const bytes = Uint8Array.from(readUserFile(packPath));
   if (core.isKnowledgeImageV5?.(bytes)) {
     core.verifyKnowledgeQueryResultV5(bytes, receipt);
     const image = core.mountKnowledgeImageV5(bytes);
@@ -1483,7 +1484,7 @@ async function cmdDiff(core, args) {
     throw createError('Usage: knolo diff <pack-a.knolo> <pack-b.knolo>');
   const load = async (file) => {
     const bytes = Uint8Array.from(
-      readFileSync(path.resolve(process.cwd(), file))
+      readUserFile(path.resolve(process.cwd(), file))
     );
     return { bytes, pack: await mountPackFromBytes(core, bytes) };
   };
@@ -1580,7 +1581,7 @@ async function cmdV5(core, args) {
       throw createError(
         'Usage: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>]'
       );
-    const bytes = Uint8Array.from(readFileSync(imagePath));
+    const bytes = Uint8Array.from(readUserFile(imagePath));
     if (!core.isKnowledgeImageV5?.(bytes))
       throw createError('V5 query requires a V5 Knowledge Image input.');
     return await cmdQueryV5(core, bytes, imagePath, expression, flags);
@@ -1602,7 +1603,7 @@ async function cmdV5(core, args) {
       throw createError(
         `Usage: knolo v5 ${subcommand} <image.v5> --out <file>${subcommand === 'compress' ? ' [--mode fast|balanced|max] [--attach-index]' : ''}`
       );
-    const input = Uint8Array.from(readFileSync(imagePath));
+    const input = Uint8Array.from(readUserFile(imagePath));
     const result =
       subcommand === 'compress'
         ? core.compressKnowledgeImageV5(input, {
@@ -1637,10 +1638,10 @@ async function cmdV5(core, args) {
   }
   const readOptional = (file, decode) =>
     file
-      ? decode(Uint8Array.from(readFileSync(path.resolve(process.cwd(), file))))
+      ? decode(Uint8Array.from(readUserFile(path.resolve(process.cwd(), file))))
       : undefined;
   const input = {
-    image: Uint8Array.from(readFileSync(imagePath)),
+    image: Uint8Array.from(readUserFile(imagePath)),
     ...(flags.index
       ? {
           queryIndex: readOptional(
@@ -1720,7 +1721,7 @@ async function cmdSemanticIndex(core, args) {
       `Pack file not found at ${path.relative(process.cwd(), packPath)}.`
     );
 
-  const bytes = Uint8Array.from(readFileSync(packPath));
+  const bytes = Uint8Array.from(readUserFile(packPath));
   if (core.isKnowledgeImageV5?.(bytes))
     throw createError(
       'semantic:index targets V4 packs. Query V5 images with bounded EQL through knolo query.'
@@ -1750,7 +1751,7 @@ async function cmdSemanticInspect(core, args) {
   if (!flags.sidecar)
     throw createError('Usage: knolo semantic:inspect --sidecar <path>');
   const sidecarPath = path.resolve(process.cwd(), flags.sidecar);
-  const sidecar = core.parseSidecar(readFileSync(sidecarPath, 'utf8'));
+  const sidecar = core.parseSidecar(readUserFile(sidecarPath, 'utf8'));
   console.log(
     JSON.stringify(
       {
@@ -1781,13 +1782,13 @@ async function cmdSemanticValidate(core, args) {
   const sidecarPath = path.resolve(process.cwd(), flags.sidecar);
   const modelId = flags.model;
   if (!modelId) throw createError('semantic:validate requires --model <id>.');
-  const packBytes = Uint8Array.from(readFileSync(packPath));
+  const packBytes = Uint8Array.from(readUserFile(packPath));
   if (core.isKnowledgeImageV5?.(packBytes))
     throw createError(
       'semantic:validate targets V4 packs. Query V5 images with bounded EQL through knolo query.'
     );
   const pack = await mountPackFromBytes(core, packBytes);
-  const sidecar = core.parseSidecar(readFileSync(sidecarPath, 'utf8'));
+  const sidecar = core.parseSidecar(readUserFile(sidecarPath, 'utf8'));
   core.validateSidecarForPack({ sidecar, pack, modelId });
   if (sidecar.blocks.length !== pack.blocks.length)
     throw createError(
