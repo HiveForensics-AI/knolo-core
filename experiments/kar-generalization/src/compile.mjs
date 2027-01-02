@@ -78,6 +78,9 @@ function clip(value, max) {
 }
 
 export function cleanAlias(value, tokenize) {
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('tokenize must be a function.');
+  }
   const tokens = tokenize(String(value ?? ''))
     .map((token) => token.term)
     .filter((token) => token.length >= 3 && !STOP.has(token));
@@ -99,24 +102,36 @@ function aliasList(values, tokenize) {
 }
 
 export function claimsFromModel(text, tokenize) {
-  const start = String(text ?? '').indexOf('{');
-  const end = String(text ?? '').lastIndexOf('}');
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('tokenize must be a function.');
+  }
+  const raw = typeof text === 'string' ? text : String(text ?? '');
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
   let body;
   try {
-    body = JSON.parse(text.slice(start, end + 1));
+    body = JSON.parse(raw.slice(start, end + 1));
   } catch {
     return null;
   }
-  if (!body || !Array.isArray(body.claims)) return null;
+  if (!body || typeof body !== 'object' || !Array.isArray(body.claims)) return null;
   return body.claims
-    .filter((item) => Number.isInteger(item?.index))
+    .filter(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        Number.isSafeInteger(item.index) &&
+        item.index >= 0
+    )
     .map((item) => {
-      const relation = RELATION_SET.has(item?.relation) ? item.relation : 'equivalent';
-      const entity = clip(item?.entity, 80);
-      const action = clip(item?.action, 80);
-      const entityAliases = aliasList([entity, ...(item?.entityAliases ?? [])], tokenize);
-      const actionAliases = aliasList([action, ...(item?.actionAliases ?? [])], tokenize);
+      const relation = RELATION_SET.has(item.relation) ? item.relation : 'equivalent';
+      const entity = clip(item.entity, 80);
+      const action = clip(item.action, 80);
+      const rawEntityAliases = Array.isArray(item.entityAliases) ? item.entityAliases : [];
+      const rawActionAliases = Array.isArray(item.actionAliases) ? item.actionAliases : [];
+      const entityAliases = aliasList([entity, ...rawEntityAliases], tokenize);
+      const actionAliases = aliasList([action, ...rawActionAliases], tokenize);
       return {
         index: item.index,
         entity,
@@ -136,6 +151,9 @@ function conceptIdOf(surfaceEntity) {
 }
 
 export function artifactFromClaims(rows) {
+  if (!Array.isArray(rows)) {
+    throw new TypeError('rows must be an array.');
+  }
   const claims = [];
   const edges = [];
   for (const row of rows) {
