@@ -25,7 +25,6 @@ import {
   knowledgePolicyRootV5,
   mountKnowledgeImageV5,
   queryKnowledgeImageV5,
-  verifyKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
   type KnowledgeAuthorizationResultV1,
   type KnowledgeImageV5,
@@ -420,7 +419,11 @@ export class KnoloOpenClawService {
     for (const mount of nextConfig.mounts) {
       nextMounts.set(
         mount.id,
-        await loadMount(mount, nextConfig.maxImageBytes)
+        await loadMount(
+          mount,
+          nextConfig.maxImageBytes,
+          this.#mounts.get(mount.id)?.image
+        )
       );
     }
     this.#config = nextConfig;
@@ -1437,7 +1440,8 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
 
 async function loadMount(
   config: KnoloMountConfig,
-  maxImageBytes: number
+  maxImageBytes: number,
+  mounted?: KnowledgeImageV5
 ): Promise<MountSnapshot> {
   let size: bigint;
   let mtimeNs: bigint;
@@ -1467,8 +1471,12 @@ async function loadMount(
   }
   let image: KnowledgeImageV5;
   try {
-    verifyKnowledgeImageV5(bytes);
-    image = mountKnowledgeImageV5(bytes);
+    // Mounting runs the full V5 verification. A reload skips it only for the
+    // same bytes the mounted image was verified from.
+    image =
+      mounted && Buffer.compare(mounted.bytes, bytes) === 0
+        ? mounted
+        : mountKnowledgeImageV5(bytes);
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
