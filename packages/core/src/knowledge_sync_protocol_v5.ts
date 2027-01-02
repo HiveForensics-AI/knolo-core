@@ -321,7 +321,9 @@ function snapshotVerificationOptions<T extends KnowledgeSyncMessageVerificationO
   if (!isPlainObject(options)) throw new Error('V5 sync verification options must be an object.');
   return {
     now: ownField(options, 'now'),
-    expectedKeyringRoot: ownField(options, 'expectedKeyringRoot'),
+    // Optional, so read it wherever it is defined. If an inherited root were skipped,
+    // a message without a keyring root would pass a check that pins one.
+    expectedKeyringRoot: options.expectedKeyringRoot,
     resolveKey: ownField(options, 'resolveKey'),
     verifySignature: ownField(options, 'verifySignature'),
   };
