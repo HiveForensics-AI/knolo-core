@@ -164,11 +164,19 @@ function emptyArtifact(kind, compiler) {
  * Each document may carry id, heading, text, and ordinary source metadata.
  */
 export function compileDocuments(documents, tokenize) {
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('tokenize must be a function.');
+  }
   const claims = [];
   const edges = [];
   const aliases = {};
-  for (const document of documents ?? []) {
-    const metadata = document.source ?? {};
+  const list = Array.isArray(documents) ? documents : [];
+  for (const document of list) {
+    if (!document || typeof document !== 'object') continue;
+    const metadata =
+      document.source && typeof document.source === 'object'
+        ? document.source
+        : {};
     const sentences = sentenceSplit(document.text);
     sentences.forEach((sentence, sentenceIndex) => {
       const tokens = termsOf(`${document.heading ?? ''}. ${sentence}`, tokenize);
@@ -229,12 +237,23 @@ export function compileDocuments(documents, tokenize) {
  * Aliases are the endpoint tokens only. No synonym lexicon is applied.
  */
 export function projectProductionGraph(graph, docIds) {
-  const labels = new Map((graph?.nodes ?? []).map((node) => [node.id, node.label ?? '']));
+  const safeDocIds = docIds && typeof docIds === 'object' ? docIds : {};
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const labels = new Map(
+    nodes
+      .filter((node) => node && typeof node === 'object')
+      .map((node) => [node.id, node.label ?? ''])
+  );
   const claims = [];
   const edges = [];
-  for (const edge of graph?.edges ?? []) {
-    const evidenceIds = (edge.evidence ?? [])
-      .map((blockId) => docIds[blockId])
+  for (const edge of Array.isArray(graph?.edges) ? graph.edges : []) {
+    if (!edge || typeof edge !== 'object') continue;
+    const evidenceIds = (Array.isArray(edge.evidence) ? edge.evidence : [])
+      .map((blockId) =>
+        Object.prototype.hasOwnProperty.call(safeDocIds, blockId)
+          ? safeDocIds[blockId]
+          : undefined
+      )
       .filter((id) => typeof id === 'string');
     if (evidenceIds.length === 0) continue;
     const subject = labels.get(edge.from) ?? '';
