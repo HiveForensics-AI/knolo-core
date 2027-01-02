@@ -356,6 +356,9 @@ export async function distillReflexBehaviorV1(
   const acceptedRecordIds: string[] = [];
   const extractionRecords: ReflexExtractionRecordV1[] = [];
   const rejectedRecords: ReflexDistillationRejectV1[] = [];
+  // Sorted once at the end: an atom that every record shares gains references
+  // with each record, and sorting them each time is quadratic.
+  const sharedReferences = new Map<string, AtomReferences>();
   let duplicateAtomCount = 0;
 
   for (const record of sortedRecords) {
@@ -389,8 +392,10 @@ export async function distillReflexBehaviorV1(
             `Conflicting extracted behavior for atom key: ${normalized.key}`
           );
         }
-        const merged = mergeAtomReferences(existing, normalized);
-        atomsByKey.set(normalized.key, merged);
+        const references =
+          sharedReferences.get(normalized.key) ?? atomReferences(existing);
+        addAtomReferences(references, normalized);
+        sharedReferences.set(normalized.key, references);
         duplicateAtomCount++;
       } else {
         atomsByKey.set(normalized.key, normalized);
@@ -470,9 +475,9 @@ export async function distillReflexBehaviorV1(
     }
   }
 
-  const atoms = [...atomsByKey.values()].sort((left, right) =>
-    compareBytes(left.key, right.key)
-  );
+  const atoms = [...atomsByKey.values()]
+    .map((atom) => withReferences(atom, sharedReferences.get(atom.key)))
+    .sort((left, right) => compareBytes(left.key, right.key));
   const bundles: ReflexBundleBuildInput[] = [];
   for (const cluster of [...clusters.values()].sort((left, right) =>
     compareBytes(left.id, right.id)
@@ -594,21 +599,39 @@ function normalizeAtom(
   };
 }
 
-function mergeAtomReferences(
-  left: ReflexAtomV1,
-  right: ReflexAtomV1
-): ReflexAtomV1 {
+type AtomReferences = {
+  requires: Set<string>;
+  conflicts: Set<string>;
+  sourceIds: Set<string>;
+};
+
+function atomReferences(atom: ReflexAtomV1): AtomReferences {
   return {
-    ...left,
-    requires: [...new Set([...left.requires, ...right.requires])].sort(
-      compareBytes
-    ),
-    conflicts: [...new Set([...left.conflicts, ...right.conflicts])].sort(
-      compareBytes
-    ),
-    sourceIds: [...new Set([...left.sourceIds, ...right.sourceIds])].sort(
-      compareBytes
-    ),
+    requires: new Set(atom.requires),
+    conflicts: new Set(atom.conflicts),
+    sourceIds: new Set(atom.sourceIds),
+  };
+}
+
+function addAtomReferences(
+  references: AtomReferences,
+  atom: ReflexAtomV1
+): void {
+  for (const key of atom.requires) references.requires.add(key);
+  for (const key of atom.conflicts) references.conflicts.add(key);
+  for (const id of atom.sourceIds) references.sourceIds.add(id);
+}
+
+function withReferences(
+  atom: ReflexAtomV1,
+  references: AtomReferences | undefined
+): ReflexAtomV1 {
+  if (!references) return atom;
+  return {
+    ...atom,
+    requires: [...references.requires].sort(compareBytes),
+    conflicts: [...references.conflicts].sort(compareBytes),
+    sourceIds: [...references.sourceIds].sort(compareBytes),
   };
 }
 
