@@ -23,7 +23,12 @@ export function bitCount(n) {
 
 export function maskOf(facts, required) {
   let mask = 0;
-  if (!facts || required.length === 0) return 0;
+  if (
+    !Array.isArray(facts) ||
+    !Array.isArray(required) ||
+    required.length === 0
+  )
+    return 0;
   for (const fact of facts) {
     const index = required.indexOf(fact);
     if (index >= 0) mask |= 1 << index;
@@ -33,7 +38,11 @@ export function maskOf(facts, required) {
 
 export function isApplicable(passage, instance) {
   if (passage.unauthorized) return false;
-  if (instance.minAuthority != null && (passage.authority ?? 0) < instance.minAuthority) return false;
+  if (
+    instance.minAuthority != null &&
+    (passage.authority ?? 0) < instance.minAuthority
+  )
+    return false;
   if (passage.validFrom && instance.asOf < passage.validFrom) return false;
   if (passage.validTo && instance.asOf >= passage.validTo) return false;
   return true;
@@ -42,13 +51,25 @@ export function isApplicable(passage, instance) {
 export function factMask(passage, instance) {
   const applicable = isApplicable(passage, instance);
   if (!applicable) return { s: 0, o: 0, q: 0, applicable: false };
-  const support = passage.relation === 'support' ? maskOf(passage.facts, instance.required.support) : 0;
-  const opposition = passage.relation === 'contradict' ? maskOf(passage.facts, instance.required.opposition) : 0;
-  const qualifier = passage.relation === 'qualify' ? maskOf(passage.facts, instance.required.qualifiers) : 0;
+  const support =
+    passage.relation === 'support'
+      ? maskOf(passage.facts, instance.required.support)
+      : 0;
+  const opposition =
+    passage.relation === 'contradict'
+      ? maskOf(passage.facts, instance.required.opposition)
+      : 0;
+  const qualifier =
+    passage.relation === 'qualify'
+      ? maskOf(passage.facts, instance.required.qualifiers)
+      : 0;
   return { s: support, o: opposition, q: qualifier, applicable: true };
 }
 
 export function tokenJaccard(a, b) {
+  if (!(a instanceof Set) || !(b instanceof Set)) {
+    throw new TypeError('tokenJaccard requires Set inputs.');
+  }
   if (a.size === 0 && b.size === 0) return 1;
   let inter = 0;
   for (const token of a) if (b.has(token)) inter += 1;
@@ -58,6 +79,9 @@ export function tokenJaccard(a, b) {
 
 /** Mean pairwise token-set Jaccard. A set of size 0 or 1 has redundancy 0. */
 export function redundancy(items) {
+  if (!Array.isArray(items)) {
+    throw new TypeError('redundancy requires an array of items.');
+  }
   if (items.length < 2) return 0;
   let sum = 0;
   let pairs = 0;
@@ -182,7 +206,9 @@ function groupsOf(items) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
-  const list = [...groups.values()].map((group) => group.slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+  const list = [...groups.values()].map((group) =>
+    group.slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  );
   list.sort((a, b) => (a[0].id < b[0].id ? -1 : a[0].id > b[0].id ? 1 : 0));
   return list;
 }
@@ -209,7 +235,8 @@ export function minimumFeasibleSize(items, instance, limits) {
       const nextKey = `${s | mask.s}:${o | mask.o}:${q | mask.q}`;
       const nextSize = size + 1;
       const previous = best.get(nextKey);
-      if (previous === undefined || nextSize < previous) best.set(nextKey, nextSize);
+      if (previous === undefined || nextSize < previous)
+        best.set(nextKey, nextSize);
     }
   }
   let min = null;
@@ -263,7 +290,8 @@ export function selectOracle(items, instance, limits) {
       o |= sample.o;
       q |= sample.q;
       let maxAuthority = 0;
-      for (const item of groups[index]) maxAuthority = Math.max(maxAuthority, item.authority ?? 0);
+      for (const item of groups[index])
+        maxAuthority = Math.max(maxAuthority, item.authority ?? 0);
       authority += maxAuthority;
     }
     const optimistic = {
@@ -299,13 +327,25 @@ export function selectOracle(items, instance, limits) {
   }
 
   walk(0, []);
-  const feasibleSize = minimumFeasibleSize(items, instance, { K, tau, gamma, qTau });
+  const feasibleSize = minimumFeasibleSize(items, instance, {
+    K,
+    tau,
+    gamma,
+    qTau,
+  });
   const satisfied = best !== null;
   if (satisfied !== (feasibleSize !== null)) {
-    throw new Error(`KAR-ORACLE feasibility disagreed with the mask DP (oracle=${satisfied}, dp=${feasibleSize})`);
+    throw new Error(
+      `KAR-ORACLE feasibility disagreed with the mask DP (oracle=${satisfied}, dp=${feasibleSize})`
+    );
   }
   if (!best) {
-    return { ...emptyResult(instance), visits, version: ORACLE_VERSION, feasibleSize: null };
+    return {
+      ...emptyResult(instance),
+      visits,
+      version: ORACLE_VERSION,
+      feasibleSize: null,
+    };
   }
   if (best.size > K) throw new Error('KAR-ORACLE returned a set larger than K');
   return { ...best, visits, version: ORACLE_VERSION, feasibleSize };
@@ -347,7 +387,14 @@ export function selectGreedy(items, instance, limits) {
       const gainQ = gainBits(chosen, item, 'q');
       if (gainO + gainS + gainQ === 0) continue;
       const trial = chosen.concat([item]);
-      const key = [gainO, gainS, gainQ, item.mask.applicable ? 1 : 0, -redundancy(trial), item.authority ?? 0];
+      const key = [
+        gainO,
+        gainS,
+        gainQ,
+        item.mask.applicable ? 1 : 0,
+        -redundancy(trial),
+        item.authority ?? 0,
+      ];
       if (!best || betterGain(key, item.id, bestKey, best.id)) {
         best = item;
         bestKey = key;
@@ -356,9 +403,24 @@ export function selectGreedy(items, instance, limits) {
     if (!best) break;
     chosen.push(best);
   }
-  if (chosen.length === 0) return { ...emptyResult(instance), version: GREEDY_VERSION, partialIds: [] };
+  if (chosen.length === 0)
+    return {
+      ...emptyResult(instance),
+      version: GREEDY_VERSION,
+      partialIds: [],
+    };
   const scored = solutionFrom(chosen, instance);
-  if (!meetsThresholds(scored._sc, scored._oc, scored._qc, instance, tau, gamma, qTau)) {
+  if (
+    !meetsThresholds(
+      scored._sc,
+      scored._oc,
+      scored._qc,
+      instance,
+      tau,
+      gamma,
+      qTau
+    )
+  ) {
     return {
       ...emptyResult(instance),
       version: GREEDY_VERSION,
@@ -403,9 +465,24 @@ export function selfTestSelectors() {
     minAuthority: null,
     required: { support: ['s1', 's2'], opposition: ['o1'], qualifiers: [] },
   };
-  const supportAll = item('a-cover', 'support', ['s1', 's2'], ['alpha', 'policy'], { instance, text: 'alpha policy' });
-  const supportPart = item('b-part', 'support', ['s1'], ['alpha', 'policy', 'repeat'], { instance });
-  const oppose = item('c-opp', 'contradict', ['o1'], ['beta', 'limit'], { instance, text: 'beta limit' });
+  const supportAll = item(
+    'a-cover',
+    'support',
+    ['s1', 's2'],
+    ['alpha', 'policy'],
+    { instance, text: 'alpha policy' }
+  );
+  const supportPart = item(
+    'b-part',
+    'support',
+    ['s1'],
+    ['alpha', 'policy', 'repeat'],
+    { instance }
+  );
+  const oppose = item('c-opp', 'contradict', ['o1'], ['beta', 'limit'], {
+    instance,
+    text: 'beta limit',
+  });
   const noise = item('d-noise', 'irrelevant', [], ['warehouse'], { instance });
   supportAll.mask = factMask(supportAll, instance);
   supportPart.mask = factMask(supportPart, instance);
@@ -417,22 +494,50 @@ export function selfTestSelectors() {
     throw new Error(`oracle min-set self-test failed: ${picked.ids.join(',')}`);
   }
 
-  const low = item('red-low', 'support', ['s1', 's2'], ['xylophone', 'quartet'], { instance });
-  const high = item('red-high', 'support', ['s1', 's2'], ['beta', 'limit', 'shared'], { instance });
+  const low = item(
+    'red-low',
+    'support',
+    ['s1', 's2'],
+    ['xylophone', 'quartet'],
+    { instance }
+  );
+  const high = item(
+    'red-high',
+    'support',
+    ['s1', 's2'],
+    ['beta', 'limit', 'shared'],
+    { instance }
+  );
   low.mask = factMask(low, instance);
   high.mask = factMask(high, instance);
   const redundant = selectOracle([low, high, oppose], instance, { K: 2 });
-  if (!redundant.ids.includes('red-low') || redundant.ids.includes('red-high')) {
+  if (
+    !redundant.ids.includes('red-low') ||
+    redundant.ids.includes('red-high')
+  ) {
     throw new Error(`redundancy self-test failed: ${redundant.ids.join(',')}`);
   }
 
-  const weak = item('auth-weak', 'support', ['s1', 's2'], ['same', 'text'], { instance, authority: 1 });
-  const strong = item('auth-strong', 'support', ['s1', 's2'], ['same', 'text'], { instance, authority: 9 });
+  const weak = item('auth-weak', 'support', ['s1', 's2'], ['same', 'text'], {
+    instance,
+    authority: 1,
+  });
+  const strong = item(
+    'auth-strong',
+    'support',
+    ['s1', 's2'],
+    ['same', 'text'],
+    { instance, authority: 9 }
+  );
   weak.mask = factMask(weak, instance);
   strong.mask = factMask(strong, instance);
-  const authoritative = selectOracle([weak, strong, oppose], instance, { K: 2 });
+  const authoritative = selectOracle([weak, strong, oppose], instance, {
+    K: 2,
+  });
   if (!authoritative.ids.includes('auth-strong')) {
-    throw new Error(`authority self-test failed: ${authoritative.ids.join(',')}`);
+    throw new Error(
+      `authority self-test failed: ${authoritative.ids.join(',')}`
+    );
   }
 
   const stale = item('stale-opp', 'contradict', ['o1'], ['beta'], {
@@ -445,17 +550,26 @@ export function selfTestSelectors() {
     throw new Error('ineligible opposition was treated as coverage');
   }
 
-  const tieA = item('a-tie', 'support', ['s1', 's2'], ['identical'], { instance });
-  const tieB = item('b-tie', 'support', ['s1', 's2'], ['identical'], { instance });
+  const tieA = item('a-tie', 'support', ['s1', 's2'], ['identical'], {
+    instance,
+  });
+  const tieB = item('b-tie', 'support', ['s1', 's2'], ['identical'], {
+    instance,
+  });
   tieA.mask = factMask(tieA, instance);
   tieB.mask = factMask(tieB, instance);
   const tied = selectOracle([tieB, tieA, oppose], instance, { K: 2 });
-  if (tied.ids[0] !== 'a-tie') throw new Error(`id tie-break failed: ${tied.ids.join(',')}`);
+  if (tied.ids[0] !== 'a-tie')
+    throw new Error(`id tie-break failed: ${tied.ids.join(',')}`);
 
   const trapInstance = {
     asOf: '2024-06-15',
     minAuthority: null,
-    required: { support: ['s1', 's2'], opposition: ['o1', 'o2', 'o3', 'o4'], qualifiers: [] },
+    required: {
+      support: ['s1', 's2'],
+      opposition: ['o1', 'o2', 'o3', 'o4'],
+      qualifiers: [],
+    },
   };
   const trapItems = [
     ['h-aa-partial', 'contradict', ['o1', 'o3']],
@@ -463,17 +577,27 @@ export function selfTestSelectors() {
     ['h-mm-right', 'contradict', ['o3', 'o4']],
     ['h-cover-support', 'support', ['s1', 's2']],
   ].map(([id, relation, facts]) => {
-    const built = item(id, relation, facts, ['unique', id], { instance: trapInstance });
+    const built = item(id, relation, facts, ['unique', id], {
+      instance: trapInstance,
+    });
     built.mask = factMask(built, trapInstance);
     return built;
   });
   const trapOracle = selectOracle(trapItems, trapInstance, { K: 3 });
   const trapGreedy = selectGreedy(trapItems, trapInstance, { K: 3 });
-  if (trapOracle.status !== 'SATISFIED' || trapOracle.size !== 3 || trapOracle.ids.includes('h-aa-partial')) {
-    throw new Error(`trap oracle failed: ${trapOracle.status} ${trapOracle.ids.join(',')}`);
+  if (
+    trapOracle.status !== 'SATISFIED' ||
+    trapOracle.size !== 3 ||
+    trapOracle.ids.includes('h-aa-partial')
+  ) {
+    throw new Error(
+      `trap oracle failed: ${trapOracle.status} ${trapOracle.ids.join(',')}`
+    );
   }
   if (trapGreedy.status !== 'UNSATISFIED_EVIDENCE_REQUIREMENTS') {
-    throw new Error(`trap greedy unexpectedly succeeded: ${trapGreedy.ids.join(',')}`);
+    throw new Error(
+      `trap greedy unexpectedly succeeded: ${trapGreedy.ids.join(',')}`
+    );
   }
 
   const negative = {
@@ -481,12 +605,21 @@ export function selfTestSelectors() {
     minAuthority: null,
     required: { support: ['s1'], opposition: [], qualifiers: [] },
   };
-  const negSupport = item('n-support', 'support', ['s1'], ['policy'], { instance: negative });
-  const negFight = item('n-fight', 'contradict', ['unrequested'], ['conflict'], { instance: negative });
+  const negSupport = item('n-support', 'support', ['s1'], ['policy'], {
+    instance: negative,
+  });
+  const negFight = item(
+    'n-fight',
+    'contradict',
+    ['unrequested'],
+    ['conflict'],
+    { instance: negative }
+  );
   negSupport.mask = factMask(negSupport, negative);
   negFight.mask = factMask(negFight, negative);
   const neg = selectOracle([negSupport, negFight], negative, { K: 4 });
-  if (neg.ids.join(',') !== 'n-support') throw new Error(`negative control selected ${neg.ids.join(',')}`);
+  if (neg.ids.join(',') !== 'n-support')
+    throw new Error(`negative control selected ${neg.ids.join(',')}`);
 
   return { ok: true, oracle: ORACLE_VERSION, greedy: GREEDY_VERSION };
 }
