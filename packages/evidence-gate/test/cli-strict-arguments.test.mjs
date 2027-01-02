@@ -159,12 +159,12 @@ test('existing errors keep the order they had before the new checks', (t) => {
   // [arguments, exit status, first stderr line matcher or null for help]
   for (const [args, status, pattern] of [
     // The image was read before --request was required.
-    [['check', '--image', 'missing.v5'], 1, /^evidence-gate: ENOENT/],
-    [['check', '--image', 'missing.v5', 'stray'], 1, /^evidence-gate: ENOENT/],
+    [['check', '--image', 'missing.v5'], 1, /^evidence-gate: EVIDENCE_GATE_INPUT: .* \(ENOENT\)\.$/],
+    [['check', '--image', 'missing.v5', 'stray'], 1, /^evidence-gate: EVIDENCE_GATE_INPUT: .* \(ENOENT\)\.$/],
     [
       ['check', '--image', 'missing.v5', '--result', 'result.json'],
       1,
-      /^evidence-gate: ENOENT/,
+      /^evidence-gate: EVIDENCE_GATE_INPUT: .* \(ENOENT\)\.$/,
     ],
     // A repeated flag whose last value fails to load.
     [
@@ -178,7 +178,7 @@ test('existing errors keep the order they had before the new checks', (t) => {
         'request.json',
       ],
       1,
-      /^evidence-gate: ENOENT/,
+      /^evidence-gate: EVIDENCE_GATE_INPUT: .* \(ENOENT\)\.$/,
     ],
     // A repeated flag, with a request file that fails to load.
     [
