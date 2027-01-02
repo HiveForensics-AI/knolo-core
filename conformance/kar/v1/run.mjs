@@ -371,7 +371,7 @@ if (process.env.KAR_V1_ACCEPT === '1') {
 
 const expected = JSON.parse(readFileSync(expectedPath, 'utf8'));
 const failures = [];
-if (expected.format !== payload.format || expected.vectors.length !== payload.vectors.length) {
+if (!Array.isArray(expected?.vectors) || expected.vectors.length === 0 || expected.format !== payload.format || expected.vectors.length !== payload.vectors.length) {
   failures.push('expected envelope does not match the runner');
 }
 for (let index = 0; index < payload.vectors.length; index += 1) {
