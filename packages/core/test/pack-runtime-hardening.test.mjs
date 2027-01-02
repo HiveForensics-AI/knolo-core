@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
+import { buildPack, migrateV4ToV5 } from '../dist/index.js';
 import {
   hasSemantic,
   mountPack,
@@ -230,4 +231,42 @@ test('pack.runtime accepts cross-realm buffers, rejects detached buffers and bla
   const detachedVecs = new Int8Array(semBuf);
   structuredClone(semBuf, { transfer: [semBuf] });
   assert.equal(hasSemantic({ semantic: { dims: 4, vecs: detachedVecs } }), false);
+});
+
+test('mountPack names a V5 image and text instead of reporting a truncated pack', async () => {
+  const v4 = await buildPack([{ id: 'a', text: 'Valve pressure passed.' }]);
+  const { image } = await migrateV4ToV5(v4);
+  await assert.rejects(
+    mountPack({ src: image }),
+    /V5 Knowledge Image.*mountKnowledgeImageV5\(\)/
+  );
+
+  const texts = [
+    '<!doctype html>\n<html lang="en"><body>Not found</body></html>',
+    '{"error":"The pack does not exist."}',
+    'version https://git-lfs.github.com/spec/v1\noid sha256:4d7a\nsize 12\n',
+    'Not Found',
+    'DB_PASSWORD=hunter2hunter2\n',
+  ];
+  for (const text of texts) {
+    await assert.rejects(
+      mountPack({ src: new TextEncoder().encode(text) }),
+      (error) => {
+        assert.match(error.message, /^Invalid or truncated pack: .*text file/);
+        // The file can hold a secret, so its content stays out of the message.
+        assert.equal(error.message.includes(text.slice(0, 9)), false);
+        return true;
+      }
+    );
+  }
+
+  // A pack that really is cut off keeps its own error.
+  const legacy = await buildPack([{ text: 'Valve pressure passed.' }], {
+    format: 3,
+  });
+  assert.equal((await mountPack({ src: legacy })).blocks.length, 1);
+  await assert.rejects(
+    mountPack({ src: legacy.slice(0, 40) }),
+    /^Error: Invalid or truncated pack: metadata exceeds payload\.$/
+  );
 });
