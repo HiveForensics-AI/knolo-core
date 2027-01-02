@@ -84,6 +84,36 @@ A plan template is convenience. `instantiatePlanTemplate(pack, name)` rewrites a
 
 Contracts ships `balanced-review`, `support-only`, `termination-review`, `amendment-review`, `qualification-review`, `authority-review`, and `showcase-review`. Policy ships `compliance-review`, `exception-review`, and `current-policy`. Operations ships `procedure-review`, `exception-review`, and `current-procedure`.
 
+## Fixtures
+
+A fixture is one JSON file in `fixtures/`: a few small documents and what the pack must produce from them. This one belongs to [`domains/contracts`](../../domains/contracts):
+
+```json
+{
+  "id": "amendment",
+  "documents": [
+    {
+      "source": "amendment.md",
+      "text": "Agreement\nThe amendment supersedes the agreement.\n",
+      "meta": { "type": "contract" }
+    }
+  ],
+  "expect": {
+    "concepts": ["agreement", "amendment"],
+    "relations": [{ "from": "amendment", "type": "supersedes", "to": "agreement" }],
+    "bindings": [{ "concept": "agreement", "source": "amendment.md", "requirements": ["amendment-effect"] }],
+    "diagnosticCodes": [],
+    "kar": {
+      "template": "amendment-review",
+      "proposition": "Does the amendment supersede the agreement?",
+      "status": "SATISFIED"
+    }
+  }
+}
+```
+
+Every field of `expect` is optional, and one that is left out is not checked. A list must match completely, and a binding also lists `authority`, `validFrom`, and `validUntil` when the pack sets them. A field with another name fails the fixture, for example with `unknown field expect.concept`.
+
 ## Bounds
 
 A pack may only lower the producer ceilings. An unknown limit key is `CEG_UNKNOWN_FIELD`. A value above the ceiling is `CEG_PRODUCER_LIMIT`.

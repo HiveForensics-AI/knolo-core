@@ -56,7 +56,8 @@ export function testDomainFixtures(pack: DomainPackV1, fixtures: readonly Domain
     for (const observation of ran.run.observations) {
       if (observation.ruleId) matched.add(observation.ruleId);
     }
-    const problems = checkFixture(pack, fixture, ran.run, image.bytes);
+    const { problems, readable } = inspectFixture(fixture);
+    if (readable) problems.push(...checkFixture(pack, fixture, ran.run, image.bytes));
     results.push({ id: fixture.id, ok: problems.length === 0, message: problems.join('; ') || 'pass' });
   }
   const unmatchedRules = pack.rules.map((rule) => rule.id).filter((id) => !matched.has(id)).sort(compareText);
@@ -148,6 +149,47 @@ function checkFixture(pack: DomainPackV1, fixture: DomainFixture, run: { fragmen
     if (result.status !== expect.kar.status) problems.push(`kar ${result.status}`);
   }
   return problems;
+}
+
+/** A fixture with a getter or a Proxy that throws cannot be compared, so it fails. */
+function inspectFixture(fixture: DomainFixture): { problems: string[]; readable: boolean } {
+  try {
+    const unknown = unknownFixtureFields(fixture).slice(0, 20);
+    return { problems: unknown.map((field) => `unknown field ${field}`), readable: true };
+  } catch {
+    return { problems: ['a field cannot be read'], readable: false };
+  }
+}
+
+/** A misspelled expectation is never compared, so the fixture would pass without it. */
+function unknownFixtureFields(fixture: DomainFixture): string[] {
+  const { documents, expect } = fixture;
+  // These lists have no field names. Reading them here finds one that throws.
+  listOf(expect?.concepts);
+  listOf(expect?.diagnosticCodes);
+  for (const binding of listOf(expect?.bindings)) listOf(binding?.requirements);
+  return [
+    ...unknownFields(fixture, ['id', 'documents', 'expect'], ''),
+    ...listOf(documents).flatMap((document, index) => unknownFields(document, ['source', 'text', 'meta'], `documents[${index}].`)),
+    ...unknownFields(expect, ['concepts', 'relations', 'bindings', 'diagnosticCodes', 'kar'], 'expect.'),
+    ...listOf(expect?.relations).flatMap((relation, index) => unknownFields(relation, ['from', 'type', 'to'], `expect.relations[${index}].`)),
+    ...listOf(expect?.bindings).flatMap((binding, index) => unknownFields(
+      binding,
+      ['concept', 'source', 'requirements', 'authority', 'validFrom', 'validUntil'],
+      `expect.bindings[${index}].`,
+    )),
+    ...unknownFields(expect?.kar, ['template', 'proposition', 'status'], 'expect.kar.'),
+  ];
+}
+
+/** checkFixture skips `false` and `""`, so they must not fail here. */
+function listOf<T>(value: readonly T[] | undefined): readonly T[] {
+  return Array.isArray(value) ? [...value] : [];
+}
+
+function unknownFields(value: unknown, allowed: readonly string[], path: string): string[] {
+  if (!value || typeof value !== 'object') return [];
+  return Object.keys(value).filter((key) => !allowed.includes(key)).map((key) => `${path}${key}`);
 }
 
 function relationKey(relation: { from: string; type: string; to: string }): string {
