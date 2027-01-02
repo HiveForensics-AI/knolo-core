@@ -24,7 +24,7 @@ Each tool returns compact JSON: chunk text, path, line range, kind, id, `tokenEs
 
 | Tool                   | Result                                                     |
 | ---------------------- | ---------------------------------------------------------- |
-| `code_image_status`    | Whether `<root>/.knolo/workspace.pin.json` exists          |
+| `code_image_status`    | Pin status and an optional check against current sources   |
 | `code_image_build`     | Rebuilds `workspace.knolo` and the pin                     |
 | `code_image_structure` | Signatures, exports, and type names for one file or symbol |
 | `code_image_query`     | Up to `topK` chunks, default 5, with a `receipt-v1`        |
@@ -48,6 +48,20 @@ npx knolo-code structure --root . routes.ts
 npx knolo-code query --root . --top-k 5 addRouteHandler
 npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler'
 ```
+
+### Check the index after editing code
+
+Run `npx knolo-code status --root . --check-sources` before relying on a
+saved search result. It exits 0 when the index matches, or 1 if the image
+is missing, stale, or the check fails. An intact image can have both
+`built: true` and `stale: true`. Run `build` when you want to refresh it.
+
+In MCP, pass `checkSources: true` to `code_image_status`. In JavaScript,
+call `codeImageStatus(root, true)`. The check reruns the workspace scanner
+and compares indexed text, paths, kinds, and line ranges without writing
+files. Edits outside the indexed chunks that leave those fields unchanged
+can still report `stale: false`. Plain status skips the scan and omits
+`stale`, as does a missing image (`built: false`).
 
 ## Function-calling sketch
 

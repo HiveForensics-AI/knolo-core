@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -68,6 +68,36 @@ test('sample structure is under 30 percent of the route file', async () => {
     code.estimateTokens(file.toString('utf8'));
   assert.ok(ratio < 0.3, `structure ratio ${ratio}`);
   assert.equal(structure.chunks[0].text.includes('return notes'), false);
+});
+
+test('status can check indexed sources without replacing the pinned image', async (t) => {
+  const dir = await mkdirTemp();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'sum.ts');
+  const source = 'export function sum(a, b) { return a + b; }';
+  await writeFile(file, source);
+  const pin = await code.buildCodeImage(dir);
+  const check = () => code.codeImageStatus(dir, true);
+  await writeFile(path.join(dir, 'notes.md'), 'not indexed');
+  assert.equal((await check()).stale, false);
+
+  // Same file count, size, name and signature. Only the function body changes.
+  await writeFile(file, source.replace('+', '-'));
+  assert.equal((await check()).stale, true);
+  assert.deepEqual((await code.loadCodeImage(dir)).pin, pin);
+  await writeFile(file, source);
+  assert.equal((await check()).stale, false);
+  // A moved definition needs new line citations even when the text matches.
+  await writeFile(file, `\n${source}`);
+  assert.equal((await check()).stale, true);
+
+  await writeFile(file, Buffer.from([0xff]));
+  const plain = await code.codeImageStatus(dir);
+  assert.equal(plain.built, true);
+  assert.equal(Object.hasOwn(plain, 'stale'), false);
+  assert.equal((await check()).error, 'CODE_INVALID_UTF8');
+  await rm(file);
+  assert.equal((await check()).stale, true);
 });
 
 test('builds are byte-identical and queries replay', async () => {
@@ -623,6 +653,11 @@ test('mcp lists the code tools and answers one query', async () => {
     arguments: { root: dir },
   });
   assert.equal(built.isError, undefined);
+  const status = await client.callTool({
+    name: 'code_image_status',
+    arguments: { root: dir, checkSources: true },
+  });
+  assert.equal(JSON.parse(status.content[0].text).stale, false);
   const queried = await client.callTool({
     name: 'code_image_query',
     arguments: { root: dir, query: 'addRouteHandler', topK: 5 },
@@ -632,6 +667,28 @@ test('mcp lists the code tools and answers one query', async () => {
   assert.equal(body.receipt.version, 'receipt-v1');
   assert.ok(body.chunks.some((chunk) => chunk.name === 'addRouteHandler'));
   await client.close();
+});
+
+test('status --check-sources exits successfully only for an up-to-date image', async (t) => {
+  const dir = await tempSample();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const status = () =>
+    spawnSync(
+      process.execPath,
+      [cliPath, 'status', '--root', dir, '--check-sources'],
+      {
+        encoding: 'utf8',
+      }
+    );
+  const missing = status();
+  assert.equal(missing.status, 1);
+  assert.equal(JSON.parse(missing.stdout).built, false);
+  await code.buildCodeImage(dir);
+  assert.equal(status().status, 0);
+  await writeFile(path.join(dir, 'added.py'), 'def added(): pass');
+  const changed = status();
+  assert.equal(changed.status, 1);
+  assert.equal(JSON.parse(changed.stdout).stale, true);
 });
 
 test('cli build and query print the same receipt version', async () => {

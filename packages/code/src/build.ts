@@ -126,6 +126,33 @@ export function headingFor(chunk: CodeChunk): string {
   return `[${chunk.id}] ${chunk.kind} ${chunk.name} L${chunk.start}-L${chunk.end}`;
 }
 
+// The V4 builder preserves the scanner's order and one block per chunk.
+// Compare the indexed fields directly, without building another search index.
+export async function isCodeImageStale({
+  root,
+  pack,
+}: LoadedCodeImage): Promise<boolean> {
+  let chunks: CodeChunk[];
+  try {
+    chunks = await scanWorkspace(root);
+  } catch (error) {
+    if (error instanceof CodeImageError && error.code === 'CODE_NO_SOURCES') {
+      return true;
+    }
+    throw error;
+  }
+  return (
+    chunks.length !== pack.blocks.length ||
+    chunks.some(
+      (chunk, i) =>
+        chunk.path !== pack.docIds?.[i] ||
+        chunk.kind !== pack.namespaces?.[i] ||
+        chunk.text !== pack.blocks[i] ||
+        headingFor(chunk) !== pack.headings?.[i]
+    )
+  );
+}
+
 export function sha256(bytes: Uint8Array): string {
   return `sha256-${createHash('sha256').update(bytes).digest('hex')}`;
 }
