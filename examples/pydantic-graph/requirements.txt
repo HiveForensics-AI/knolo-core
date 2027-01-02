@@ -1,0 +1,2 @@
+pydantic-graph==2.85.0
+mcp==1.29.0
