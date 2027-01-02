@@ -497,7 +497,8 @@ function authorized(
     (rule) =>
       rule.action === 'read' &&
       (rule.principal === undefined || rule.principal === principal) &&
-      (rule.kind === undefined || rule.kind.toLowerCase() === object.kind)
+      (rule.kind === undefined ||
+        rule.kind.toLowerCase() === object.kind.toLowerCase())
   );
   if (matching.some((rule) => rule.effect === 'deny')) return false;
   if (matching.some((rule) => rule.effect === 'allow')) return true;
