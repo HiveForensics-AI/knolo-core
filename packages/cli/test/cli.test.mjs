@@ -468,6 +468,37 @@ test('build reports when every source file is empty', () => {
   assert.equal(existsSync(path.join(cwd, 'dist/knowledge.knolo')), false);
 });
 
+test('builds leave out a Python virtual environment of any name', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-venv-'));
+  runCli(['init'], cwd);
+  runCli(['add', 'repo', '.'], cwd);
+  for (const name of ['.venv', 'env311']) {
+    const packages = path.join(cwd, name, 'Lib/site-packages/numpy.dist-info');
+    mkdirSync(packages, { recursive: true });
+    writeFileSync(path.join(cwd, name, 'pyvenv.cfg'), 'version = 3.13.2\n');
+    writeFileSync(path.join(packages, 'LICENSE.txt'), 'License terms\n');
+  }
+  // A folder that only has the name of a virtual environment stays in.
+  mkdirSync(path.join(cwd, 'venv'));
+  writeFileSync(path.join(cwd, 'venv/terms.md'), '# License terms\n');
+
+  runCli(['build'], cwd);
+  const result = JSON.parse(runCli(['query', 'license terms', '--json'], cwd));
+  assert.deepEqual(
+    result.hits.map((hit) => hit.source),
+    ['venv/terms.md']
+  );
+
+  runCli(['icp', 'build-pack', '.', '--out', 'icp.knolo'], cwd);
+  const icp = JSON.parse(
+    runCli(['query', 'license terms', '--pack', 'icp.knolo', '--json'], cwd)
+  );
+  assert.deepEqual(
+    icp.hits.map((hit) => hit.source),
+    ['venv/terms.md']
+  );
+});
+
 test('both CLI builds order relative document IDs by UTF-8 bytes', async (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-doc-order-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
