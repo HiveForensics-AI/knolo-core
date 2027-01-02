@@ -8,6 +8,7 @@ export {
 } from './config.js';
 export {
   boxPolicy,
+  boxSkipped,
   boxStatus,
   buildBox,
   ensureFresh,
@@ -19,6 +20,7 @@ export {
   type BoxPin,
   type BoxPins,
   type BoxScopeStatus,
+  type BoxSkippedPath,
   type BoxVerifyReport,
   type BoxVerifyScope,
 } from './build.js';

@@ -7,9 +7,10 @@ import {
 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { BoxError } from './errors.js';
-import type { BoxPins } from './build.js';
+import type { BoxPins, BoxSkippedPath } from './build.js';
 
 const SHAREABLE_SCOPES: BoxScopeName[] = ['skills', 'files'];
+const PRIVATE_SCOPES = new Set<BoxScopeName>(['memory', 'transcripts']);
 
 export type BoxExportFinding =
   | KnowledgePublishFindingV5
@@ -35,6 +36,7 @@ export type BoxExportReport = {
   confirmations: string[];
   images: BoxExportImage[];
   findings: BoxExportFinding[];
+  skipped: BoxSkippedPath[];
 };
 
 export async function exportBox(input: {
@@ -132,6 +134,15 @@ export async function exportBox(input: {
     confirmations,
     images: ok ? images : images.map(({ path: _omitted, ...image }) => image),
     findings,
+    // Source paths the build left out of the exported scopes, so a
+    // published pack's report shows what is missing instead of presenting
+    // a partial image as complete. Only scopes actually exported (and, for
+    // private scopes, only with --allow-private) may appear here: the
+    // report is published with the pack, so skipped paths from memory or
+    // transcripts must never leak into it. Entries without a scope come
+    // from pins.json files written before scopes were recorded and are
+    // left out for the same reason.
+    skipped: exportableSkipped(pins.skipped, selected, input.allowPrivate),
   };
   if (!report.ok) return report;
 
@@ -358,4 +369,25 @@ async function readScopeImage(
       `Missing ${scope}.v5 for the pinned scope.`
     );
   }
+}
+
+function exportableSkipped(
+  skipped: BoxSkippedPath[],
+  selected: readonly BoxScopeName[],
+  allowPrivate: boolean | undefined
+): BoxSkippedPath[] {
+  return skipped
+    .filter(
+      (item) =>
+        item.scope !== undefined &&
+        selected.includes(item.scope) &&
+        (allowPrivate === true || !PRIVATE_SCOPES.has(item.scope))
+    )
+    .map((item) => ({
+      ...item,
+      // A missing root is recorded as the absolute configured path, which
+      // carries the publisher's home directory. The published report only
+      // needs the root's name; relative display paths pass through as-is.
+      path: path.isAbsolute(item.path) ? path.basename(item.path) : item.path,
+    }));
 }

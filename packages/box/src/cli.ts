@@ -3,7 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadBoxConfig } from './config.js';
 import { BoxError } from './errors.js';
-import { boxStatus, buildBox, ensureFresh, verifyBox } from './build.js';
+import {
+  boxSkipped,
+  boxStatus,
+  buildBox,
+  ensureFresh,
+  verifyBox,
+  type BoxSkippedPath,
+} from './build.js';
 import { exportBox, type BoxExportReport } from './export.js';
 import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
@@ -70,11 +77,13 @@ export async function main(
     }
     const config = await loadBoxConfig(flag(argv, '--config'), env, home);
     if (command === 'build') {
-      await buildBox(config);
+      const pins = await buildBox(config);
+      warnSkipped(pins.skipped);
       console.log(JSON.stringify(await boxStatus(config), null, 2));
       return 0;
     }
     if (command === 'status') {
+      warnSkipped(await boxSkipped(config));
       console.log(JSON.stringify(await boxStatus(config), null, 2));
       return 0;
     }
@@ -231,4 +240,15 @@ function formatExportFailure(report: BoxExportReport): string {
 function optionalEnv(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+// A skipped source file is content missing from the published image. The
+// build report promised in the README has to reach the terminal, not only
+// pins.json, or a pack ships incomplete without anyone noticing.
+function warnSkipped(skipped: readonly BoxSkippedPath[]): void {
+  for (const item of skipped) {
+    console.error(
+      `knolo-box: warning: skipped ${item.path} (${item.reason}); it is not in any built image.`
+    );
+  }
 }
