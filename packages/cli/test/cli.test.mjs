@@ -2809,6 +2809,152 @@ test('inspect and verify recognize V5 images without mounting them as V4 packs',
   assert.equal(verified.format, 'v5-knowledge-image');
 });
 
+// A reviewer starts with a line from a diff, not a search term. The source
+// label is deliberately absent on disk and contains spaces and non-ASCII text.
+async function locateFixture(t, spans) {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-locate-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const source = '班次 A/limits.md';
+  const image = core.createKnowledgeImageV5({
+    objects: spans.map(([locator, overrides], i) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(`do not print this paragraph ${i}`),
+      meta: { path: source, scope: 'files', locator, ...overrides },
+    })),
+  });
+  writeFileSync(path.join(cwd, 'local.v5'), image.bytes);
+  const run = (...args) => {
+    const child = spawnSync(process.execPath, [cliPath, ...args], {
+      cwd,
+      encoding: 'utf8',
+    });
+    assert.ifError(child.error);
+    return child;
+  };
+  const locate = (line, ...args) =>
+    run(
+      'v5',
+      'locate',
+      'local.v5',
+      '--source',
+      source,
+      '--line',
+      line,
+      ...args
+    );
+  return { core, cwd, image, source, run, locate };
+}
+
+test('v5 locate follows inclusive Box line ranges and replays a single object', async (t) => {
+  const { core, cwd, image, source, run, locate } = await locateFixture(t, [
+    ['lines 1-80'],
+    ['lines 81-94'],
+    ['lines 1-94', { path: '班次 B/limits.md' }],
+    ['lines 1-94', { path: '班次 A/Limits.md' }],
+  ]);
+  const first = locate('80', '--json');
+  assert.equal(first.status, 0, first.stderr);
+  const result = JSON.parse(first.stdout);
+  assert.equal(result.stateRoot, image.stateRoot);
+  assert.equal(result.source, source);
+  assert.equal(result.line, 80);
+  assert.deepEqual(
+    result.hits.map((h) => h.locator),
+    ['lines 1-80']
+  );
+  const second = locate('81', '--json', '--receipt', 'hit.json');
+  assert.equal(second.status, 0, second.stderr);
+  assert.doesNotMatch(second.stdout, /do not print/);
+  const { hits } = JSON.parse(second.stdout);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].locator, 'lines 81-94');
+  assert.notEqual(hits[0].objectId, result.hits[0].objectId);
+  const receipt = JSON.parse(readFileSync(path.join(cwd, 'hit.json'), 'utf8'));
+  core.verifyKnowledgeQueryResultV5(image, receipt);
+  assert.equal(
+    receipt.plan.filters.find((f) => f.field === 'meta.locator').value,
+    'lines 81-94'
+  );
+  assert.equal(JSON.stringify(receipt).includes(source), false);
+  assert.deepEqual(
+    receipt.hits.map((hit) => hit.objectId),
+    [hits[0].objectId]
+  );
+  const replay = run('explain', 'hit.json', '--pack', 'local.v5');
+  assert.equal(replay.status, 0, replay.stderr);
+  assert.equal(JSON.parse(replay.stdout).verified, true);
+  assert.notEqual(locate('80', '--receipt', 'hit.json').status, 0);
+  assert.deepEqual(
+    JSON.parse(readFileSync(path.join(cwd, 'hit.json'), 'utf8')),
+    receipt
+  );
+});
+
+test('v5 locate reports ties and gaps without issuing an arbitrary receipt', async (t) => {
+  const { cwd, source, run, locate } = await locateFixture(t, [
+    ['lines 11-16', { scope: 'skills' }],
+    ['lines 10-12'],
+    ['lines 11-16', { scope: 'skills' }],
+    ['lines 10-17', { scope: 'memory' }],
+    ['turn 17'],
+    ['lines 17-15'],
+    ['lines 16-17 extra'],
+    ['lines 0-20'],
+    ['lines 1-9007199254740992'],
+    [17],
+  ]);
+  const ambiguous = run(
+    'v5',
+    'locate',
+    '--image',
+    'local.v5',
+    '--source',
+    source,
+    '--line',
+    '11',
+    '--json'
+  );
+  assert.equal(ambiguous.status, 0, ambiguous.stderr);
+  const { hits } = JSON.parse(ambiguous.stdout);
+  assert.deepEqual(
+    hits.map((h) => h.locator),
+    ['lines 10-12', 'lines 11-16', 'lines 11-16']
+  );
+  assert.ok(hits[1].objectId < hits[2].objectId);
+  assert.deepEqual(JSON.parse(locate('17', '--json').stdout).hits, []);
+  for (const line of ['11', '17']) {
+    const result = locate(line, '--receipt', 'none.json');
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /exactly one/i);
+    assert.equal(existsSync(path.join(cwd, 'none.json')), false);
+  }
+  const human = locate('10');
+  assert.equal(human.status, 0, human.stderr);
+  assert.match(human.stdout, /lines 10-12/);
+  assert.doesNotMatch(human.stdout, /do not print/);
+});
+
+test('v5 locate rejects invalid coordinates and non-image input before writing', async (t) => {
+  const { cwd, locate } = await locateFixture(t, [['lines 1-3']]);
+  for (const line of ['0', '-1', '1.1', '1e1', '9007199254740992']) {
+    const result = locate(line, '--json');
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /line/);
+  }
+  const repeated = locate('1', '--line', '2');
+  assert.notEqual(repeated.status, 0);
+  writeFileSync(path.join(cwd, 'local.v5'), 'ordinary text');
+  const bad = locate('2', '--receipt', 'bad.json');
+  assert.notEqual(bad.status, 0);
+  assert.equal(bad.stdout, '');
+  assert.equal(existsSync(path.join(cwd, 'bad.json')), false);
+});
+
 test('v5 compress and decompress are explicit and report byte statistics', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-compress-'));
   const core = await import(

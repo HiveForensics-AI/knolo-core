@@ -364,6 +364,31 @@ artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
 availability and a management root. All variants are read-only.
 
+### Find the chunk that covers a line
+
+A review mentions line 81 of `manual/limits.md`. To find that passage in an
+exported Box image, use the label from the citation header and a one-based
+line number. The original checkout can be on another machine.
+
+```bash
+knolo v5 locate ./files.v5 --source manual/limits.md --line 81 --json
+knolo v5 locate ./files.v5 --source manual/limits.md --line 81 --receipt ./line-81.json
+knolo explain ./line-81.json --pack ./files.v5
+```
+
+The command verifies the local image and uses the exact, case-sensitive
+`meta.path` label. It never opens that path. It lists all `files` and `skills`
+chunks with a Box `lines N-M` locator that includes the requested line, in
+range and object ID order. Use `--json` for the state root and a `hits` array.
+An empty array means no recorded range covers the line. The output omits
+chunk bodies. A range can include whitespace trimmed during indexing.
+
+With `--receipt`, exactly one chunk must match and the output file must be new.
+The saved V5 query result binds the object ID, scope and line range. The
+query omits the source label. To check the label, run `locate` again on the
+same image and compare IDs. An old image can still verify after the file
+has changed.
+
 ### ICP Canister Workflow (LIVE)
 
 Deploy a Knolo knowledge canister on a local ICP replica, upload a `.knolo` pack, and query it with no middleware.
