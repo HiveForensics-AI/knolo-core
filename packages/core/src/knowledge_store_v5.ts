@@ -1,3 +1,4 @@
+import { isPromiseAnswer } from './utils/promise_answer.js';
 import {
   createKnowledgeImageV5,
   mountKnowledgeImageV5,
@@ -43,6 +44,7 @@ export class KnowledgeImageStoreV5 {
   }
 
   fastForward(remote: KnowledgeImageV5 | ArrayBufferLike | Uint8Array, localKeyringRoot?: Digest, remoteKeyringRoot?: Digest, persist?: (image: KnowledgeSnapshotV5) => void): KnowledgeSnapshotV5 {
+    persist = refusePromise(persist);
     if (this.active) throw new Error('Cannot fast-forward a V5 store with an active writer transaction.');
     const next = fastForwardKnowledgeImageV5(this.current, remote, localKeyringRoot, remoteKeyringRoot).image;
     persist?.(next);
@@ -59,6 +61,7 @@ export class KnowledgeImageStoreV5 {
     ancestorKeyringRoot?: Digest,
     persist?: (image: KnowledgeSnapshotV5) => void,
   ): KnowledgeSnapshotV5 {
+    persist = refusePromise(persist);
     if (this.active) throw new Error('Cannot merge a V5 store with an active writer transaction.');
     const result: KnowledgeMergeResultV1 = applyKnowledgeSyncMergeV5(this.current, remote, ancestor, options, localKeyringRoot, remoteKeyringRoot, ancestorKeyringRoot);
     persist?.(result.image);
@@ -74,6 +77,7 @@ export class KnowledgeImageStoreV5 {
   }
 
   commit(transaction: KnowledgeTransactionV5, persist?: (image: KnowledgeSnapshotV5) => void): KnowledgeSnapshotV5 {
+    persist = refusePromise(persist);
     if (this.active !== transaction || transaction.closed) throw new Error('Transaction is not active on this store.');
     if (this.current.commitDigest !== transaction.baseCommitDigest) {
       this.active = undefined;
@@ -142,6 +146,18 @@ export class KnowledgeTransactionV5 {
   private assertOpen(): void {
     if (this.closed) throw new Error('V5 transaction is closed.');
   }
+}
+
+/**
+ * The store takes the new image as soon as `persist` returns, so an async
+ * `persist` could still fail after that. The store then keeps its old image.
+ */
+function refusePromise(persist: ((image: KnowledgeSnapshotV5) => void) | undefined): ((image: KnowledgeSnapshotV5) => void) | undefined {
+  if (typeof persist !== 'function') return persist;
+  return (image) => {
+    const answer: unknown = persist(image);
+    if (isPromiseAnswer(answer)) throw new Error('V5 store persist returned a Promise. It must save the image before it returns; the store keeps its old image.');
+  };
 }
 
 function cloneImage(image: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): KnowledgeImageV5 {
