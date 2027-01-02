@@ -27,12 +27,15 @@ type Candidate = {
 };
 
 export function floorMicros(floor: string): number | null {
+  if (typeof floor !== 'string') return null;
   const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(floor);
   if (!match) return null;
   const whole = Number(match[1]);
   if (!Number.isSafeInteger(whole)) return null;
-  const frac = (match[2] ?? '').padEnd(6, '0');
-  return whole * 1_000_000 + Number(frac);
+  const frac = Number((match[2] ?? '').padEnd(6, '0'));
+  const scaled = BigInt(match[1]) * 1_000_000n + BigInt(frac);
+  if (scaled > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return Number(scaled);
 }
 
 function passes(covered: number, required: number, micros: number): boolean {
@@ -260,9 +263,13 @@ export function selectCover(plan: Plan, admissions: readonly Admission[], texts:
       feasibleAtSize.sort((left, right) => {
         const redundancyOrder = compareRat(redundancy(left.combo), redundancy(right.combo));
         if (redundancyOrder !== 0) return redundancyOrder;
-        const a = left.combo.map((item) => item.id).join('\0');
-        const b = right.combo.map((item) => item.id).join('\0');
-        return a < b ? -1 : a > b ? 1 : 0;
+        const len = Math.min(left.combo.length, right.combo.length);
+        for (let i = 0; i < len; i += 1) {
+          const a = left.combo[i].id;
+          const b = right.combo[i].id;
+          if (a !== b) return a < b ? -1 : 1;
+        }
+        return left.combo.length - right.combo.length;
       });
       const winner = feasibleAtSize[0];
       return finish(plan, 'SATISFIED', winner.combo, winner.pairs, micros, redundancy(winner.combo));
