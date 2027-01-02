@@ -199,6 +199,9 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
 - [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
   not listen on a port. `@knolo/mcp@0.2.7` is the published command. A missing
   config fails closed.
+- [Nous Hermes Agent](integrations/hermes-agent.md) — native Hermes MCP
+  discovery and read-only queries across two pinned V5 revisions, with receipt
+  verification and citation. No model or API key is needed for the smoke test.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
