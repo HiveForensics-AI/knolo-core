@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { queryWithReceipt, verifyReceipt, type Pack } from '@knolo/core';
 import {
-  packDigest,
-  queryWithReceipt,
-  verifyReceipt,
-  type Pack,
-} from '@knolo/core';
-import { buildCodeImage, loadCodeImage, type CodePin } from './build.js';
+  buildCodeImage,
+  loadCodeImage,
+  type CodePin,
+  type LoadedCodeImage,
+} from './build.js';
 import { asCodeImageError, CodeImageError } from './errors.js';
 import type { CodeKind } from './scan.js';
 
@@ -83,11 +83,19 @@ export function estimateTokens(text: string): number {
   return Math.ceil(Buffer.byteLength(text, 'utf8') / 4);
 }
 
+// Mounting takes most of a call, so the last image stays mounted.
+let lastImage: LoadedCodeImage | undefined;
+
+async function openCodeImage(root: string): Promise<LoadedCodeImage> {
+  lastImage = await loadCodeImage(root, lastImage);
+  return lastImage;
+}
+
 export async function codeImageStatus(
   root?: string
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
-    const loaded = await loadCodeImage(resolveRoot(root));
+    const loaded = await openCodeImage(resolveRoot(root));
     return baseResult('code_image_status', [], {
       built: true,
       packDigest: loaded.pin.packDigest,
@@ -127,7 +135,7 @@ export async function codeImageQuery(
     if (input.path !== undefined && typeof input.path !== 'string') {
       throw new CodeImageError('CODE_QUERY', 'path must be a string.');
     }
-    const loaded = await loadCodeImage(resolveRoot(input.root));
+    const loaded = await openCodeImage(resolveRoot(input.root));
     const topK = input.topK ?? 5;
     if (
       typeof topK !== 'number' ||
@@ -193,7 +201,7 @@ export async function codeImageStructure(
         'pathOrSymbol must be a non-empty string.'
       );
     }
-    const loaded = await loadCodeImage(resolveRoot(root));
+    const loaded = await openCodeImage(resolveRoot(root));
     const key = cacheKey(loaded.pin.packDigest, 'code_image_structure', {
       pathOrSymbol,
     });
@@ -214,7 +222,7 @@ export async function codeImageStructure(
     }
     const result = finish('code_image_structure', [selected], {
       packDigest: loaded.pin.packDigest,
-      receipt: blockReceipt(loaded.pack, selected),
+      receipt: blockReceipt(loaded, selected),
     });
     cache.set(key, JSON.stringify(result));
     return result;
@@ -236,7 +244,7 @@ export async function codeImageExpand(
         'chunkId must be a non-empty string.'
       );
     }
-    const loaded = await loadCodeImage(resolveRoot(input.root));
+    const loaded = await openCodeImage(resolveRoot(input.root));
     const key = cacheKey(loaded.pin.packDigest, 'code_image_expand', {
       chunkId: input.chunkId,
       start: input.start ?? null,
@@ -245,8 +253,8 @@ export async function codeImageExpand(
     const cached = cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
     const found = findChunk(loaded.pack, input.chunkId);
-    const receipt = blockReceipt(loaded.pack, found);
-    verifyBlockReceipt(loaded.pack, receipt, found.text);
+    const receipt = blockReceipt(loaded, found);
+    verifyBlockReceipt(loaded, receipt, found.text);
     let text = found.text;
     let byteStart: number | undefined;
     let byteEnd: number | undefined;
@@ -387,12 +395,16 @@ function parseHeading(
   };
 }
 
-function blockReceipt(pack: Pack, chunk: CodeToolChunk): BlockReceipt {
+// loadCodeImage checked the pin's packDigest against the mounted pack.
+function blockReceipt(
+  { pack, pin }: LoadedCodeImage,
+  chunk: CodeToolChunk
+): BlockReceipt {
   const blockId = blockIdOf(pack, chunk.id);
   const docId = pack.docIds?.[blockId] ?? '';
   return {
     version: 'code-image-block-v1',
-    packDigest: packDigest(pack),
+    packDigest: pin.packDigest,
     blockId,
     sourceDigest: sourceDigest(docId, pack.blocks[blockId] ?? ''),
     id: chunk.id,
@@ -400,11 +412,11 @@ function blockReceipt(pack: Pack, chunk: CodeToolChunk): BlockReceipt {
 }
 
 function verifyBlockReceipt(
-  pack: Pack,
+  { pack, pin }: LoadedCodeImage,
   receipt: BlockReceipt,
   text: string
 ): void {
-  if (receipt.packDigest !== packDigest(pack)) {
+  if (receipt.packDigest !== pin.packDigest) {
     throw new CodeImageError('CODE_RECEIPT', 'Receipt verification failed.');
   }
   const docId = pack.docIds?.[receipt.blockId] ?? '';
