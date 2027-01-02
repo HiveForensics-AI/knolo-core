@@ -11,9 +11,9 @@ import {
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 import {
   candidateObjectIdsForKnowledgeQueryIndexV1,
-  verifyKnowledgeQueryIndexV5,
   type KnowledgeQueryIndexV1,
 } from './knowledge_query_index_v5.js';
+import { verifyAndSnapshotKnowledgeQueryIndexV5 } from './knowledge_query_index_logic.js';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 1000;
@@ -230,9 +230,11 @@ export function queryKnowledgeImageV5(
       ? parseKnowledgeQueryV5(expression)
       : expression;
   assertExecutablePlan(plan);
-  if (index) verifyKnowledgeQueryIndexV5(image, index);
-  const candidates = index
-    ? candidateObjectIdsForKnowledgeQueryIndexV1(index, plan)
+  const verifiedIndex = index
+    ? verifyAndSnapshotKnowledgeQueryIndexV5(image, index)
+    : undefined;
+  const candidates = verifiedIndex
+    ? candidateObjectIdsForKnowledgeQueryIndexV1(verifiedIndex, plan)
     : undefined;
   const planRoot = digestDomain(
     'query-plan',
