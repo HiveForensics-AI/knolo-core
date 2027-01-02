@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -19,7 +19,7 @@ import {
   executeKnowledgeSyncHostFastForwardV5,
 } from '../dist/node.js';
 
-function fixture() {
+function fixture(withKeyring = true) {
   const base = createKnowledgeImageV5({
     objects: [
       {
@@ -40,7 +40,7 @@ function fixture() {
       },
     ],
   });
-  const keyringRoot = `sha256-${'a'.repeat(64)}`;
+  const keyringRoot = withKeyring ? `sha256-${'a'.repeat(64)}` : undefined;
   const request = createKnowledgeSyncRequestV1({
     version: 1,
     kind: 'sync-request',
@@ -129,6 +129,35 @@ test('V5 host deployment discovers and verifies one peer through the reference a
       'deployment.succeeded',
     ]
   );
+});
+
+test('the README host deployment example reaches its peer', async () => {
+  const value = fixture(false);
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const blocks = [...readme.matchAll(/```ts\r?\n([\s\S]*?)```/g)]
+    .map((match) => match[1])
+    .filter((code) => code.includes('new InMemoryKnowledgeSyncHostAdapterV5('));
+  assert.equal(blocks.length, 1);
+
+  const logged = [];
+  const scope = {
+    InMemoryKnowledgeSyncHostAdapterV5,
+    KnowledgeSyncReplayCacheV1,
+    executeKnowledgeSyncHostDeploymentV5,
+    request: value.request,
+    answerRequest: () => responseFor(value),
+    resolveKey: () => Uint8Array.from([9]),
+    verifySignature: () => true,
+    Date: { now: () => 150 },
+    console: { log: (...args) => logged.push(args) },
+  };
+  const AsyncFunction = (async () => {}).constructor;
+  await new AsyncFunction(
+    ...Object.keys(scope),
+    blocks[0].replace(/^import [\s\S]*?;\r?\n/gm, '')
+  )(...Object.values(scope));
+
+  assert.deepEqual(logged, [['peer-a', value.remote.bytes.length]]);
 });
 
 test('V5 host deployment does not retry after checkpoint persistence fails post-exchange', async () => {
