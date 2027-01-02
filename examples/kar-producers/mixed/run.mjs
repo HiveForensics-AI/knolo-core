@@ -78,7 +78,15 @@ writeFileSync(path.join(directory, 'knowledge.kar.json'), compiled.bytes);
 writeFileSync(path.join(directory, 'plan.json'), `${JSON.stringify(plan.plan, null, 2)}\n`);
 writeFileSync(path.join(directory, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
 console.log(result.status);
-console.log(['F_S', 'F_O', 'F_Q'].filter((frontier) => result.frontiers[frontier].length > 0).join(' '));
+const populated = ['F_S', 'F_O', 'F_Q'].filter((frontier) => result.frontiers[frontier].length > 0);
+console.log(populated.join(' '));
 console.log(verdict.ok ? 'VERIFIED' : verdict.code);
 console.log('rules ontology manual');
-if (result.status !== 'SATISFIED' || !verdict.ok) process.exit(1);
+if (
+  result.status !== 'SATISFIED' ||
+  populated.length !== 3 ||
+  !verdict.ok ||
+  !/^sha256-[0-9a-f]{64}$/.test(compiled.semanticRoot ?? '')
+) {
+  process.exit(1);
+}
