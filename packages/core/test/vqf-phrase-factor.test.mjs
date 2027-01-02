@@ -294,6 +294,130 @@ test('fanout limits reject extra phrase references per term', () => {
   assertSameStreams(reconstructed, streams);
 });
 
+function factorFixture(streams, options = {}) {
+  const { parameters } = resolveVqfPhraseOptions({
+    phraseFactoring: { ...LOW_COST, maxPhraseLength: 2, ...options },
+  });
+  const ordinals = new Map(streams.map(({ termId }, i) => [termId, i]));
+  return factorLexicalPhrases(streams, parameters, ordinals);
+}
+
+test('removing a middle block or position can widen the next delta', () => {
+  // AB occurs at position 64 in twelve blocks. Removing A drops block 64
+  // and joins two position gaps in block 140. Each 128 costs one extra byte.
+  const runs = Array.from({ length: 10 }, (_, i) => 130 + i);
+  function selected(block, position, minPhraseGainBytes) {
+    const a = [
+      { blockId: 0, positions: [3] },
+      { blockId: 64, positions: [64] },
+      { blockId: block, positions: [3] },
+      ...runs.map((blockId) => ({ blockId, positions: [64] })),
+      { blockId: 140, positions: [0, 64, position] },
+    ];
+    const b = [64, ...runs, 140].map((blockId) => ({
+      blockId,
+      positions: [65],
+    }));
+    return factorFixture(
+      [
+        { termId: 1, term: 'a', documents: a },
+        { termId: 2, term: 'b', documents: b },
+      ],
+      { minPhraseGainBytes }
+    ).used;
+  }
+  assert.equal(selected(127, 127, 21), true);
+  assert.equal(selected(128, 127, 21), false);
+  assert.equal(selected(127, 128, 21), false);
+  assert.equal(selected(128, 128, 20), false);
+  assert.equal(selected(128, 128, 19), true);
+});
+
+test('selecting AB makes the previously unprofitable AC worth keeping', () => {
+  // Ten blocks contain AB AC, four more contain only AB. Selecting AB
+  // lets AC remove the remaining A posting in each of the first ten blocks.
+  const a = Array.from({ length: 14 }, (_, blockId) => ({
+    blockId,
+    positions: blockId < 10 ? [0, 3] : [0],
+  }));
+  const streams = [
+    { termId: 1, term: 'a', documents: a },
+    {
+      termId: 2,
+      term: 'b',
+      documents: a.map(({ blockId }) => ({ blockId, positions: [1] })),
+    },
+    {
+      termId: 3,
+      term: 'c',
+      documents: a
+        .slice(0, 10)
+        .map(({ blockId }) => ({ blockId, positions: [4] })),
+    },
+  ];
+  assert.equal(factorFixture([streams[0], streams[2]]).used, false);
+  const result = factorFixture(streams);
+  assert.deepEqual(
+    result.phrases.map((p) => p.termIds),
+    [
+      [1, 2],
+      [1, 3],
+    ]
+  );
+  assert.equal(
+    factorFixture(streams, { maxPhraseFanoutPerTerm: 1 }).phrases.length,
+    1
+  );
+});
+
+test('an overlapping AA prefix can be the only start of AAB', () => {
+  const a = Array.from({ length: 16 }, (_, blockId) => ({
+    blockId,
+    positions: blockId % 2 ? [0, 1, 2] : [1, 2],
+  }));
+  const b = a.map(({ blockId }) => ({ blockId, positions: [3] }));
+  const result = factorFixture(
+    [
+      { termId: 1, term: 'a', documents: a },
+      { termId: 2, term: 'b', documents: b },
+    ],
+    { minPhraseLength: 3, maxPhraseLength: 3, minPhraseFrequency: 16 }
+  );
+  assert.deepEqual(
+    result.phrases.map((p) => p.termIds),
+    [[1, 1, 2]]
+  );
+  assert.deepEqual(result.references.get(1), [
+    { phraseIndex: 0, offsets: [0, 1] },
+  ]);
+});
+
+test('independent pairs pay for wider references at phrase index 128', () => {
+  // Each block contains the same 129 pairs, with a gap between pairs.
+  // The final pair saves 17 bytes at a one-byte index but only 15 at two.
+  const streams = Array.from({ length: 258 }, (_, i) => ({
+    termId: i + 1,
+    term: `t${i + 1}`,
+    documents: Array.from({ length: 8 }, (_, blockId) => ({
+      blockId,
+      positions: [128 + i + Math.floor(i / 2)],
+    })),
+  }));
+  const ordinals = new Map(streams.map(({ termId }, i) => [termId, i]));
+  const { parameters } = resolveVqfPhraseOptions({ profile: 'balanced' });
+  const result = factorLexicalPhrases(streams, parameters, ordinals);
+  assert.equal(result.phrases.length, 128);
+  assert.deepEqual(result.phrases[127].termIds, [255, 256]);
+  assert.deepEqual(result.literals.slice(-2), streams.slice(-2));
+
+  const relaxed = factorLexicalPhrases(
+    streams,
+    { ...parameters, minPhraseGainBytes: 15 },
+    ordinals
+  );
+  assert.deepEqual(relaxed.phrases[128].termIds, [257, 258]);
+});
+
 test('unprofitable factoring stays on the unfactored fast encoding', () => {
   const streams = [
     {

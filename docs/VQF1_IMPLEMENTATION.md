@@ -319,9 +319,20 @@ and exact Phase 0 baseline-identity gates.
 when reconstructed positions stay exact and encoded byte gain is positive.
 Literal posting lists keep unfactored positions; phrase streams store start
 offsets. Readers union `{start + offset}` reconstructions, including every
-offset of a repeated term, then sort and deduplicate. Overlapping occurrences,
-per-term fanout and unprofitable complete artifacts fall back to the unfactored
-Phase 8 layout (`flags = 0`).
+offset of a repeated term, then sort and deduplicate. If the complete artifact
+doesn't shrink, the encoder keeps the unfactored Phase 8 layout (`flags = 0`).
+
+The encoder extends a prefix only while it meets the frequency threshold.
+It keeps overlapping starts until it scores the full phrase. In `A A A B`,
+only the second `A A` extends to `A A B`.
+
+Scoring accounts for the gap left by each removal. For example, removing
+position 64 from `[0, 64, 128]` joins two one-byte deltas into one two-byte
+delta, saving no position bytes. The same rule applies to block IDs. After
+each selection, only candidates sharing a term need fresh scores, except
+when the next phrase index needs a wider varint. A phrase below the gain
+threshold can become worthwhile if another phrase removes the last competing
+literal in a block.
 
 `fast` disables phrase mining and remains the default lexical encoding.
 `balanced` and `max` use the documented search defaults. Image

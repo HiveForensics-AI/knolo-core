@@ -162,24 +162,22 @@ export function resolveVqfPhraseOptions(
   return { enabled, profile, parameters };
 }
 
+function positionListSize(positions: number[]): number {
+  let size = varintSize(positions.length);
+  let previous = -1;
+  for (const position of positions) {
+    size += varintSize(position - previous);
+    previous = position;
+  }
+  return size;
+}
+
 export function postingListSize(documents: VqfPhraseDocument[]): number {
   let size = varintSize(documents.length);
   let previousBlock = -1;
-  for (const document of documents) {
-    size +=
-      previousBlock < 0
-        ? varintSize(document.blockId + 1)
-        : varintSize(document.blockId - previousBlock);
-    size += varintSize(document.positions.length);
-    let previousPosition = -1;
-    for (const position of document.positions) {
-      size +=
-        previousPosition < 0
-          ? varintSize(position + 1)
-          : varintSize(position - previousPosition);
-      previousPosition = position;
-    }
-    previousBlock = document.blockId;
+  for (const { blockId, positions } of documents) {
+    size += varintSize(blockId - previousBlock) + positionListSize(positions);
+    previousBlock = blockId;
   }
   return size;
 }
@@ -245,17 +243,6 @@ function termOffsets(termIds: number[], termId: number): number[] {
   return offsets;
 }
 
-function uniqueTermIds(termIds: number[]): number[] {
-  const seen = new Set<number>();
-  const unique: number[] = [];
-  for (const termId of termIds) {
-    if (seen.has(termId)) continue;
-    seen.add(termId);
-    unique.push(termId);
-  }
-  return unique;
-}
-
 function compareOrdinals(left: number[], right: number[]): number {
   const length = Math.min(left.length, right.length);
   for (let i = 0; i < length; i++) {
@@ -268,10 +255,13 @@ function phraseKey(termIds: number[]): string {
   return termIds.join(',');
 }
 
+type Occurrence = { blockId: number; start: number };
+
 type Candidate = {
   termIds: number[];
   termOrdinals: number[];
-  occurrences: Array<{ blockId: number; start: number }>;
+  occurrences: Occurrence[];
+  gain?: number;
 };
 
 function enumerateCandidates(
@@ -280,206 +270,195 @@ function enumerateCandidates(
   termOrdinals: Map<number, number>
 ): Candidate[] {
   const tokens = new Map<number, Map<number, number>>();
-  for (const stream of streams) {
-    for (const document of stream.documents) {
-      let positions = tokens.get(document.blockId);
-      if (!positions) {
-        positions = new Map();
-        tokens.set(document.blockId, positions);
+  for (const { termId, documents } of streams) {
+    for (const { blockId, positions } of documents) {
+      let block = tokens.get(blockId);
+      if (!block) {
+        block = new Map();
+        tokens.set(blockId, block);
       }
-      for (const position of document.positions) {
-        if (positions.has(position)) {
+      for (const position of positions) {
+        if (block.has(position)) {
           throw new Error(
             'VQF phrase factoring found overlapping term positions.'
           );
         }
-        positions.set(position, stream.termId);
+        block.set(position, termId);
       }
     }
   }
-  const grouped = new Map<string, Candidate>();
-  for (const [blockId, positionMap] of [...tokens.entries()].sort(
-    (left, right) => left[0] - right[0]
-  )) {
-    const ordered = [...positionMap.keys()].sort((a, b) => a - b);
-    let run: Array<{ pos: number; termId: number }> = [];
-    const flush = () => {
-      if (run.length < parameters.minPhraseLength) {
-        run = [];
-        return;
-      }
-      for (
-        let length = parameters.minPhraseLength;
-        length <= parameters.maxPhraseLength && length <= run.length;
-        length++
-      ) {
-        for (let start = 0; start + length <= run.length; start++) {
-          if (run[start + length - 1].pos !== run[start].pos + length - 1) {
-            continue;
-          }
-          const termIds = run
-            .slice(start, start + length)
-            .map((token) => token.termId);
-          const key = phraseKey(termIds);
-          let candidate = grouped.get(key);
-          if (!candidate) {
-            candidate = {
-              termIds,
-              termOrdinals: termIds.map((termId) => {
-                const ordinal = termOrdinals.get(termId);
-                if (ordinal === undefined) {
-                  throw new Error(
-                    'VQF phrase term is missing a lexicon ordinal.'
-                  );
-                }
-                return ordinal;
-              }),
-              occurrences: [],
-            };
-            grouped.set(key, candidate);
-          }
-          candidate.occurrences.push({ blockId, start: run[start].pos });
+
+  const candidates: Candidate[] = [];
+  // Extending a prefix can only lose occurrences. Keep *all* starts here:
+  // a self-overlap in a prefix need not be a self-overlap in its extension.
+  function visit(termIds: number[], occurrences: Occurrence[]): void {
+    if (termIds.length >= parameters.minPhraseLength) {
+      const ordinals = termIds.map((id) => {
+        const ordinal = termOrdinals.get(id);
+        if (ordinal === undefined) {
+          throw new Error('VQF phrase term is missing a lexicon ordinal.');
         }
-      }
-      run = [];
-    };
-    for (const position of ordered) {
-      const termId = positionMap.get(position);
-      if (termId === undefined) continue;
-      if (run.length === 0 || position === run[run.length - 1].pos + 1) {
-        run.push({ pos: position, termId });
-      } else {
-        flush();
-        run.push({ pos: position, termId });
-      }
+        return ordinal;
+      });
+      candidates.push({ termIds, termOrdinals: ordinals, occurrences });
     }
-    flush();
-  }
-  return [...grouped.values()].map((candidate) => {
-    candidate.occurrences.sort((left, right) =>
-      left.blockId === right.blockId
-        ? left.start - right.start
-        : left.blockId - right.blockId
-    );
-    return candidate;
-  });
-}
+    if (termIds.length === parameters.maxPhraseLength) return;
 
-function nonOverlappingOccurrences(
-  occurrences: Array<{ blockId: number; start: number }>,
-  length: number,
-  covered: Map<number, Set<number>>
-): Array<{ blockId: number; start: number }> {
-  const selected: Array<{ blockId: number; start: number }> = [];
-  const local = new Map<number, Set<number>>();
-  for (const occurrence of occurrences) {
-    let overlaps = false;
-    for (let offset = 0; offset < length; offset++) {
-      const position = occurrence.start + offset;
-      if (covered.get(occurrence.blockId)?.has(position)) {
-        overlaps = true;
-        break;
-      }
-      if (local.get(occurrence.blockId)?.has(position)) {
-        overlaps = true;
-        break;
-      }
+    const groups = new Map<number, Occurrence[]>();
+    for (const occurrence of occurrences) {
+      const { blockId, start } = occurrence;
+      const id = tokens.get(blockId)!.get(start + termIds.length);
+      if (id === undefined) continue;
+      const group = groups.get(id);
+      if (group) group.push(occurrence);
+      else groups.set(id, [occurrence]);
     }
-    if (overlaps) continue;
-    selected.push(occurrence);
-    let positions = local.get(occurrence.blockId);
-    if (!positions) {
-      positions = new Set();
-      local.set(occurrence.blockId, positions);
-    }
-    for (let offset = 0; offset < length; offset++) {
-      positions.add(occurrence.start + offset);
+    for (const [id, group] of groups) {
+      if (group.length >= parameters.minPhraseFrequency)
+        visit([...termIds, id], group);
     }
   }
-  return selected;
+
+  // The posting lists already group potential starts by their first term.
+  for (const { termId, documents } of streams) {
+    const starts: Occurrence[] = [];
+    for (const { blockId, positions } of documents) {
+      for (const start of positions) starts.push({ blockId, start });
+    }
+    if (starts.length >= parameters.minPhraseFrequency) visit([termId], starts);
+  }
+  return candidates;
 }
 
-function occurrencesAsDocuments(
-  occurrences: Array<{ blockId: number; start: number }>
+function availableDocuments(
+  candidate: Candidate,
+  covered: Map<number, Set<number>>,
+  minFrequency: number
 ): VqfPhraseDocument[] {
-  const grouped = new Map<number, number[]>();
-  for (const occurrence of occurrences) {
-    const starts = grouped.get(occurrence.blockId);
-    if (starts) starts.push(occurrence.start);
-    else grouped.set(occurrence.blockId, [occurrence.start]);
+  const length = candidate.termIds.length;
+  const documents: VqfPhraseDocument[] = [];
+  let last: VqfPhraseDocument | undefined;
+  let end = 0;
+  let count = 0;
+  occurrence: for (const { blockId, start } of candidate.occurrences) {
+    if (last?.blockId === blockId && start < end) continue;
+    const used = covered.get(blockId);
+    if (used) {
+      for (let i = 0; i < length; i++) {
+        if (used.has(start + i)) continue occurrence;
+      }
+    }
+    if (last?.blockId !== blockId) {
+      last = { blockId, positions: [] };
+      documents.push(last);
+    }
+    last.positions.push(start);
+    end = start + length;
+    count++;
   }
-  return [...grouped.entries()]
-    .sort((left, right) => left[0] - right[0])
-    .map(([blockId, positions]) => ({
-      blockId,
-      positions: [...positions].sort((a, b) => a - b),
-    }));
+  return count >= minFrequency ? documents : [];
 }
 
-function coverageMap(
-  occurrences: Array<{ blockId: number; start: number }>,
-  termId: number,
-  termIds: number[]
-): Map<number, Set<number>> {
-  const offsets = termOffsets(termIds, termId);
-  const coverage = new Map<number, Set<number>>();
-  for (const occurrence of occurrences) {
-    let positions = coverage.get(occurrence.blockId);
-    if (!positions) {
-      positions = new Set();
-      coverage.set(occurrence.blockId, positions);
+// Deleting a value from a delta-coded list also changes the next gap.
+// Keep the last surviving value as the predecessor for consecutive removals.
+function gapSavings(previous: number, removed: number, next?: number): number {
+  const bytes = varintSize(removed - previous);
+  return next === undefined
+    ? bytes
+    : bytes + varintSize(next - removed) - varintSize(next - previous);
+}
+
+function positionSavings(
+  positions: number[],
+  starts: number[],
+  offsets: number[]
+): number {
+  const remaining = positions.length - starts.length * offsets.length;
+  let saved = varintSize(positions.length) - varintSize(remaining);
+  let previous = -1;
+  let cursor = 0;
+  // Non-overlapping starts and sorted offsets visit removals in order.
+  for (const start of starts) {
+    for (const offset of offsets) {
+      const pos = start + offset;
+      const index = positions.indexOf(pos, cursor);
+      if (index > cursor) previous = positions[index - 1];
+      saved += gapSavings(previous, pos, positions[index + 1]);
+      cursor = index + 1;
     }
-    for (const offset of offsets) positions.add(occurrence.start + offset);
   }
-  return coverage;
+  return saved;
+}
+
+function literalSavings(
+  current: VqfPhraseDocument[],
+  occurrences: VqfPhraseDocument[],
+  offsets: number[]
+): number {
+  let saved = 0;
+  let removed = 0;
+  let previousBlock = -1;
+  let match = 0;
+  for (let i = 0; i < current.length; i++) {
+    const { blockId, positions } = current[i];
+    const starts =
+      occurrences[match]?.blockId === blockId
+        ? occurrences[match++].positions
+        : undefined;
+    if (positions.length === (starts?.length ?? 0) * offsets.length) {
+      saved += gapSavings(previousBlock, blockId, current[i + 1]?.blockId);
+      saved += positionListSize(positions);
+      removed++;
+    } else {
+      if (starts) saved += positionSavings(positions, starts, offsets);
+      previousBlock = blockId;
+    }
+  }
+  return (
+    saved + varintSize(current.length) - varintSize(current.length - removed)
+  );
 }
 
 function candidateGain(
   literals: Map<number, VqfPhraseDocument[]>,
-  references: Map<number, VqfPhraseReference[]>,
   candidate: Candidate,
-  occurrences: Array<{ blockId: number; start: number }>,
+  documents: VqfPhraseDocument[],
   phraseIndex: number
 ): number {
-  const documents = occurrencesAsDocuments(occurrences);
-  const phraseBytes =
-    phraseDirectorySize(
-      candidate.termOrdinals,
-      0,
-      postingListSize(documents),
-      documents.length
-    ) + postingListSize(documents);
+  const { termIds, termOrdinals } = candidate;
+  const bytes = postingListSize(documents);
+  let cost =
+    bytes + phraseDirectorySize(termOrdinals, 0, bytes, documents.length);
+  // Phrase length and fanout are capped at 64. The reference count stays
+  // one byte wide. Charge one byte per offset, even for a repeated term.
+  cost += termIds.length;
   let saved = 0;
-  for (const termId of uniqueTermIds(candidate.termIds)) {
-    const current = literals.get(termId) ?? [];
-    const next = removePositions(
-      current,
-      coverageMap(occurrences, termId, candidate.termIds)
+  for (let i = 0; i < termIds.length; i++) {
+    const id = termIds[i];
+    if (termIds.indexOf(id) !== i) continue;
+    saved += literalSavings(
+      literals.get(id)!,
+      documents,
+      termOffsets(termIds, id)
     );
-    saved += postingListSize(current) - postingListSize(next);
-    const currentRefs = references.get(termId) ?? [];
-    const nextRefs = [
-      ...currentRefs,
-      { phraseIndex, offsets: termOffsets(candidate.termIds, termId) },
-    ];
-    saved += referenceListSize(currentRefs) - referenceListSize(nextRefs);
+    cost += varintSize(phraseIndex) + 1;
   }
-  return saved - phraseBytes;
+  return saved - cost;
 }
 
 function markCovered(
   covered: Map<number, Set<number>>,
-  occurrences: Array<{ blockId: number; start: number }>,
+  documents: VqfPhraseDocument[],
   length: number
 ): void {
-  for (const occurrence of occurrences) {
-    let positions = covered.get(occurrence.blockId);
-    if (!positions) {
-      positions = new Set();
-      covered.set(occurrence.blockId, positions);
+  for (const { blockId, positions } of documents) {
+    let used = covered.get(blockId);
+    if (!used) {
+      used = new Set();
+      covered.set(blockId, used);
     }
-    for (let offset = 0; offset < length; offset++) {
-      positions.add(occurrence.start + offset);
+    for (const start of positions) {
+      for (let offset = 0; offset < length; offset++) used.add(start + offset);
     }
   }
 }
@@ -501,13 +480,7 @@ export function factorLexicalPhrases(
     references: new Map(),
   });
   if (streams.length === 0) return empty();
-  const candidates = enumerateCandidates(
-    streams,
-    parameters,
-    termOrdinals
-  ).filter(
-    (candidate) => candidate.occurrences.length >= parameters.minPhraseFrequency
-  );
+  const candidates = enumerateCandidates(streams, parameters, termOrdinals);
   if (candidates.length === 0) return empty();
 
   const literals = new Map(
@@ -516,79 +489,80 @@ export function factorLexicalPhrases(
   const references = new Map<number, VqfPhraseReference[]>();
   const covered = new Map<number, Set<number>>();
   const selected: VqfSelectedPhrase[] = [];
-  const fanout = new Map<number, number>();
-
-  const ranked = candidates.map((candidate) => ({
-    candidate,
-    occurrences: candidate.occurrences,
-    gain: 0,
-  }));
-
-  while (ranked.length > 0) {
-    for (const entry of ranked) {
-      entry.occurrences = nonOverlappingOccurrences(
-        entry.candidate.occurrences,
-        entry.candidate.termIds.length,
-        covered
-      );
-      entry.gain = candidateGain(
-        literals,
-        references,
-        entry.candidate,
-        entry.occurrences,
-        selected.length
-      );
+  // Only the gain changes. Scan in tie-break order so the first maximum wins.
+  candidates.sort((left, right) => {
+    if (left.termIds.length !== right.termIds.length)
+      return right.termIds.length - left.termIds.length;
+    return (
+      compareOrdinals(left.termOrdinals, right.termOrdinals) ||
+      phraseKey(left.termIds).localeCompare(phraseKey(right.termIds))
+    );
+  });
+  // A position belongs to exactly one term. A selection can only change
+  // overlaps, literal postings or fanout for phrases sharing that term.
+  const byTerm = new Map<number, Candidate[]>();
+  for (const candidate of candidates) {
+    for (const id of new Set(candidate.termIds)) {
+      const list = byTerm.get(id);
+      if (list) list.push(candidate);
+      else byTerm.set(id, [candidate]);
     }
-    ranked.sort((left, right) => {
-      if (left.gain !== right.gain) return right.gain - left.gain;
-      if (left.candidate.termIds.length !== right.candidate.termIds.length) {
-        return right.candidate.termIds.length - left.candidate.termIds.length;
-      }
-      const ordinals = compareOrdinals(
-        left.candidate.termOrdinals,
-        right.candidate.termOrdinals
-      );
-      if (ordinals !== 0) return ordinals;
-      return phraseKey(left.candidate.termIds).localeCompare(
-        phraseKey(right.candidate.termIds)
-      );
-    });
-    const next = ranked.shift();
-    if (!next) break;
-    if (next.occurrences.length < parameters.minPhraseFrequency) continue;
-    if (next.gain < parameters.minPhraseGainBytes) continue;
-    const terms = uniqueTermIds(next.candidate.termIds);
-    if (
-      terms.some(
-        (termId) =>
-          (fanout.get(termId) ?? 0) + 1 > parameters.maxPhraseFanoutPerTerm
-      )
-    ) {
-      continue;
-    }
+  }
+
+  const remaining = new Set(candidates);
+  while (remaining.size) {
     const phraseIndex = selected.length;
-    selected.push({
-      termIds: next.candidate.termIds,
-      termOrdinals: next.candidate.termOrdinals,
-      documents: occurrencesAsDocuments(next.occurrences),
-    });
-    for (const termId of terms) {
-      fanout.set(termId, (fanout.get(termId) ?? 0) + 1);
-      const refs = references.get(termId) ?? [];
-      refs.push({
-        phraseIndex,
-        offsets: termOffsets(next.candidate.termIds, termId),
-      });
-      references.set(termId, refs);
-      literals.set(
-        termId,
-        removePositions(
-          literals.get(termId) ?? [],
-          coverageMap(next.occurrences, termId, next.candidate.termIds)
-        )
-      );
+    // A wider phrase index changes the cost of every new reference.
+    const wider =
+      phraseIndex > 0 &&
+      varintSize(phraseIndex - 1) !== varintSize(phraseIndex);
+    let next: Candidate | undefined;
+    let bestGain = -Infinity;
+    for (const candidate of remaining) {
+      if (candidate.gain === undefined || wider) {
+        const documents = availableDocuments(
+          candidate,
+          covered,
+          parameters.minPhraseFrequency
+        );
+        if (!documents.length) {
+          remaining.delete(candidate);
+          continue;
+        }
+        candidate.gain = candidateGain(
+          literals,
+          candidate,
+          documents,
+          phraseIndex
+        );
+      }
+      if (candidate.gain > bestGain) {
+        next = candidate;
+        bestGain = candidate.gain;
+      }
     }
-    markCovered(covered, next.occurrences, next.candidate.termIds.length);
+    if (!next || bestGain < parameters.minPhraseGainBytes) break;
+    remaining.delete(next);
+    const { termIds, termOrdinals } = next;
+    // Only retain the winning posting list between rounds.
+    const documents = availableDocuments(
+      next,
+      covered,
+      parameters.minPhraseFrequency
+    );
+    selected.push({ termIds, termOrdinals, documents });
+    markCovered(covered, documents, termIds.length);
+    for (const termId of new Set(termIds)) {
+      const refs = references.get(termId) ?? [];
+      refs.push({ phraseIndex, offsets: termOffsets(termIds, termId) });
+      references.set(termId, refs);
+      literals.set(termId, removePositions(literals.get(termId)!, covered));
+      for (const affected of byTerm.get(termId)!) {
+        if (refs.length >= parameters.maxPhraseFanoutPerTerm)
+          remaining.delete(affected);
+        else affected.gain = undefined;
+      }
+    }
   }
 
   if (selected.length === 0) return empty();
@@ -598,7 +572,7 @@ export function factorLexicalPhrases(
     literals: streams.map((stream) => ({
       termId: stream.termId,
       term: stream.term,
-      documents: literals.get(stream.termId) ?? [],
+      documents: literals.get(stream.termId)!,
     })),
     phrases: selected,
     references,
