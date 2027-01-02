@@ -10,6 +10,10 @@ import {
   type Digest,
 } from '../knowledge_image_v5.js';
 import {
+  ED25519_UNSUPPORTED,
+  isUnsupportedAlgorithm,
+} from '../utils/ed25519_support.js';
+import {
   ATTESTATION_DOMAIN,
   ATTESTATION_FORMAT,
   SIGNATURE_DOMAIN,
@@ -597,13 +601,19 @@ async function verifyEd25519(
       false,
       ['verify']
     );
-    return subtle.verify(
+    return await subtle.verify(
       { name: 'Ed25519' },
       key,
       signature.slice().buffer as ArrayBuffer,
       message.slice().buffer as ArrayBuffer
     );
-  } catch {
+  } catch (error) {
+    if (isUnsupportedAlgorithm(error))
+      throw new CompositionError(
+        'ATTESTATION_INVALID',
+        `${ED25519_UNSUPPORTED} Pass verifySignature.`,
+        'signature'
+      );
     return false;
   }
 }
