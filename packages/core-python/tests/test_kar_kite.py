@@ -235,6 +235,30 @@ def test_kite_rejects_unsigned_and_invalid_completeness_declarations() -> None:
         derive_kite_world(json.dumps(duplicate_decl))
 
 
+def test_kite_absence_needs_every_completeness_rule_signed() -> None:
+    world = _base_kite_world()
+    signed_rule = world["rules"]["completeness"][0]
+    unmet = next(
+        item for item in world["obligations"] if item["id"] == signed_rule["obligationId"]
+    )
+    assert unmet["id"] in world["rules"]["require"]
+    unmet.update({"met": False, "hitIds": [], "sources": []})
+    derived = derive_kite_world(json.dumps(world))
+    assert (derived.verdict, derived.base_world) == ("REFUTED_IN_SCOPE", "REFUTED")
+
+    # A second collection could still hold the evidence, so the search stays open.
+    second = {"id": "second-register", "collection": "archive", "obligationId": unmet["id"]}
+    world["rules"]["completeness"].append(second)
+    derived = derive_kite_world(json.dumps(world))
+    assert (derived.verdict, derived.base_world) == ("UNDERDETERMINED", "UNDERDETERMINED")
+
+    world["completeness"]["declarations"].append(
+        {"id": second["id"], "collection": second["collection"], "signed": True}
+    )
+    derived = derive_kite_world(json.dumps(world))
+    assert (derived.verdict, derived.base_world) == ("REFUTED_IN_SCOPE", "REFUTED")
+
+
 def test_kite_rejects_invalid_changes_and_nested_formats() -> None:
     base = _base_kite_world()
     obligation_id = base["obligations"][0]["id"]
