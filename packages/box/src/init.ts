@@ -7,7 +7,12 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { defaultBoxConfig, expandPath, type BoxConfig } from './config.js';
+import {
+  checkedSessionId,
+  defaultBoxConfig,
+  expandPath,
+  type BoxConfig,
+} from './config.js';
 import { isDeniedInitPath } from './deny.js';
 import { BoxError } from './errors.js';
 
@@ -78,6 +83,10 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
       `No config to merge at ${request.configPath}.`
     );
   }
+  const sessionId =
+    existing && Object.hasOwn(existing, 'sessionId')
+      ? checkedSessionId(existing.sessionId, 'sessionId')
+      : undefined;
   const base = defaultBoxConfig(request.env ?? process.env, request.home);
   const scanRoots = [
     ...new Set([
@@ -166,6 +175,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     ...(stringField(stored, 'agentId', '')
       ? { agentId: stringField(stored, 'agentId', '') }
       : {}),
+    ...(sessionId ? { sessionId } : {}),
     ...(stored.autoRebuild === true ? { autoRebuild: true as const } : {}),
     reports,
   };
