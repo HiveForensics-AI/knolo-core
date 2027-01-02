@@ -13,8 +13,9 @@ Failsafe events come only from vehicle_status.failsafe. failsafe_defer_state
 is a deferral enum, and failsafe_and_user_took_over is a separate takeover
 flag. Link events come from connection-loss booleans: gcs_connection_lost, or
 data_link_lost when that older name is the one present, plus
-high_latency_data_link_lost and rc_signal_lost. telemetry_status heartbeat
-fields are not link state.
+high_latency_data_link_lost and rc_signal_lost. PX4 1.14 moved the last one to
+failsafe_flags.manual_control_signal_lost, which is read when vehicle_status
+does not have it. telemetry_status heartbeat fields are not link state.
 """
 
 from __future__ import annotations
@@ -58,6 +59,9 @@ LINK_LOSS_FIELDS = (
     "high_latency_data_link_lost",
     "rc_signal_lost",
 )
+
+# failsafe_flags field that replaced vehicle_status.rc_signal_lost in PX4 1.14.
+MANUAL_CONTROL_LOSS_FIELD = "manual_control_signal_lost"
 
 
 def main() -> int:
@@ -121,6 +125,12 @@ def collect(ulog) -> list[dict]:
                 ))
         for field in link_loss_fields(names):
             events.extend(flag_edges(dataset, field, "link-loss", "link-restored", {}))
+    if not any("rc_signal_lost" in field_names(item) for item in datasets(ulog, "vehicle_status")):
+        for dataset in datasets(ulog, "failsafe_flags"):
+            if MANUAL_CONTROL_LOSS_FIELD in field_names(dataset):
+                events.extend(flag_edges(
+                    dataset, MANUAL_CONTROL_LOSS_FIELD, "link-loss", "link-restored", {}
+                ))
     for dataset in datasets(ulog, "battery_status"):
         events.extend(battery_changes(dataset))
     return events

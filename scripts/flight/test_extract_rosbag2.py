@@ -16,10 +16,11 @@ ROOT = Path(__file__).resolve().parents[2]
 STATUS = "px4_msgs/msg/VehicleStatus"
 BATTERY = "px4_msgs/msg/BatteryStatus"
 MAVROS = "mavros_msgs/msg/State"
+FLAGS = "px4_msgs/msg/FailsafeFlags"
 
 
-def record(msgtype, timestamp_ns, **fields):
-    return {"msgtype": msgtype, "timestamp_ns": timestamp_ns, "fields": fields}
+def record(msgtype, timestamp_ns, topic="/fmu/out/status", **fields):
+    return {"msgtype": msgtype, "topic": topic, "timestamp_ns": timestamp_ns, "fields": fields}
 
 
 def pairs(events):
@@ -57,8 +58,9 @@ class RosbagTests(unittest.TestCase):
             Conn("my_robot/msg/Custom"),
             Conn(BATTERY),
             Conn(MAVROS),
+            Conn(FLAGS),
         ])
-        self.assertEqual([item.msgtype for item in chosen], [STATUS, BATTERY, MAVROS])
+        self.assertEqual([item.msgtype for item in chosen], [STATUS, BATTERY, MAVROS, FLAGS])
 
     def test_imu_and_empty_bag_emit_nothing(self):
         self.assertEqual(extract_rosbag2.collect([]), [])
@@ -178,6 +180,59 @@ class RosbagTests(unittest.TestCase):
         ])
         self.assertNotIn("failsafe-assert", [event["kind"] for event in events])
         self.assertEqual(events[1]["text"], "NAV_STATE OFFBOARD at 15000 us.")
+
+    def test_two_vehicles_in_one_bag_do_not_change_each_other(self):
+        # px4_1 is armed in mission mode and px4_2 is disarmed for the whole bag.
+        rows = []
+        for step in range(1, 5):
+            rows.append(record(STATUS, step * 2_000_000, "/px4_1/fmu/out/vehicle_status",
+                               arming_state=2, nav_state=3, failsafe=0))
+            rows.append(record(STATUS, step * 2_000_000 + 1_000_000, "/px4_2/fmu/out/vehicle_status",
+                               arming_state=1, nav_state=0, failsafe=1))
+        self.assertEqual(sorted(pairs(extract_rosbag2.collect(rows)), key=lambda item: item[:2]), [
+            ("arming", 2000, {"state": "armed"}),
+            ("arming", 3000, {"state": "standby"}),
+            ("failsafe-assert", 3000, {"name": "failsafe"}),
+            ("nav-mode", 2000, {"mode": "auto-mission"}),
+            ("nav-mode", 3000, {"mode": "manual"}),
+        ])
+
+    def test_a_full_battery_does_not_hide_or_repeat_a_low_one(self):
+        rows = []
+        for step in range(1, 5):
+            rows.append(record(BATTERY, step * 2_000_000, "/fmu/out/battery_status", remaining=0.1))
+            rows.append(record(BATTERY, step * 2_000_000 + 1_000_000, "/fmu/out/battery_status1", remaining=0.9))
+        self.assertEqual(pairs(extract_rosbag2.collect(rows)), [
+            ("battery-threshold", 2000, {"level": "low"}),
+        ])
+
+    def test_two_mavros_vehicles_are_read_apart(self):
+        rows = []
+        for step in range(1, 4):
+            rows.append(record(MAVROS, step * 2_000_000, "/uav1/mavros/state",
+                               armed=True, connected=True, mode="OFFBOARD"))
+            rows.append(record(MAVROS, step * 2_000_000 + 1_000_000, "/uav2/mavros/state",
+                               armed=False, connected=False, mode="MANUAL"))
+        self.assertEqual(sorted(pairs(extract_rosbag2.collect(rows)), key=lambda item: item[:2]), [
+            ("arming", 2000, {"state": "armed"}),
+            ("arming", 3000, {"state": "disarmed"}),
+            ("link-loss", 3000, {}),
+            ("nav-mode", 2000, {"mode": "OFFBOARD"}),
+            ("nav-mode", 3000, {"mode": "MANUAL"}),
+        ])
+
+    def test_manual_control_loss_uses_the_ulog_rule(self):
+        flags = [
+            record(FLAGS, 10_000_000, manual_control_signal_lost=False, gcs_connection_lost=True),
+            record(FLAGS, 20_000_000, manual_control_signal_lost=True, gcs_connection_lost=True),
+            record(FLAGS, 40_000_000, manual_control_signal_lost=False, gcs_connection_lost=False),
+        ]
+        self.assertEqual(pairs(extract_rosbag2.collect(flags)), [
+            ("link-loss", 20000, {}),
+            ("link-restored", 40000, {}),
+        ])
+        older = [record(STATUS, 15_000_000, rc_signal_lost=0), record(STATUS, 21_000_000, rc_signal_lost=1)]
+        self.assertEqual(pairs(extract_rosbag2.collect(flags + older)), [("link-loss", 21000, {})])
 
     def test_schema_accepts_a_rosbag2_document(self):
         import jsonschema
