@@ -74,25 +74,43 @@ A composition record cites images, packs, KAR sidecars, Domain Packs, bounded
 excerpts, and nested records. It does not change `stateRoot` or `KARRoot`, and
 the root `@knolo/core` entry does not load it. Attestation checks recompute
 `compositionRoot`. A nested record uses its own host image. Excerpt checks use
-the excerpt bytes. `@knolo/cli` depends on this package at `^6.2.0`.
+the excerpt bytes. `@knolo/cli` depends on this package at `^6.2.3`.
 
 Knolo Cortex is a separate entry, `@knolo/core/cortex`. It runs a bounded evidence loop and returns a trace. The host injects any model. `verifyCortexAnswer` checks the trace against the image. It does not mean the answer is true. This is not the memory overlay below. That overlay remains `createCortex` on the root export.
 
+Pack documents you already have. Migration from a V4 pack is a separate
+path: [Migrate a V4 pack to V5](../../docs/guides/v4-to-v5-migration.md).
+The first-run guide is
+[First 5 minutes](../../docs/guides/first-five-minutes.md). A receipt
+confirms that the bytes and the plan match. It is not a truth verdict.
+
 ```ts
 import {
-  migrateV4ToV5,
-  mountKnowledgeImageV5,
+  createKnowledgeImageV5,
+  queryKnowledgeImageV5,
   verifyKnowledgeImageV5,
+  verifyKnowledgeQueryResultV5,
 } from '@knolo/core';
 
-const { image, receipt } = await migrateV4ToV5(v4Bytes);
-const verification = verifyKnowledgeImageV5(image);
-const mounted = mountKnowledgeImageV5(image);
-console.log(
-  verification.stateRoot,
-  receipt.objectMappings.length,
-  mounted.objects.length
+const image = createKnowledgeImageV5({
+  actor: 'local',
+  objects: [
+    {
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(
+        'Annual enterprise refunds are available within 30 days.'
+      ),
+      meta: { source: 'refunds.md' },
+    },
+  ],
+});
+const verification = verifyKnowledgeImageV5(image.bytes);
+const result = queryKnowledgeImageV5(
+  image.bytes,
+  'FROM chunk SEARCH "refunds" LIMIT 5'
 );
+verifyKnowledgeQueryResultV5(image.bytes, result);
+console.log(verification.stateRoot, result.hits.length, result.resultRoot);
 ```
 
 `checkKnowledgePublishV5(image, { license })` accepts grouped SPDX expressions

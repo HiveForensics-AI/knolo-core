@@ -48,6 +48,15 @@ function imageWith(text) {
   });
 }
 
+// In this repository eval finds the sibling folder. An installed CLI only has
+// what its package.json declares.
+test('the package that eval loads is a declared dependency', async () => {
+  const manifest = JSON.parse(
+    await readFile(new URL('../package.json', import.meta.url), 'utf8')
+  );
+  assert.ok(manifest.dependencies['@knolo/tools']);
+});
+
 test('eval scoring covers correct, wrong, abstention, ungraded, and missing', () => {
   const question = {
     id: 'q1',
