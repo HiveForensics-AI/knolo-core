@@ -28,7 +28,9 @@ stays on this machine.
 
 The newcomer README is [examples/compose-packs/README.md](../../examples/compose-packs/README.md).
 The offline smoke is `node --test examples/compose-packs/smoke.mjs`.
-It does not call the public registry.
+It does not call the public registry. On Windows, Node reads `USERPROFILE`
+instead of `HOME`, so each step sets both. Give `KNOLO_COMPOSE_WORK` forward
+slashes there, such as `C:/work`, because the path is written into JSON.
 
 ## Build the upstream pack
 
@@ -38,6 +40,7 @@ inspect` prints that image's `stateRoot`.
 ```bash
 # Step: upstream
 export HOME="$KNOLO_COMPOSE_WORK/upstream-home"
+export USERPROFILE="$HOME"
 export GROK_HOME="$HOME/grok"
 mkdir -p "$HOME/skills/refund-policy" "$HOME/grok"
 cp examples/compose-packs/packs/refund-policy/SKILL.md \
@@ -80,6 +83,7 @@ The derived pack is a separate image. Its skill text differs, so its
 ```bash
 # Step: derived
 export HOME="$KNOLO_COMPOSE_WORK/derived-home"
+export USERPROFILE="$HOME"
 export GROK_HOME="$HOME/grok"
 mkdir -p "$HOME/skills/combined-review" "$HOME/grok"
 cat > "$HOME/skills/combined-review/SKILL.md" <<'EOF'
