@@ -1483,7 +1483,9 @@ where
 }
 
 fn authorize_policy_hit(hit: &KnowledgeQueryHitV1, policy: &KnowledgePolicyV1, principal: &str, action: &str) -> bool {
-    let matches = policy.rules.iter().filter(|rule| rule.action == action && rule.principal.as_deref().is_none_or(|value| value == principal) && rule.kind.as_deref().is_none_or(|value| value.to_lowercase() == hit.kind)).collect::<Vec<_>>();
+    // The policy root folds the case of a rule kind, so fold the stored kind too.
+    let kind = hit.kind.to_lowercase();
+    let matches = policy.rules.iter().filter(|rule| rule.action == action && rule.principal.as_deref().is_none_or(|value| value == principal) && rule.kind.as_deref().is_none_or(|value| value.to_lowercase() == kind)).collect::<Vec<_>>();
     if matches.iter().any(|rule| rule.effect == "deny") { return false; }
     if matches.iter().any(|rule| rule.effect == "allow") { return true; }
     policy.default == "allow"
@@ -1588,7 +1590,8 @@ fn query_plan_value(plan: &KnowledgeQueryPlanV1) -> CborValue {
 }
 
 fn query_matches_object(object: &KnowledgeObjectV1, plan: &KnowledgeQueryPlanV1) -> bool {
-    if plan.kind.as_deref().is_some_and(|kind| kind != object.kind) { return false; }
+    // The parser lowercases a kind, so the stored kind cannot be compared as is.
+    if plan.kind.as_deref().is_some_and(|kind| kind != object.kind && kind.to_lowercase() != object.kind.to_lowercase()) { return false; }
     for filter in &plan.filters {
         let actual = if filter.field == "id" { Some(CborValue::Text(object.id.clone())) } else if filter.field == "kind" { Some(CborValue::Text(object.kind.clone())) } else { object.meta_map_value(&filter.field[5..]).cloned() };
         if !query_scalars_equal(actual.as_ref(), Some(&filter.value)) { return false; }
