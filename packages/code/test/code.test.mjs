@@ -271,7 +271,10 @@ test('unfinished Python export lists preserve later functions', async () => {
   const lines = ['__all__ = [', '    "lost",', 'def saved():', '    pass'];
   await writeFile(path.join(dir, 'partial.py'), lines.join('\n'));
   const chunks = await code.scanWorkspace(dir);
-  assert.equal(chunks.some((chunk) => chunk.kind === 'export'), false);
+  assert.equal(
+    chunks.some((chunk) => chunk.kind === 'export'),
+    false
+  );
   assert.equal(chunks.find((chunk) => chunk.name === 'saved').start, 3);
 });
 
@@ -398,6 +401,156 @@ test('python line ranges end at the last line of the block', async () => {
     'main L16-L17',
     'put L12-L13',
   ]);
+});
+
+test('python multi-line def and class headers keep full signatures and bodies', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, 'multiline.py'),
+    [
+      'class Service(',
+      '    BaseService,',
+      '    AuditedMixin,',
+      '):',
+      '    async def fetch_quote(',
+      '        self,',
+      '        symbol: str = "a:b)c",',
+      '        timeout: float = 5.0,',
+      '    ) -> dict[str, str]:',
+      '        marker = "method-body-marker"',
+      '        return {"symbol": symbol, "m": marker}',
+      '',
+      'def helper(',
+      '    items: list[str],',
+      ') -> int:',
+      '    return len(items)  # helper-body-marker',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const service = chunks.find(
+    (chunk) => chunk.kind === 'class' && chunk.name === 'Service'
+  );
+  const fetchQuote = chunks.find(
+    (chunk) => chunk.kind === 'method' && chunk.name === 'fetch_quote'
+  );
+  const helper = chunks.find(
+    (chunk) => chunk.kind === 'function' && chunk.name === 'helper'
+  );
+  const structure = chunks.find((chunk) => chunk.kind === 'structure');
+  assert.ok(service);
+  assert.ok(fetchQuote);
+  assert.ok(helper);
+  assert.ok(structure);
+
+  assert.equal(service.text.includes('method-body-marker'), true);
+  assert.equal(fetchQuote.text.includes('method-body-marker'), true);
+  assert.equal(fetchQuote.text.includes('return {"symbol": symbol'), true);
+  assert.equal(helper.text.includes('helper-body-marker'), true);
+
+  // Structure chunk includes full multi-line signatures while omitting bodies.
+  assert.equal(structure.text.includes('AuditedMixin,'), true);
+  assert.equal(structure.text.includes(') -> dict[str, str]:'), true);
+  assert.equal(structure.text.includes(') -> int:'), true);
+  assert.equal(structure.text.includes('method-body-marker'), false);
+  assert.equal(structure.text.includes('helper-body-marker'), false);
+});
+
+async function scanPythonLines(lines) {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'sample.py'), lines.join('\n'));
+  const chunks = await code.scanWorkspace(dir);
+  return chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .sort((left, right) => left.start - right.start)
+    .map(({ kind, name, start, end }) => [kind, name, start, end]);
+}
+
+test('python text in a docstring is not read as code', async () => {
+  const found = await scanPythonLines([
+    'def first():',
+    '    """Return a',
+    '    class that decides what to do',
+    '',
+    'def not_code():',
+    'text at the left margin',
+    '    """',
+    '    return 1',
+    '',
+    'def second():',
+    '    return {"a": 2}',
+    '',
+  ]);
+  assert.deepEqual(found, [
+    ['function', 'first', 1, 8],
+    ['function', 'second', 10, 11],
+  ]);
+});
+
+test('python blocks continue past comments, brackets and strings at the margin', async () => {
+  const found = await scanPythonLines([
+    'class Report:',
+    '# a comment at the margin',
+    '    def query(self):',
+    '        rows = run("""',
+    'SELECT 1',
+    '""", [',
+    '1,',
+    '])',
+    '# another one',
+    '        return rows',
+    '',
+    '# about the next function',
+    'def after(): return (',
+    '1)',
+    '',
+  ]);
+  assert.deepEqual(found, [
+    ['class', 'Report', 1, 10],
+    ['method', 'query', 3, 10],
+    ['function', 'after', 13, 14],
+  ]);
+});
+
+test('python definitions start at the first line of a multi-line decorator', async () => {
+  const found = await scanPythonLines([
+    '@route(',
+    '    "/quotes",',
+    ')',
+    '# why it is cached',
+    '@cached',
+    'def quotes():',
+    '    return []',
+    '',
+  ]);
+  assert.deepEqual(found, [['function', 'quotes', 1, 7]]);
+});
+
+test('python definitions after an unclosed bracket or string are still found', async () => {
+  for (const broken of ['value = call(', 'value = """half finished']) {
+    const found = await scanPythonLines([
+      'def before():',
+      '    return 1',
+      '',
+      broken,
+      '',
+      'def after(',
+      '    item,',
+      '):',
+      '    return item',
+      '',
+    ]);
+    assert.deepEqual(
+      found,
+      [
+        ['function', 'before', 1, 2],
+        ['function', 'after', 6, 9],
+      ],
+      broken
+    );
+  }
 });
 
 test('structure signatures omit class and arrow bodies', async () => {
