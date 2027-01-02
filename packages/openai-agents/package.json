@@ -42,7 +42,7 @@
     "zod": "^4.2.0"
   },
   "peerDependencies": {
-    "@openai/agents": "^0.21.0"
+    "@openai/agents": ">=0.21.0 <1.0.0"
   },
   "devDependencies": {
     "@openai/agents": "0.21.0",
