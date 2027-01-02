@@ -92,6 +92,7 @@ starts it with `MCPStdioTool` and runs one search and one verify.
 same server. The
 [Pydantic AI example](../../docs/integrations/pydantic-ai.md), the
 [Langflow example](../../docs/integrations/langflow.md), the
+[Flowise example](../../docs/integrations/flowise.md), the
 [Dify example](../../docs/integrations/dify.md), and the
 [CrewAI example](../../docs/integrations/crewai.md) use the same
 server. The
