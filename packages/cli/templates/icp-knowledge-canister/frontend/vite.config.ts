@@ -20,25 +20,60 @@ function readCanisterIds(exampleRoot: string): CanisterIdsFile | undefined {
   return JSON.parse(raw) as CanisterIdsFile;
 }
 
-function trimValue(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
+function safeIsArray(value: unknown): boolean {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function safeOwnString(record: Record<string, string | undefined>, key: string): string | undefined {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) {
+      return undefined;
+    }
+    return trimValue(record[key]);
+  } catch {
+    return undefined;
+  }
+}
+
+function trimValue(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
   return trimmed ? trimmed : undefined;
 }
 
-function pickNetwork(env: Record<string, string>): string {
-  return trimValue(env.VITE_DFX_NETWORK) ?? trimValue(env.DFX_NETWORK) ?? 'local';
+export function pickNetwork(env: Record<string, string | undefined>): string | undefined {
+  return trimValue(env.VITE_DFX_NETWORK) ?? trimValue(env.DFX_NETWORK);
 }
 
-function pickCanisterId(
-  env: Record<string, string>,
+export function pickCanisterId(
+  env: Record<string, string | undefined>,
   canisterIds: CanisterIdsFile | undefined,
-  network: string
+  network: string | undefined
 ): string | undefined {
-  return (
-    trimValue(env.VITE_KNOLO_CANISTER_ID) ??
-    trimValue(canisterIds?.knolo_knowledge?.[network]) ??
-    trimValue(canisterIds?.knolo_knowledge?.local)
-  );
+  const explicit = trimValue(env.VITE_KNOLO_CANISTER_ID);
+  if (explicit) {
+    return explicit;
+  }
+  const knowledge = canisterIds?.knolo_knowledge;
+  if (!knowledge || typeof knowledge !== 'object' || safeIsArray(knowledge)) {
+    return undefined;
+  }
+  if (network) {
+    const matched = safeOwnString(knowledge, network);
+    if (matched) {
+      return matched;
+    }
+  }
+  if (!network || network.toLowerCase() === 'local') {
+    return safeOwnString(knowledge, 'local');
+  }
+  return undefined;
 }
 
 export default defineConfig(({ mode }) => {
@@ -51,7 +86,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     define: {
       __KNOLO_CANISTER_ID__: canisterId ? JSON.stringify(canisterId) : 'undefined',
-      __KNOLO_DFX_NETWORK__: JSON.stringify(network),
+      __KNOLO_DFX_NETWORK__: network ? JSON.stringify(network) : 'undefined',
     },
     server: {
       fs: {
