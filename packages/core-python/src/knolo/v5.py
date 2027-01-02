@@ -5,7 +5,9 @@ import math
 import os
 import struct
 from collections import Counter
+from copy import deepcopy
 from functools import cmp_to_key
+from heapq import nsmallest
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +61,80 @@ def verify_knowledge_image_v5(
     )
 
 
+def _validate_lexical_options(top_k: int, min_score: float, caller: str) -> None:
+    if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
+        raise ValueError(f"{caller}(...): top_k must be a positive integer")
+    if (
+        isinstance(min_score, bool)
+        or not isinstance(min_score, (int, float))
+        or not math.isfinite(float(min_score))
+        or min_score < 0
+    ):
+        raise ValueError(f"{caller}(...): min_score must be finite and >= 0")
+
+
+def _idf(doc_count: int, df: int) -> float:
+    return math.log(1.0 + (doc_count - df + 0.5) / (df + 0.5))
+
+
+def _term_score(idf: float, term_frequency: int, length: int, average_length: float) -> float:
+    k1 = 1.5
+    b = 0.75
+    return idf * (term_frequency * (k1 + 1.0)) / (
+        term_frequency + k1 * (1.0 - b + b * (length / average_length))
+    )
+
+
+class LexicalIndexV5:
+    """A reusable, in-memory plain-text index over one mounted V5 snapshot."""
+
+    def __init__(self, image: KnowledgeImageV5, *, kind: str | None = None) -> None:
+        self._documents: list[tuple[KnowledgeObjectV5, int]] = []
+        self._postings: dict[str, list[tuple[int, int]]] = {}
+        total_length = 0
+        for obj in image.objects:
+            if kind is not None and obj.kind != kind:
+                continue
+            terms = tokenize(obj.bytes.decode("utf-8", errors="replace"))
+            if not terms:
+                continue
+            # Keep the immutable bytes, but isolate mutable object fields and metadata.
+            position = len(self._documents)
+            snapshot = KnowledgeObjectV5(obj.id, obj.kind, obj.bytes, deepcopy(obj.meta))
+            self._documents.append((snapshot, len(terms)))
+            total_length += len(terms)
+            for term, frequency in Counter(terms).items():
+                self._postings.setdefault(term, []).append((position, frequency))
+        self._average_length = total_length / len(self._documents) if self._documents else 1.0
+
+    def search(self, query: str, *, top_k: int = 10, min_score: float = 0.0) -> list[KnowledgeHitV5]:
+        """Rank literal text, including phrases starting with FROM, without running EQL."""
+        _validate_lexical_options(top_k, min_score, "LexicalIndexV5.search")
+        scores: dict[int, float] = {}
+        # Preserve query order and repeated terms for bit-for-bit one-shot scores.
+        for term in tokenize(query):
+            postings = self._postings.get(term)
+            if not postings:
+                continue
+            idf = _idf(len(self._documents), len(postings))
+            for position, frequency in postings:
+                _, length = self._documents[position]
+                score = _term_score(idf, frequency, length, self._average_length)
+                scores[position] = scores.get(position, 0.0) + score
+
+        ranked = (
+            (-score, self._documents[position][0].id.encode("utf-8"), position)
+            for position, score in scores.items()
+            if score >= min_score
+        )
+        hits = []
+        for negative_score, _, position in nsmallest(top_k, ranked):
+            obj, _ = self._documents[position]
+            text = obj.bytes.decode("utf-8", errors="replace")
+            hits.append(KnowledgeHitV5(obj.id, obj.kind, -negative_score, text, deepcopy(obj.meta)))
+        return hits
+
+
 def query_knowledge_image_v5(
     image: KnowledgeImageV5 | str | os.PathLike[str] | bytes | bytearray | memoryview,
     query: str,
@@ -70,10 +146,7 @@ def query_knowledge_image_v5(
     """Run V5 EQL, or the compact lexical helper for a plain text query."""
     if query.lstrip().upper().startswith("FROM "):
         return _query_eql(image, query)
-    if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
-        raise ValueError("query_knowledge_image_v5(...): top_k must be a positive integer")
-    if isinstance(min_score, bool) or not isinstance(min_score, (int, float)) or not math.isfinite(float(min_score)) or min_score < 0:
-        raise ValueError("query_knowledge_image_v5(...): min_score must be finite and >= 0")
+    _validate_lexical_options(top_k, min_score, "query_knowledge_image_v5")
     mounted = image if isinstance(image, KnowledgeImageV5) else mount_knowledge_image_v5(image)
     terms = tokenize(query)
     if not terms:
@@ -104,12 +177,7 @@ def query_knowledge_image_v5(
             if not term_frequency:
                 continue
             df = document_frequency[term]
-            idf = math.log(1.0 + (doc_count - df + 0.5) / (df + 0.5))
-            k1 = 1.5
-            b = 0.75
-            score += idf * (term_frequency * (k1 + 1.0)) / (
-                term_frequency + k1 * (1.0 - b + b * (length / average_length))
-            )
+            score += _term_score(_idf(doc_count, df), term_frequency, length, average_length)
         if score > 0 and score >= float(min_score):
             hits.append(KnowledgeHitV5(obj.id, obj.kind, score, text, dict(obj.meta)))
     hits.sort(key=lambda hit: (-hit.score, hit.object_id.encode("utf-8")))

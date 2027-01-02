@@ -92,6 +92,31 @@ The reader accepts the shared compressed object and event fixtures under
 `conformance/vqf1/` and verifies their logical segment digests and roots. Python
 does not emit VQF bytes; TypeScript remains the canonical encoder.
 
+### Repeated questions about one V5 image
+
+For an interactive search box, build a `LexicalIndexV5` once and reuse it
+as questions arrive. The `image` below is the mounted fixture from above.
+
+```python
+from knolo import LexicalIndexV5
+
+index = LexicalIndexV5(image, kind="metadata")
+print(index.search("hello", top_k=5)[0].text)
+assert index.search("missing") == []
+```
+
+The index tokenizes the selected objects once and stores term frequencies
+in memory. Omit `kind` to include all kinds. Each search scores objects that
+contain a query term, then decodes the text of the winning hits. Scores,
+`min_score` and tie ordering match the one-shot lexical search for the same
+kind. The index always treats the query as plain text, even if it starts
+with `FROM`. Use `query_knowledge_image_v5` for EQL or a one-off query.
+
+Keep the index only while you need it. It retains the indexed object bytes,
+a copy of their metadata and a posting per distinct term per object. Rebuild
+it when you switch images or change the selected objects. Nothing is written
+to disk.
+
 ## Release Readiness
 
 The package publishes from GitHub release events via Trusted Publishing. No secret-based PyPI credentials are required in CI.
