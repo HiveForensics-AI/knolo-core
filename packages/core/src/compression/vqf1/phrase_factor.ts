@@ -96,6 +96,106 @@ export type VqfPhraseProfileOptions = {
   phraseFactoring?: boolean | VqfPhraseFactoringOptions;
 };
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const EXOTIC_NOOP = (): void => {};
+const EXOTIC_WEAK_PROBE: object = {};
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
+  .isError;
+const EXOTIC_BRAND_CALLS: Array<[Function, unknown[]]> = [
+  [Date.prototype.getTime, []],
+  [WeakMap.prototype.has, [EXOTIC_WEAK_PROBE]],
+  [WeakSet.prototype.has, [EXOTIC_WEAK_PROBE]],
+  [Promise.prototype.then, [EXOTIC_NOOP, EXOTIC_NOOP]],
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  ...(typeof BigInt === 'function'
+    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof WeakRef === 'function'
+    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? ([
+        [FinalizationRegistry.prototype.unregister, [EXOTIC_WEAK_PROBE]],
+      ] as Array<[Function, unknown[]]>)
+    : []),
+];
+const EXOTIC_BRAND_GETTERS: Array<(() => unknown) | undefined> = [
+  Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get,
+  Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get,
+  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get,
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined,
+  Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get,
+];
+const EXOTIC_TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+
+function hasIntrinsicExoticBrand(value: object): boolean {
+  try {
+    if (ArrayBuffer.isView(value)) return true;
+    if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+    if (HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  for (const [fn, args] of EXOTIC_BRAND_CALLS) {
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  for (const getter of EXOTIC_BRAND_GETTERS) {
+    if (!getter) continue;
+    try {
+      REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      /* not this built-in slot */
+    }
+  }
+  if (EXOTIC_TYPED_ARRAY_TAG) {
+    try {
+      if (REFLECT_APPLY(EXOTIC_TYPED_ARRAY_TAG, value, []) !== undefined) {
+        return true;
+      }
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasIntrinsicExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return HAS_OWN.call(record, key) ? record[key] : undefined;
+}
+
 function requirePositiveInt(
   name: string,
   value: number,
@@ -107,44 +207,71 @@ function requirePositiveInt(
   return value;
 }
 
-export function resolveVqfPhraseOptions(
-  options: VqfPhraseProfileOptions = {}
-): {
+export function resolveVqfPhraseOptions(options?: VqfPhraseProfileOptions): {
   enabled: boolean;
   profile: VqfCompressionProfile;
   parameters: VqfResolvedPhraseParameters;
 } {
-  const profile = options.profile ?? 'fast';
-  const defaults = VQF_PHRASE_PROFILE_DEFAULTS[profile];
-  if (!defaults) throw new RangeError('Unsupported VQF compression profile.');
-  const override =
-    typeof options.phraseFactoring === 'object' && options.phraseFactoring
-      ? options.phraseFactoring
-      : {};
+  if (options !== undefined && !isPlainRecord(options)) {
+    throw new TypeError('Invalid VQF phrase options.');
+  }
+  const rawProfile =
+    options !== undefined ? ownField(options, 'profile') : undefined;
+  const profile = rawProfile === undefined ? 'fast' : rawProfile;
+  if (
+    typeof profile !== 'string' ||
+    !HAS_OWN.call(VQF_PHRASE_PROFILE_DEFAULTS, profile)
+  ) {
+    throw new RangeError('Unsupported VQF compression profile.');
+  }
+  const defaults =
+    VQF_PHRASE_PROFILE_DEFAULTS[profile as VqfCompressionProfile];
+  const rawFactoring =
+    options !== undefined ? ownField(options, 'phraseFactoring') : undefined;
+  let enabled: boolean;
+  let override: Record<string, unknown> | undefined;
+  if (rawFactoring === undefined) {
+    enabled = defaults.phraseFactoring;
+  } else if (typeof rawFactoring === 'boolean') {
+    enabled = rawFactoring;
+  } else if (isPlainRecord(rawFactoring)) {
+    enabled = true;
+    override = rawFactoring;
+  } else {
+    throw new TypeError('Invalid VQF phraseFactoring option.');
+  }
+  const overrideParam = (
+    key: keyof VqfPhraseFactoringOptions,
+    fallback: number
+  ): number => {
+    if (!override) return fallback;
+    const value = ownField(override, key);
+    return value === undefined ? fallback : (value as number);
+  };
   const parameters: VqfResolvedPhraseParameters = {
     minPhraseLength: requirePositiveInt(
       'minPhraseLength',
-      override.minPhraseLength ?? defaults.minPhraseLength,
+      overrideParam('minPhraseLength', defaults.minPhraseLength),
       64
     ),
     maxPhraseLength: requirePositiveInt(
       'maxPhraseLength',
-      override.maxPhraseLength ?? defaults.maxPhraseLength,
+      overrideParam('maxPhraseLength', defaults.maxPhraseLength),
       64
     ),
     minPhraseFrequency: requirePositiveInt(
       'minPhraseFrequency',
-      override.minPhraseFrequency ?? defaults.minPhraseFrequency,
+      overrideParam('minPhraseFrequency', defaults.minPhraseFrequency),
       16_000_000
     ),
     maxPhraseFanoutPerTerm: requirePositiveInt(
       'maxPhraseFanoutPerTerm',
-      override.maxPhraseFanoutPerTerm ?? defaults.maxPhraseFanoutPerTerm,
+      overrideParam('maxPhraseFanoutPerTerm', defaults.maxPhraseFanoutPerTerm),
       64
     ),
     minPhraseGainBytes: requirePositiveInt(
       'minPhraseGainBytes',
-      override.minPhraseGainBytes ?? defaults.minPhraseGainBytes,
+      overrideParam('minPhraseGainBytes', defaults.minPhraseGainBytes),
       16_000_000
     ),
     exactGain: false,
@@ -152,14 +279,11 @@ export function resolveVqfPhraseOptions(
   if (parameters.minPhraseLength > parameters.maxPhraseLength) {
     throw new RangeError('VQF phrase min length exceeds max length.');
   }
-  const enabled =
-    options.phraseFactoring === false
-      ? false
-      : options.phraseFactoring === true ||
-          typeof options.phraseFactoring === 'object'
-        ? true
-        : defaults.phraseFactoring;
-  return { enabled, profile, parameters };
+  return {
+    enabled,
+    profile: profile as VqfCompressionProfile,
+    parameters,
+  };
 }
 
 export function postingListSize(documents: VqfPhraseDocument[]): number {
