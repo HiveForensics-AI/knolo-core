@@ -18,10 +18,70 @@ const readOnly = {
   openWorldHint: false,
 } as const;
 
-function ownOption(record: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? record[key]
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
     : undefined;
+const SENTINEL_OBJ: object = {};
+const NOOP = (): void => {};
+
+function isExoticBrandedObject(value: object): boolean {
+  try {
+    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // Not a Promise instance.
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      Reflect.apply(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      // Not a WeakRef instance.
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // Not a FinalizationRegistry instance.
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (Reflect.apply(OBJECT_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return !isExoticBrandedObject(value);
+  } catch {
+    return false;
+  }
+}
+
+function ownOption(record: Record<string, unknown>, key: string): unknown {
+  try {
+    return Reflect.apply(HAS_OWN, record, [key]) ? record[key] : undefined;
+  } catch {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `Tool registration option ${key} could not be read.`
+    );
+  }
 }
 
 export function registerKnoloTools(
@@ -37,13 +97,30 @@ export function registerKnoloTools(
     beforeRead?: () => Promise<void>;
   }
 ): void {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  let validServer = false;
+  try {
+    validServer = Boolean(
+      server &&
+      typeof server === 'object' &&
+      !Array.isArray(server) &&
+      typeof server.registerTool === 'function'
+    );
+  } catch {
+    validServer = false;
+  }
+  if (!validServer) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      'Tool registration options must be an object.'
+      'Tool registration requires a valid MCP server.'
     );
   }
-  const record = options as Record<string, unknown>;
+  if (!isPlainRecord(options)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Tool registration options must be a plain object.'
+    );
+  }
+  const record = options;
   const service = ownOption(record, 'service') as KnoloOpenClawService;
   const agentId = ownOption(record, 'agentId') as string;
   const sessionId = ownOption(record, 'sessionId') as string | undefined;
@@ -57,7 +134,19 @@ export function registerKnoloTools(
   const beforeRead = ownOption(record, 'beforeRead') as
     (() => Promise<void>) | undefined;
 
-  if (!service || typeof service !== 'object') {
+  let validService = false;
+  try {
+    validService = Boolean(
+      service &&
+      typeof service === 'object' &&
+      !Array.isArray(service) &&
+      typeof service.search === 'function' &&
+      (hasKite !== undefined || typeof service.hasKiteMount === 'function')
+    );
+  } catch {
+    validService = false;
+  }
+  if (!validService) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       'service must be a valid KnoloOpenClawService instance.'
@@ -69,9 +158,16 @@ export function registerKnoloTools(
       'agentId must be a non-empty string.'
     );
   }
+  if (sessionId !== undefined && typeof sessionId !== 'string') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'sessionId must be a string when provided.'
+    );
+  }
   if (
     typeof maxHits !== 'number' ||
     !Number.isSafeInteger(maxHits) ||
+    Object.is(maxHits, -0) ||
     maxHits < 1
   ) {
     throw new KnoloPluginError(
@@ -79,8 +175,20 @@ export function registerKnoloTools(
       'maxHits must be a positive safe integer.'
     );
   }
-  if (!(graphs instanceof Map)) {
+  let isGraphsMap = false;
+  try {
+    isGraphsMap = graphs instanceof Map;
+  } catch {
+    isGraphsMap = false;
+  }
+  if (!isGraphsMap) {
     throw new KnoloPluginError('IMAGE_INVALID', 'graphs must be a Map.');
+  }
+  if (hasKite !== undefined && typeof hasKite !== 'boolean') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'hasKite must be a boolean when provided.'
+    );
   }
   if (refresh !== undefined && typeof refresh !== 'function') {
     throw new KnoloPluginError(
