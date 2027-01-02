@@ -1275,10 +1275,17 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
 function parsePackCommandArgs(args, command) {
   const positional = [];
   const flags = {};
+  // Only explain takes --pack and only migrate takes --to. Accepting them
+  // elsewhere would silently ignore the flag and inspect the default pack.
+  const valueFlags =
+    command === 'explain'
+      ? ['--out', '--pack']
+      : command === 'migrate'
+        ? ['--out', '--to']
+        : [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--out' || arg === '--to' || arg === '--pack')
-      flags[arg.slice(2)] = args[++i];
+    if (valueFlags.includes(arg)) flags[arg.slice(2)] = args[++i];
     else if (arg.startsWith('--'))
       throw createError(`Unknown flag for ${command}: ${arg}`);
     else positional.push(arg);
