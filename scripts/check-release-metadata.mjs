@@ -89,7 +89,10 @@ for (const relativePath of npmPackages) {
               : relativePath === 'packages/cli/package.json' &&
                   name === '@knolo/runlog'
                 ? '^0.1.0'
-                : coreRange;
+                : relativePath === 'packages/cli/package.json' &&
+                    name === '@knolo/tools'
+                  ? '^0.2.5'
+                  : coreRange;
         assert.equal(
           range,
           expected,
