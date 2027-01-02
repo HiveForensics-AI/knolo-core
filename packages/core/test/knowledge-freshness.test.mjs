@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   KNOWLEDGE_FRESHNESS_RECEIPT_VERSION,
+  buildPack,
   canonicalCbor,
   checkKnowledgeFreshnessEntriesV1,
   checkKnowledgeImageFreshnessV5,
   createKnowledgeImageV5,
   digestDomain,
   extractFreshnessMetadataFromText,
+  migrateV4ToV5,
+  mountKnowledgeImageV5,
   parseIsoCalendarDate,
   verifyKnowledgeFreshnessReceiptV1,
 } from '../dist/index.js';
@@ -232,6 +235,63 @@ test('checkKnowledgeImageFreshnessV5 binds pack pin and verifies via image repla
   assert.throws(
     () => verifyKnowledgeFreshnessReceiptV1(receipt, alteredImage.bytes),
     /byte digest mismatch/
+  );
+});
+
+test('a migrated V4 pack is reviewed by its documents, not by its derived claim graph', async () => {
+  const migrate = async (reviewBy) => {
+    const pack = await buildPack([
+      {
+        id: 'refunds.md',
+        text: `---\nowner: billing\nsource: https://example.com/refunds\nreview_by: ${reviewBy}\n---\n\nThe refund window is 30 days.`,
+      },
+    ]);
+    return (await migrateV4ToV5(pack)).image;
+  };
+  const options = { asOf: '2026-12-20', requireReviewBy: true };
+
+  const current = await migrate('2027-05-01');
+  assert.ok(
+    mountKnowledgeImageV5(current).objects.some(({ kind }) => kind === 'claims')
+  );
+  const receipt = checkKnowledgeImageFreshnessV5(current, options);
+  assert.deepEqual(receipt.findings, []);
+  assert.equal(receipt.ok, true);
+  assert.deepEqual(
+    receipt.entries.map(({ kind, status }) => `${kind} ${status}`).sort(),
+    ['chunk fresh', 'source fresh']
+  );
+  assert.equal(verifyKnowledgeFreshnessReceiptV1(receipt, current).ok, true);
+
+  const old = checkKnowledgeImageFreshnessV5(
+    await migrate('2026-05-01'),
+    options
+  );
+  assert.equal(old.ok, false);
+  assert.equal(old.summary.expired, 2);
+});
+
+test('a claims object that states a review or a text is still checked', () => {
+  const graph = { version: 1, nodes: [], edges: [] };
+  const claims = (payload, meta = {}) => ({
+    kind: 'claims',
+    bytes: encoder.encode(JSON.stringify(payload)),
+    meta,
+  });
+  const { bytes } = createKnowledgeImageV5({
+    actor: 'editor',
+    objects: [
+      claims({ ...graph, owner: 'a', source: 'a', review_by: '2026-01-01' }),
+      claims(graph, { owner: 'b', source: 'b', review_by: '2026-01-01' }),
+      claims({ ...graph, text: 'Pro plan $29/mo' }),
+    ],
+  });
+  const receipt = checkKnowledgeImageFreshnessV5(bytes, {
+    asOf: '2026-12-20',
+  });
+  assert.deepEqual(
+    receipt.entries.map(({ owner, status }) => `${owner} ${status}`).sort(),
+    ['a expired', 'b expired', 'null missing-review-by']
   );
 });
 
