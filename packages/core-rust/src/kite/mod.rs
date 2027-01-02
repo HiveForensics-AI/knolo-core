@@ -75,6 +75,13 @@ struct Rules {
     completeness: Vec<CompletenessRule>,
 }
 
+// Core's `KITE_BOUNDS` caps (`packages/core/src/kite/types.ts`). Core rejects a
+// bound outside 1..=cap, so no world it produces can ask replay for more work.
+const MAX_GRAPH_NODES: u64 = 5000;
+const MAX_VARIANTS: u64 = 2048;
+const MAX_COUNTERFACTUAL_CHANGES: u64 = 2;
+const MAX_RETRIEVALS: u64 = 64;
+
 struct Bounds {
     max_graph_nodes: u64,
     max_variants: u64,
@@ -631,10 +638,10 @@ fn parse_world(value: &Json) -> Result<World, String> {
             })
             .collect::<Result<Vec<_>, String>>()?,
         bounds: Bounds {
-            max_graph_nodes: integer(bounds_json, "maxGraphNodes")?,
-            max_variants: integer(bounds_json, "maxVariants")?,
-            max_counterfactual_changes: integer(bounds_json, "maxCounterfactualChanges")?,
-            max_retrievals: integer(bounds_json, "maxRetrievals")?,
+            max_graph_nodes: bound(bounds_json, "maxGraphNodes", MAX_GRAPH_NODES)?,
+            max_variants: bound(bounds_json, "maxVariants", MAX_VARIANTS)?,
+            max_counterfactual_changes: bound(bounds_json, "maxCounterfactualChanges", MAX_COUNTERFACTUAL_CHANGES)?,
+            max_retrievals: bound(bounds_json, "maxRetrievals", MAX_RETRIEVALS)?,
         },
     })
 }
@@ -739,6 +746,13 @@ fn boolean(value: &Json, key: &str) -> Result<bool, String> {
 fn integer(value: &Json, key: &str) -> Result<u64, String> {
     let number = get(value, key)?.as_int().ok_or_else(|| format!("{key} must be an integer"))?;
     u64::try_from(number).map_err(|_| format!("{key} must be unsigned"))
+}
+
+fn bound(value: &Json, key: &str, cap: u64) -> Result<u64, String> {
+    match integer(value, key) {
+        Ok(number) if (1..=cap).contains(&number) => Ok(number),
+        _ => Err(format!("{key} must be an integer from 1 to {cap}")),
+    }
 }
 
 fn optional_text_json(value: &Json) -> Result<Option<String>, String> {
