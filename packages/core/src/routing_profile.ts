@@ -344,7 +344,7 @@ function snapshotToolPolicy(policy?: AgentToolPolicy): {
       };
     }
     const entry = tools[i];
-    if (typeof entry !== 'string') {
+    if (typeof entry !== 'string' || !entry.trim()) {
       return {
         toolPolicy: policy,
         toolPolicySummary: {
@@ -366,20 +366,32 @@ function snapshotToolPolicy(policy?: AgentToolPolicy): {
   if (mode === 'allow') {
     return {
       toolPolicy: { mode: 'allow', tools: [...copiedTools] },
-      toolPolicySummary: {
-        mode: 'mixed',
-        allowed: copiedTools,
-      },
+      toolPolicySummary:
+        copiedTools.length === 0
+          ? {
+              mode: 'deny_all',
+              allowed: copiedTools,
+            }
+          : {
+              mode: 'mixed',
+              allowed: copiedTools,
+            },
     };
   }
 
   if (mode === 'deny') {
     return {
       toolPolicy: { mode: 'deny', tools: [...copiedTools] },
-      toolPolicySummary: {
-        mode: 'mixed',
-        denied: copiedTools,
-      },
+      toolPolicySummary:
+        copiedTools.length === 0
+          ? {
+              mode: 'allow_all',
+              denied: copiedTools,
+            }
+          : {
+              mode: 'mixed',
+              denied: copiedTools,
+            },
     };
   }
 
