@@ -395,6 +395,8 @@ function asCommit(value: CborValue | undefined): KnowledgeCommitV1 {
 function asObjects(value: CborValue | undefined): KnowledgeCapsuleObjectV1[] {
   if (!Array.isArray(value))
     throw new Error('Malformed V5 exchange capsule objects.');
+  if (value.length > MAX_SELECTED)
+    throw new Error('V5 exchange capsule selects at most 64 objects.');
   const out: KnowledgeCapsuleObjectV1[] = [];
   for (let i = 0; i < value.length; i += 1) {
     const record = asRecord(value[i]);
