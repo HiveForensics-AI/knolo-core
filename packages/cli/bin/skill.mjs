@@ -99,7 +99,33 @@ const SKILL_SUBCOMMAND_FLAGS = new Map([
 export async function runSkillCli(argv) {
   const { positionals, flags, seenFlags } = parseArgs(argv);
   const sub = positionals[0] ?? '';
-  if (!sub || sub === 'help' || flags.help) {
+  if (!sub) {
+    if (seenFlags.length > 0) {
+      throw new Error(
+        `Unknown skill option "${seenFlags[0]}" without a skill command.\n${USAGE}`
+      );
+    }
+    console.log(USAGE);
+    return;
+  }
+  if (sub === 'help') {
+    if (positionals.length > 1) {
+      throw new Error(
+        `Unexpected skill argument "${positionals[1]}".\n${USAGE}`
+      );
+    }
+    if (seenFlags.length > 0) {
+      throw new Error(
+        `Unknown skill option "${seenFlags[0]}" for help.\n${USAGE}`
+      );
+    }
+    console.log(USAGE);
+    return;
+  }
+  if (flags.help) {
+    if (!SKILL_SUBCOMMAND_FLAGS.has(sub)) {
+      throw new Error(`Unknown skill command "${sub}".\n${USAGE}`);
+    }
     console.log(USAGE);
     return;
   }
@@ -1526,7 +1552,7 @@ function parseArgs(argv) {
     } else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg === '--category') {
       const value = argv[index + 1];
-      if (value === undefined || value.startsWith('--')) {
+      if (value === undefined || !value.trim() || value.startsWith('--')) {
         throw new Error('Missing value for --category');
       }
       const current = Array.isArray(flags.category) ? flags.category : [];
@@ -1538,13 +1564,18 @@ function parseArgs(argv) {
       if (!SKILL_VALUE_FLAGS.has(key)) {
         throw new Error(`Unknown skill option "${arg}".\n${USAGE}`);
       }
+      if (Object.hasOwn(flags, key)) {
+        throw new Error(`Duplicate skill option "${arg}".\n${USAGE}`);
+      }
       const value = argv[index + 1];
-      if (value === undefined || value.startsWith('--')) {
+      if (value === undefined || !value.trim() || value.startsWith('--')) {
         throw new Error(`Missing value for --${key}`);
       }
       flags[key] = value;
       seenFlags.push(arg);
       index += 1;
+    } else if (arg.startsWith('-') && arg.length > 1) {
+      throw new Error(`Unknown skill option "${arg}".\n${USAGE}`);
     } else positionals.push(arg);
   }
   return { positionals, flags, seenFlags };
