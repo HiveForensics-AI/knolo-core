@@ -543,10 +543,16 @@ function snapshotAgent(raw: Record<string, unknown>): AgentDefinitionV1 {
   }
   return out as unknown as AgentDefinitionV1;
 }
+const MAX_AGENT_STATE_DEPTH = 64;
+
 function cloneStateValue(
   value: CborValue,
-  seen = new Set<object>()
+  seen = new Set<object>(),
+  depth = 0
 ): CborValue {
+  if (depth > MAX_AGENT_STATE_DEPTH) {
+    throw new Error('V5 CBOR nesting exceeds the limit.');
+  }
   if (isRealUint8Array(value)) return copyNonDetachedUint8Array(value);
   if (Array.isArray(value)) {
     if (seen.has(value))
@@ -555,7 +561,7 @@ function cloneStateValue(
     try {
       const out: CborValue[] = [];
       for (let i = 0; i < value.length; i += 1) {
-        out.push(cloneStateValue(value[i], seen));
+        out.push(cloneStateValue(value[i], seen, depth + 1));
       }
       return out;
     } finally {
@@ -570,7 +576,7 @@ function cloneStateValue(
       const out: Record<string, CborValue> = {};
       for (const [key, item] of Object.entries(value)) {
         Object.defineProperty(out, key, {
-          value: cloneStateValue(item, seen),
+          value: cloneStateValue(item, seen, depth + 1),
           enumerable: true,
           writable: true,
           configurable: true,
