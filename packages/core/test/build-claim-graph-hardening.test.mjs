@@ -46,6 +46,57 @@ test('buildClaimGraph snapshots doc fields once to prevent multi-read getter TOC
   assert.ok(graph.edges.some((edge) => edge.p === 'is'));
 });
 
+test('buildClaimGraph reads a definition below a heading and over a wrapped line', () => {
+  const claims = (text) => {
+    const graph = buildClaimGraph([{ id: 'd1', text }]);
+    const labels = new Map(graph.nodes.map((node) => [node.id, node.label]));
+    return graph.edges
+      .filter((edge) => edge.p === 'is')
+      .map((edge) => `${labels.get(edge.from)} -> ${labels.get(edge.to)}`)
+      .sort();
+  };
+  const refund = 'a refund -> a payment back to the customer';
+  for (const eol of ['\n', '\r\n']) {
+    for (const lines of [
+      ['A refund is a payment back to the customer.'],
+      ['# Refunds', '', 'A refund is a payment back to the customer.'],
+      ['# Refunds', 'A refund is a payment back to the customer.'],
+      ['Refunds', '=======', 'A refund is a payment back to the customer.'],
+      ['Read this first:', '', 'A refund is a payment back to the customer.'],
+      [
+        '| Term |',
+        '| --- |',
+        '',
+        'A refund is a payment back to the customer.',
+      ],
+      [
+        '```sh',
+        'npm ci',
+        '```',
+        '',
+        'A refund is a payment back to the customer.',
+      ],
+      ['A refund is a payment back', 'to the customer.'],
+      ['# Refunds', '', 'A refund is a payment', '  back to the', 'customer.'],
+    ]) {
+      assert.deepEqual(
+        claims(lines.join(eol)),
+        [refund],
+        JSON.stringify(lines)
+      );
+    }
+    // A claim does not go on in another block, and lines of code are not joined.
+    for (const lines of [
+      ['A refund is a payment', '', 'back to the customer.'],
+      ['A refund is a payment', '- back to the customer.'],
+      ['A refund is a payment', '# Back to the customer.'],
+      ['```', 'A refund is a payment', 'back to the customer.', '```'],
+    ]) {
+      assert.deepEqual(claims(lines.join(eol)), [], JSON.stringify(lines));
+    }
+  }
+});
+
 test('buildClaimGraph rejects invalid maxEdgesPerDoc instead of dropping edges on NaN', () => {
   const docs = [
     { id: 'd1', text: 'Alpha is deterministic. See [Link](target).' },
