@@ -695,13 +695,18 @@ function compareChunks(left: CodeChunk, right: CodeChunk): number {
 
 function assignUniqueIds(chunks: CodeChunk[]): void {
   const seen = new Map<string, number>();
+  const issued = new Set<string>();
   for (const chunk of chunks) {
     const count = seen.get(chunk.id) ?? 0;
     seen.set(chunk.id, count + 1);
     if (count === 0) continue;
     const suffix = `-${count + 1}`;
     const base = chunk.id.slice(0, Math.max(1, 200 - suffix.length));
-    chunk.id = `${base}${suffix}`;
+    // Different long paths or declarations can have the same shortened
+    // prefix. Preserve unambiguous IDs and fall back to the full one on ties.
+    const compact = `${base}${suffix}`;
+    chunk.id = issued.has(compact) ? `${chunk.id}${suffix}` : compact;
+    issued.add(chunk.id);
   }
 }
 

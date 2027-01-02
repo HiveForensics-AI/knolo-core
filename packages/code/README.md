@@ -18,7 +18,7 @@ In the Plugins UI, add the marketplace `HiveForensics-AI/knolo-core`, install `k
 
 ## What the tools return
 
-Each tool returns compact JSON: chunk text, path, line range, kind, id, `tokenEstimate`, and a receipt.
+Source reads return compact JSON with chunk text, path, line range, kind, id, `tokenEstimate`, and a receipt. Member listings return navigation metadata only.
 
 `code-image-tokens-v1` is `ceil(utf8ByteLength / 4)` of the returned chunk text. It is the comparison unit for the savings number below. It is not a model tokenizer.
 
@@ -53,8 +53,24 @@ Add this to the workspace `.gitignore`:
 npx knolo-code build --root .
 npx knolo-code structure --root . routes.ts
 npx knolo-code query --root . --top-k 5 addRouteHandler
-npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler'
+npx knolo-code expand --root . 'chunk/routes.ts#L10-L52/function/addRouteHandler'
 ```
+
+## Find a chunk ID in a local build
+
+Two classes can both have a method called `run`. To choose by line range, list the declarations from the pinned image. From `packages/code` after building this checkout, try the sample with these commands.
+
+```bash
+node bin/knolo-code.mjs build --root examples/sample
+node bin/knolo-code.mjs structure --root examples/sample --member-offset 0 routes.ts
+node bin/knolo-code.mjs expand --root examples/sample 'chunk/routes.ts#L10-L52/function/addRouteHandler'
+```
+
+In MCP, call `code_image_structure` with `{"pathOrSymbol":"routes.ts","memberOffset":0}` in the sample workspace. Omit `memberOffset` for the usual signature skeleton. The path or symbol resolves the same way in both modes.
+
+Each page lists the file's chunks in source order within 16 KiB. Pass `nextMemberOffset` as the next zero-based offset until it is absent. The empty `text` fields contribute zero to `tokenEstimate`. Copy the chosen `id` verbatim into `code_image_expand` to read the source and receive its block receipt. If `packDigest` changes between requests, start again on the new image.
+
+Older images can contain duplicate IDs for declarations with long, matching path prefixes. If a member page or expansion reports an ambiguous ID, rebuild the image and list the members again.
 
 ## Function-calling sketch
 

@@ -70,6 +70,187 @@ test('sample structure is under 30 percent of the route file', async () => {
   assert.equal(structure.chunks[0].text.includes('return notes'), false);
 });
 
+test('structure member IDs expand from the pin, even for repeated names', async () => {
+  const dir = await mkdirTemp();
+  const file = path.join(dir, 'tasks.py');
+  await writeFile(
+    file,
+    [
+      'class Queue:',
+      '    def run(self):',
+      '        return "first-body"',
+      'class Poller:',
+      '    def run(self):',
+      '        return "second-body"',
+    ].join('\n')
+  );
+  await writeFile(path.join(dir, 'other.py'), 'def run(): pass\n');
+  await code.buildCodeImage(dir);
+  await writeFile(file, 'def changed(): pass\n');
+  const outline = await code.codeImageStructure('tasks.py', dir);
+  assert.equal(outline.chunks[0].kind, 'structure');
+  const page = await code.codeImageStructure('tasks.py', dir, 0);
+  assert.equal(page.ok, true);
+  assert.equal(page.packDigest, outline.packDigest);
+  assert.equal(page.receipt, undefined);
+  assert.equal(page.nextMemberOffset, undefined);
+  assert.deepEqual(
+    page.chunks.map((c) => [c.name, c.start, c.end]),
+    [
+      ['Queue', 1, 3],
+      ['run', 2, 3],
+      ['Poller', 4, 6],
+      ['run', 5, 6],
+    ]
+  );
+  assert.ok(page.chunks.every((c) => c.text === '' && c.path === 'tasks.py'));
+  assert.deepEqual(await code.codeImageStructure('Poller', dir, 0), page);
+  assert.deepEqual(await code.codeImageStructure('tasks.py', dir), outline);
+  const chunkId = page.chunks[3].id;
+  const expanded = await code.codeImageExpand({ root: dir, chunkId });
+  assert.equal(expanded.packDigest, page.packDigest);
+  assert.equal(expanded.receipt.id, chunkId);
+  assert.match(expanded.chunks[0].text, /second-body/);
+  assert.doesNotMatch(expanded.chunks[0].text, /first-body|changed/);
+  await code.buildCodeImage(dir);
+  const changed = await code.codeImageStructure('tasks.py', dir, 0);
+  assert.notEqual(changed.packDigest, page.packDigest);
+  assert.deepEqual(
+    changed.chunks.map((c) => c.name),
+    ['changed']
+  );
+});
+
+test('member pages retain distinct IDs for two accessors on one line', async () => {
+  await checkAccessors('meter.ts');
+});
+
+test('a shortened duplicate ID keeps the full path on listing and expansion', async () => {
+  await checkAccessors('m'.repeat(205) + '.ts');
+});
+
+async function checkAccessors(file) {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, file),
+    'class Meter { get watts() { return 42; } set watts(n: number) { void n; } }'
+  );
+  await code.buildCodeImage(dir);
+  const page = await code.codeImageStructure('Meter', dir, 0);
+  assert.equal(page.chunks.length, 3);
+  assert.ok(page.chunks.every((c) => c.path === file));
+  const ids = page.chunks.filter((c) => c.kind === 'method').map((c) => c.id);
+  assert.equal(new Set(ids).size, 2);
+  const bodies = [];
+  for (const chunkId of ids) {
+    const expanded = await code.codeImageExpand({ root: dir, chunkId });
+    assert.equal(expanded.receipt.id, chunkId);
+    assert.equal(expanded.chunks[0].path, file);
+    bodies.push(expanded.chunks[0].text.slice(0, 9));
+  }
+  assert.deepEqual(bodies.sort(), ['get watts', 'set watts']);
+}
+
+test('long files sharing an ID prefix expand their own accessors', async () => {
+  const dir = await mkdirTemp();
+  const prefix = 'r'.repeat(204);
+  const files = [prefix + 'a.ts', prefix + 'b.ts'];
+  for (const [i, file] of files.entries()) {
+    await writeFile(
+      path.join(dir, file),
+      `class Meter { get watts() { return ${i}; } set watts(n: number) { void ${i}; } }`
+    );
+  }
+  await code.buildCodeImage(dir);
+  const seen = new Set();
+  for (const [i, file] of files.entries()) {
+    const page = await code.codeImageStructure(file, dir, 0);
+    const members = page.chunks.filter((c) => c.kind === 'method');
+    assert.equal(members.length, 2);
+    for (const { id } of members) {
+      assert.ok(!seen.has(id), 'member IDs must identify one block');
+      seen.add(id);
+      const out = await code.codeImageExpand({ root: dir, chunkId: id });
+      assert.equal(out.chunks[0].path, file);
+      assert.ok(out.chunks[0].text.includes(String(i)));
+    }
+  }
+});
+
+test('ambiguous IDs in an older pin require a rebuild, not a guessed block', async () => {
+  const { buildPack, mountPackFromBuffer, packDigest } =
+    await import('@knolo/core');
+  const dir = await mkdirTemp();
+  const file = 'old.ts';
+  await writeFile(
+    path.join(dir, file),
+    'function one() {}\nfunction two() {}\n'
+  );
+  const pin = await code.buildCodeImage(dir);
+  const id = 'chunk/shortened-2';
+  const docs = (await code.scanWorkspace(dir)).map((chunk) => ({
+    id: chunk.path,
+    heading: code.headingFor(
+      chunk.kind === 'structure' ? chunk : { ...chunk, id }
+    ),
+    namespace: chunk.kind,
+    text: chunk.text,
+  }));
+  const bytes = await buildPack(docs, { format: 4, graph: { enabled: false } });
+  pin.fileSha256 = code.sha256(bytes);
+  pin.packDigest = packDigest(
+    mountPackFromBuffer(Uint8Array.from(bytes).buffer)
+  );
+  await writeFile(path.join(dir, '.knolo', code.PACK_NAME), bytes);
+  await writeFile(path.join(dir, '.knolo', code.PIN_NAME), JSON.stringify(pin));
+
+  assert.equal((await code.codeImageStructure(file, dir)).ok, true);
+  const list = await code.codeImageStructure(file, dir, 0);
+  const expand = await code.codeImageExpand({ root: dir, chunkId: id });
+  for (const result of [list, expand]) {
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'CODE_PACK_INVALID');
+    assert.match(result.message, /rebuild/i);
+  }
+});
+
+test('structure pages fit the byte budget and enumerate all members', async () => {
+  const dir = await mkdirTemp();
+  const file = 'résumé-東京.ts';
+  const source = Array.from(
+    { length: 168 },
+    (_, i) => 'export function job' + i + '() { return "not-in-page"; }'
+  );
+  await writeFile(path.join(dir, file), source.join('\n'));
+  const expected = (await code.scanWorkspace(dir))
+    .filter((c) => c.kind !== 'structure')
+    .map((c) => c.id);
+  await code.buildCodeImage(dir);
+  let offset = 0;
+  const ids = [];
+  do {
+    const page = await code.codeImageStructure(file, dir, offset);
+    assert.equal(page.ok, true);
+    assert.ok(
+      Buffer.byteLength(JSON.stringify(page)) <= code.MAX_RESPONSE_BYTES
+    );
+    assert.ok(page.chunks.length > 0);
+    assert.ok(page.chunks.every((c) => c.text === ''));
+    ids.push(...page.chunks.map((c) => c.id));
+    offset = page.nextMemberOffset;
+    if (offset !== undefined) assert.equal(offset, ids.length);
+    assert.ok(ids.length <= expected.length);
+  } while (offset !== undefined);
+  assert.deepEqual(ids, expected);
+  assert.equal(ids.length, 168);
+  for (const bad of [null, '0', -1, -0, 0.5, NaN, Infinity, 169]) {
+    const page = await code.codeImageStructure(file, dir, bad);
+    assert.equal(page.ok, false);
+    assert.equal(page.error, 'CODE_RANGE');
+    assert.equal(page.chunks, undefined);
+  }
+});
+
 test('builds are byte-identical and queries replay', async () => {
   const dir = await tempSample();
   await mkdir(dir, { recursive: true });
@@ -796,6 +977,19 @@ test('mcp lists the code tools and answers one query', async () => {
   assert.equal(body.ok, true);
   assert.equal(body.receipt.version, 'receipt-v1');
   assert.ok(body.chunks.some((chunk) => chunk.name === 'addRouteHandler'));
+  const members = await client.callTool({
+    name: 'code_image_structure',
+    arguments: { root: dir, pathOrSymbol: 'routes.ts', memberOffset: 0 },
+  });
+  const page = JSON.parse(members.content[0].text);
+  const handler = page.chunks.find((c) => c.name === 'addRouteHandler');
+  assert.equal(handler.text, '');
+  assert.equal(handler.id, 'chunk/routes.ts#L10-L52/function/addRouteHandler');
+  const read = await client.callTool({
+    name: 'code_image_expand',
+    arguments: { root: dir, chunkId: handler.id },
+  });
+  assert.equal(JSON.parse(read.content[0].text).receipt.id, handler.id);
   await client.close();
 });
 
@@ -816,6 +1010,34 @@ test('cli build and query print the same receipt version', async () => {
   const body = JSON.parse(queried.stdout);
   assert.equal(body.ok, true);
   assert.equal(body.receipt.version, 'receipt-v1');
+  const list = spawnSync(
+    process.execPath,
+    [cliPath, 'structure', '--root', dir, '--member-offset', '0', 'routes.ts'],
+    { encoding: 'utf8' }
+  );
+  assert.equal(list.status, 0, list.stderr);
+  assert.deepEqual(
+    JSON.parse(list.stdout),
+    await code.codeImageStructure('routes.ts', dir, 0)
+  );
+  assert.ok(
+    JSON.parse(list.stdout).chunks.some((c) => c.name === 'addRouteHandler')
+  );
+  const bad = spawnSync(
+    process.execPath,
+    [
+      cliPath,
+      'structure',
+      '--root',
+      dir,
+      'routes.ts',
+      '--member-offset',
+      '1.5',
+    ],
+    { encoding: 'utf8' }
+  );
+  assert.equal(bad.status, 1);
+  assert.equal(JSON.parse(bad.stdout).error, 'CODE_RANGE');
 });
 
 test('plugin validate runs when grok is installed', () => {

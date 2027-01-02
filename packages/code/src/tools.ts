@@ -43,6 +43,7 @@ export type CodeToolResult = {
   docs?: number;
   chunkers?: string[];
   truncated?: boolean;
+  nextMemberOffset?: number;
   note?: string;
   chunks: CodeToolChunk[];
   receipt?: BlockReceipt | Record<string, unknown>;
@@ -184,7 +185,8 @@ export async function codeImageQuery(
 
 export async function codeImageStructure(
   pathOrSymbol: string,
-  root?: string
+  root?: string,
+  memberOffset?: number
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
     if (typeof pathOrSymbol !== 'string' || !pathOrSymbol) {
@@ -193,11 +195,22 @@ export async function codeImageStructure(
         'pathOrSymbol must be a non-empty string.'
       );
     }
+    if (
+      memberOffset !== undefined &&
+      (!Number.isSafeInteger(memberOffset) ||
+        memberOffset < 0 ||
+        Object.is(memberOffset, -0))
+    ) {
+      throw new CodeImageError(
+        'CODE_RANGE',
+        'memberOffset must be a nonnegative integer.'
+      );
+    }
     const loaded = await loadCodeImage(resolveRoot(root));
     const key = cacheKey(loaded.pin.packDigest, 'code_image_structure', {
       pathOrSymbol,
     });
-    const cached = cache.get(key);
+    const cached = memberOffset === undefined ? cache.get(key) : undefined;
     if (cached) return JSON.parse(cached) as CodeToolResult;
     const structures = blocksOfKind(loaded.pack, 'structure');
     const exact = structures.find((chunk) => chunk.path === pathOrSymbol);
@@ -212,6 +225,14 @@ export async function codeImageStructure(
         'No structure block matches that path or symbol.'
       );
     }
+    if (memberOffset !== undefined) {
+      return memberPage(
+        loaded.pack,
+        loaded.pin.packDigest,
+        selected.path,
+        memberOffset
+      );
+    }
     const result = finish('code_image_structure', [selected], {
       packDigest: loaded.pin.packDigest,
       receipt: blockReceipt(loaded.pack, selected),
@@ -221,6 +242,64 @@ export async function codeImageStructure(
   } catch (error) {
     return failure(error);
   }
+}
+
+// Return real IDs from the mounted image, including any disambiguating
+// suffixes. The caller can then expand just one block and get its receipt.
+function memberPage(
+  pack: Pack,
+  digest: string,
+  file: string,
+  offset: number
+): CodeToolResult {
+  const members: CodeToolChunk[] = [];
+  const owners = new Map<string, string>();
+  for (let i = 0; i < pack.blocks.length; i++) {
+    const entry = parseHeading(pack, i);
+    if (!entry || entry.kind === 'structure') continue;
+    const previous = owners.get(entry.id);
+    if (previous !== undefined && (previous === file || entry.path === file)) {
+      throw ambiguousMember();
+    }
+    owners.set(entry.id, entry.path);
+    if (entry.path === file) {
+      members.push({ ...entry, text: '' });
+    }
+  }
+  members.sort(
+    (a, b) => a.start - b.start || a.end - b.end || compareText(a.id, b.id)
+  );
+  if (offset > members.length) {
+    throw new CodeImageError(
+      'CODE_RANGE',
+      'memberOffset is past the end of this file.'
+    );
+  }
+
+  // Reserve enough bytes for any continuation before appending entries.
+  const page = baseResult('code_image_structure', [], {
+    packDigest: digest,
+    nextMemberOffset: members.length,
+  });
+  let bytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
+  for (const chunk of members.slice(offset)) {
+    bytes +=
+      Buffer.byteLength(JSON.stringify(chunk), 'utf8') +
+      (page.chunks.length ? 1 : 0);
+    if (bytes > MAX_RESPONSE_BYTES) {
+      if (!page.chunks.length) {
+        throw new CodeImageError(
+          'CODE_RESPONSE_TOO_LARGE',
+          'A member exceeds 16 KiB.'
+        );
+      }
+      page.nextMemberOffset = offset + page.chunks.length;
+      return page;
+    }
+    page.chunks.push(chunk);
+  }
+  delete page.nextMemberOffset;
+  return page;
 }
 
 export async function codeImageExpand(
@@ -353,8 +432,7 @@ function findChunk(pack: Pack, id: string): CodeToolChunk {
 }
 
 function chunkFromBlock(pack: Pack, blockId: number): CodeToolChunk {
-  const heading = pack.headings?.[blockId] ?? '';
-  const parsed = parseHeading(heading);
+  const parsed = parseHeading(pack, blockId);
   if (!parsed) {
     throw new CodeImageError(
       'CODE_RECEIPT',
@@ -365,8 +443,10 @@ function chunkFromBlock(pack: Pack, blockId: number): CodeToolChunk {
 }
 
 function parseHeading(
-  heading: string
+  pack: Pack,
+  blockId: number
 ): Omit<CodeToolChunk, 'text'> | undefined {
+  const heading = pack.headings?.[blockId] ?? '';
   const match =
     /^\[(structure\/[^\]]+|chunk\/[^\]]+)\] (structure|class|method|function|export) ([A-Za-z0-9_$]+) L(\d+)-L(\d+)$/u.exec(
       heading
@@ -374,9 +454,13 @@ function parseHeading(
   if (!match) return undefined;
   const id = match[1] ?? '';
   const kind = match[2] as CodeKind;
-  const path = id.startsWith('structure/')
-    ? id.slice('structure/'.length)
-    : id.slice('chunk/'.length, id.indexOf('#'));
+  // Duplicate IDs can be shortened before the path separator. Prefer the
+  // stored document path and only fall back to the heading for older packs.
+  const path =
+    pack.docIds?.[blockId] ??
+    (id.startsWith('structure/')
+      ? id.slice('structure/'.length)
+      : id.slice('chunk/'.length, id.indexOf('#')));
   return {
     id,
     path,
@@ -414,11 +498,22 @@ function verifyBlockReceipt(
   }
 }
 
+function ambiguousMember(): CodeImageError {
+  return new CodeImageError(
+    'CODE_PACK_INVALID',
+    'Multiple blocks share a member ID. Rebuild the image with code_image_build.'
+  );
+}
+
 function blockIdOf(pack: Pack, id: string): number {
   const headings = pack.headings ?? [];
+  let found: number | undefined;
   for (let index = 0; index < headings.length; index += 1) {
-    if ((headings[index] ?? '').startsWith(`[${id}] `)) return index;
+    if (!(headings[index] ?? '').startsWith(`[${id}] `)) continue;
+    if (found !== undefined) throw ambiguousMember();
+    found = index;
   }
+  if (found !== undefined) return found;
   throw new CodeImageError('CODE_NOT_FOUND', 'No chunk matches that id.');
 }
 
