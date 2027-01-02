@@ -44,6 +44,14 @@ matches the image. It does not mean the answer is true.
 A pin mismatch, a policy denial, or an unwritable audit directory fails
 closed. The tool throws `CODE: message` and returns no hits.
 
+## Middleware
+
+`knoloMiddleware(config)` is for models that do not call tools. It searches the
+last user message, gives the model the passages, and returns them in
+`result.sources` with their receipt ids. The
+[package README](../../packages/ai-sdk/README.md#without-tool-calls) shows how
+to use it.
+
 ## Example
 
 The example is [`examples/ai-sdk`](../../examples/ai-sdk/README.md). Build the
