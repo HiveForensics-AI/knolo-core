@@ -80,5 +80,8 @@ Core `KnowledgeRunV1` can record opt-in `run.tool_called` and
 runs. If that persist fails, the tool is not executed. Events store the
 call id, tool name, and input or output digest. They do not store raw
 tool content. Default runs stay byte-identical when recording is off.
-`onToolEvent` lets a caller copy those events into `@knolo/runlog`.
+`onToolEvent` lets a caller copy those events into `@knolo/runlog`. It
+also receives a failed result when a tool throws or returns something that
+cannot be recorded. Pass fractional values as decimal strings. A result with
+a fractional number is recorded as `invalid_result` and fails the run.
 `@knolo/core` does not depend on `@knolo/runlog`.
