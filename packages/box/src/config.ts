@@ -253,7 +253,7 @@ function checkedAgentId(value: unknown, label: string): string {
   return value;
 }
 
-function checkedSessionId(value: unknown, label: string): string {
+export function checkedSessionId(value: unknown, label: string): string {
   if (typeof value !== 'string') {
     throw new BoxError('BOX_CONFIG', `${label} must be a string.`);
   }

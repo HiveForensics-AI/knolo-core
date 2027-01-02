@@ -2494,6 +2494,96 @@ for (const placeholder of ['$GROK_HOME', '${GROK_HOME}']) {
   });
 }
 
+for (const route of ['reloaded', 'direct']) {
+  test(`init merge keeps the configured session in both MCP configs (${route} build)`, async (t) => {
+    const home = await tempHome();
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const configPath = path.join(home, 'box.json');
+    const files = path.join(home, 'guides');
+    await mkdir(files);
+    await writeFile(
+      path.join(files, 'walk.txt'),
+      'Public garden walking route.'
+    );
+    await writeFile(
+      configPath,
+      JSON.stringify({ agentId: 'guide', sessionId: 'garden-tour' })
+    );
+    const merged = await initBox({
+      configPath,
+      roots: [],
+      files,
+      home,
+      env: {},
+      tolerant: true,
+      merge: true,
+    });
+    const stored = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.equal(stored.sessionId, 'garden-tour');
+    const config =
+      route === 'direct' ? merged : await loadBoxConfig(configPath, {}, home);
+    await buildBox(config);
+    const sessions = [];
+    for (const name of ['knolo-mcp.json', 'knolo-mcp-shared.json']) {
+      const mcp = JSON.parse(
+        await readFile(path.join(config.output, name), 'utf8')
+      );
+      assert.equal(mcp.agentId, 'guide');
+      assert.deepEqual(
+        mcp.mounts.map((mount) => mount.id),
+        ['files']
+      );
+      sessions.push(mcp.sessionId);
+    }
+    assert.deepEqual(sessions, ['garden-tour', 'garden-tour']);
+  });
+}
+
+test('init merge trims a stored session for the build and leaves an absent one unset', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = path.join(home, 'box.json');
+  const request = {
+    configPath,
+    roots: [],
+    home,
+    env: {},
+    tolerant: true,
+    merge: true,
+  };
+  await writeFile(configPath, JSON.stringify({ sessionId: '  garden-tour  ' }));
+  assert.equal((await initBox(request)).sessionId, 'garden-tour');
+  const stored = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.equal(stored.sessionId, '  garden-tour  ');
+
+  await writeFile(configPath, '{}');
+  assert.equal(Object.hasOwn(await initBox(request), 'sessionId'), false);
+  const unset = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.equal(Object.hasOwn(unset, 'sessionId'), false);
+});
+
+test('init merge rejects invalid stored sessions before rewriting the config', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = path.join(home, 'box.json');
+  for (const sessionId of [null, '   ', 'garden\0tour', 'x'.repeat(257)]) {
+    const original = JSON.stringify({ sessionId });
+    await writeFile(configPath, original);
+    await assert.rejects(
+      initBox({
+        configPath,
+        roots: [],
+        home,
+        env: {},
+        tolerant: true,
+        merge: true,
+      }),
+      { code: 'BOX_CONFIG', message: /sessionId/ }
+    );
+    assert.equal(await readFile(configPath, 'utf8'), original);
+  }
+});
+
 test('init merge retains implicit roots under a config-relative grokHome', async (t) => {
   const home = await tempHome();
   t.after(() => rm(home, { recursive: true, force: true }));
