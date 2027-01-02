@@ -94,7 +94,7 @@ export function encodeScaleF16(scale: number): number {
   if (typeof scale !== 'number') {
     throw new TypeError('Scale must be a number.');
   }
-  return float32ToFloat16(scale);
+  return float64ToFloat16(scale);
 }
 
 export function decodeScaleF16(encoded: number): number {
@@ -120,26 +120,27 @@ function clampInt8(value: number): number {
   return value;
 }
 
-const F32_SCRATCH = new Float32Array(1);
-const U32_SCRATCH = new Uint32Array(F32_SCRATCH.buffer);
+const F64_VIEW = new DataView(new ArrayBuffer(8));
 
-function float32ToFloat16(value: number): number {
+function float64ToFloat16(value: number): number {
   if (Number.isNaN(value)) return 0x7e00;
   if (value === Infinity) return 0x7c00;
   if (value === -Infinity) return 0xfc00;
 
-  F32_SCRATCH[0] = value;
-  const bits = U32_SCRATCH[0];
+  F64_VIEW.setFloat64(0, value, false);
+  const hi = F64_VIEW.getUint32(0, false);
+  const lo = F64_VIEW.getUint32(4, false);
 
-  const sign = (bits >>> 16) & 0x8000;
-  const exp = (bits >>> 23) & 0xff;
-  let mantissa = bits & 0x7fffff;
+  const sign = (hi >>> 16) & 0x8000;
+  const exp = (hi >>> 20) & 0x7ff;
+  const fracHi = hi & 0xfffff;
+  const fracLo = lo;
 
-  if (exp === 0xff) {
-    return sign | (mantissa ? 0x7e00 : 0x7c00);
+  if (exp === 0x7ff) {
+    return fracHi !== 0 || fracLo !== 0 ? 0x7e00 : sign | 0x7c00;
   }
 
-  let halfExp = exp - 127 + 15;
+  let halfExp = exp - 1023 + 15;
 
   if (halfExp >= 0x1f) {
     return sign | 0x7c00;
@@ -147,22 +148,24 @@ function float32ToFloat16(value: number): number {
 
   if (halfExp <= 0) {
     if (halfExp < -10) return sign;
-    // Round the full 24-bit significand to the half subnormal grid, ties to
-    // even, matching IEEE 754 binary16 conversion.
-    const full = mantissa | 0x800000;
-    const shift = 14 - halfExp;
+    // Round the full 53-bit binary64 significand directly to the half
+    // subnormal grid (ties to even), avoiding float32 double-rounding.
+    const fullHi = fracHi | 0x100000;
+    const shift = 11 - halfExp;
     const roundBit = 1 << (shift - 1);
-    const retained = full >>> shift;
-    const remainder = full & (roundBit - 1);
+    const retained = fullHi >>> shift;
+    const remHi = fullHi & (roundBit - 1);
     const roundUp =
-      (full & roundBit) !== 0 && (remainder !== 0 || (retained & 1) === 1);
+      (fullHi & roundBit) !== 0 &&
+      (remHi !== 0 || fracLo !== 0 || (retained & 1) === 1);
     return sign | (retained + (roundUp ? 1 : 0));
   }
 
-  if (mantissa & 0x1000) {
-    if ((mantissa & 0xfff) !== 0 || (mantissa & 0x2000) !== 0) {
-      mantissa += 0x2000;
-      if (mantissa & 0x800000) {
+  let mantissa = fracHi >>> 10;
+  if (fracHi & 0x200) {
+    if ((fracHi & 0x1ff) !== 0 || fracLo !== 0 || (mantissa & 1) === 1) {
+      mantissa += 1;
+      if (mantissa === 0x400) {
         mantissa = 0;
         halfExp += 1;
         if (halfExp >= 0x1f) return sign | 0x7c00;
@@ -170,7 +173,7 @@ function float32ToFloat16(value: number): number {
     }
   }
 
-  return sign | (halfExp << 10) | (mantissa >>> 13);
+  return sign | (halfExp << 10) | mantissa;
 }
 
 function float16ToFloat32(bits: number): number {
