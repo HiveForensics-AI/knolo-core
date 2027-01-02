@@ -242,7 +242,7 @@ export function candidateObjectIdsForKnowledgeQueryIndexV1(
     else candidate = new Set(ids.filter((id) => candidate?.has(id)));
   };
   if (planKind !== null) {
-    intersect(checkedOwnPosting(safeIndex.kindPostings, planKind));
+    intersect(postingsOfKind(safeIndex.kindPostings, planKind));
   }
   const filterCount = planFilters.length;
   for (let i = 0; i < filterCount; i += 1) {
@@ -483,6 +483,17 @@ function checkedOwnPosting(
     throw new Error('V5 query index postings are malformed.');
   }
   return copied;
+}
+
+// The postings keep the stored case of a kind, and FROM matches without case.
+function postingsOfKind(
+  postings: Record<string, Digest[]>,
+  kind: string
+): Digest[] {
+  const wanted = kind.toLowerCase();
+  return Object.keys(postings)
+    .filter((key) => key.toLowerCase() === wanted)
+    .flatMap((key) => checkedOwnPosting(postings, key) ?? []);
 }
 
 function filterPostings(
