@@ -66,6 +66,66 @@ export function roundScore(score: number): number {
   return rounded === 0 ? 0 : rounded;
 }
 
+const v5ObjectsIndex = new WeakMap<KnowledgeImageV5, Map<string, KnowledgeObjectV1>>();
+
+class LazyHitMap implements ReadonlyMap<string, RetrievedHit> {
+  private readonly cache = new Map<string, RetrievedHit>();
+
+  constructor(
+    private readonly ids: ReadonlySet<string>,
+    private readonly hydrate: (id: string) => RetrievedHit | undefined,
+  ) {}
+
+  get size(): number {
+    return this.ids.size;
+  }
+
+  has(key: string): boolean {
+    return this.ids.has(key);
+  }
+
+  get(key: string): RetrievedHit | undefined {
+    if (!this.ids.has(key)) return undefined;
+    const cached = this.cache.get(key);
+    if (cached !== undefined) return cached;
+    const hydrated = this.hydrate(key);
+    if (hydrated !== undefined) this.cache.set(key, hydrated);
+    return hydrated;
+  }
+
+  keys(): MapIterator<string> {
+    return this.ids.values();
+  }
+
+  *values(): MapIterator<RetrievedHit> {
+    for (const id of this.ids) {
+      const hit = this.get(id);
+      if (hit !== undefined) yield hit;
+    }
+  }
+
+  *entries(): MapIterator<[string, RetrievedHit]> {
+    for (const id of this.ids) {
+      const hit = this.get(id);
+      if (hit !== undefined) yield [id, hit];
+    }
+  }
+
+  [Symbol.iterator](): MapIterator<[string, RetrievedHit]> {
+    return this.entries();
+  }
+
+  forEach(
+    callbackfn: (value: RetrievedHit, key: string, map: ReadonlyMap<string, RetrievedHit>) => void,
+    thisArg?: unknown,
+  ): void {
+    for (const id of this.ids) {
+      const hit = this.get(id);
+      if (hit !== undefined) callbackfn.call(thisArg, hit, id, this);
+    }
+  }
+}
+
 export async function retrieveHits(
   mounted: CortexMounted,
   policy: CortexPolicyV1,
@@ -102,41 +162,55 @@ export async function retrieveHits(
     throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query is empty.', 'query');
   }
   if (retriever) return retrieveHost(mounted, maxCandidates, query, normalizedQuery, retriever);
-  if (mounted.v5) return retrieveV5(mounted.v5, maxCandidates, query, normalizedQuery);
-  if (!mounted.pack) throw new CortexError('CORTEX_IMAGE_INVALID', 'No pack is mounted.', 'image');
-  return retrieveV4(mounted.pack, policy, maxCandidates, query, normalizedQuery, queryEmbedding);
+  const v5 = mounted.v5;
+  if (v5) return retrieveV5(mounted, v5, maxCandidates, query, normalizedQuery);
+  const pack = mounted.pack;
+  if (!pack) throw new CortexError('CORTEX_IMAGE_INVALID', 'No pack is mounted.', 'image');
+  return retrieveV4(mounted, pack, policy, maxCandidates, query, normalizedQuery, queryEmbedding);
 }
 
 function mountV4(bytes: Uint8Array): CortexMounted {
   const pack = mountPackFromBuffer(asArrayBuffer(bytes));
-  const byId = new Map<string, RetrievedHit>();
+  const ids = new Set<string>();
   for (let blockId = 0; blockId < pack.blocks.length; blockId++) {
-    const hit = hitFromBlock(pack, blockId, 0);
-    byId.set(hit.id, hit);
+    ids.add(`block:${blockId}`);
   }
+  const byId = new LazyHitMap(ids, (id) => {
+    if (!id.startsWith('block:')) return undefined;
+    const blockId = Number(id.slice(6));
+    if (!Number.isInteger(blockId) || blockId < 0 || blockId >= pack.blocks.length) return undefined;
+    return hitFromBlock(pack, blockId, 0);
+  });
   return {
     image: { kind: 'v4-pack', stateRoot: packDigest(pack) },
     bytes,
     pack,
-    ids: new Set(byId.keys()),
+    ids,
     byId,
   };
 }
 
 function mountV5(bytes: Uint8Array): CortexMounted {
   const image = mountKnowledgeImageV5(bytes);
-  const byId = new Map<string, RetrievedHit>();
-  for (const object of image.objects) byId.set(object.id, hitFromObject(object, 0));
+  const objectsById = new Map<string, KnowledgeObjectV1>();
+  for (const object of image.objects) objectsById.set(object.id, object);
+  v5ObjectsIndex.set(image, objectsById);
+  const ids = new Set(objectsById.keys());
+  const byId = new LazyHitMap(ids, (id) => {
+    const object = objectsById.get(id);
+    return object ? hitFromObject(object, 0) : undefined;
+  });
   return {
     image: { kind: 'v5-image', stateRoot: image.stateRoot, commitDigest: image.commitDigest },
     bytes,
     v5: image,
-    ids: new Set(byId.keys()),
+    ids,
     byId,
   };
 }
 
 function retrieveV4(
+  mounted: CortexMounted,
   pack: Pack,
   policy: CortexPolicyV1,
   maxCandidates: number,
@@ -162,7 +236,14 @@ function retrieveV4(
     queryExpansion: { enabled: false },
     semantic,
   });
-  const hits = result.hits.slice(0, maxCandidates).map((hit) => hitFromBlock(pack, hit.blockId, hit.score));
+  const lazyById = mounted.byId instanceof LazyHitMap ? mounted.byId : undefined;
+  const hits = result.hits.slice(0, maxCandidates).map((hit) => {
+    if (lazyById) {
+      const cached = lazyById.get(`block:${hit.blockId}`);
+      if (cached) return { ...cached, score: roundScore(hit.score) };
+    }
+    return hitFromBlock(pack, hit.blockId, hit.score);
+  });
   const receiptHit = result.receipt;
   return {
     hits,
@@ -178,6 +259,7 @@ function retrieveV4(
 }
 
 function retrieveV5(
+  mounted: CortexMounted,
   image: KnowledgeImageV5,
   maxCandidates: number,
   query: string,
@@ -185,10 +267,22 @@ function retrieveV5(
 ): { hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string } {
   const limit = Math.min(maxCandidates, 1000);
   const result = queryKnowledgeImageV5(image, `FROM chunk SEARCH "${escapeEql(query)}" LIMIT ${limit}`);
+  let objectsById = v5ObjectsIndex.get(image);
+  if (!objectsById) {
+    objectsById = new Map<string, KnowledgeObjectV1>();
+    for (const object of image.objects) objectsById.set(object.id, object);
+    v5ObjectsIndex.set(image, objectsById);
+  }
+  const lazyById = mounted.byId instanceof LazyHitMap ? mounted.byId : undefined;
   const hits = result.hits.map((hit, index) => {
-    const object = image.objects.find((item) => item.id === hit.objectId);
+    const object = objectsById.get(hit.objectId);
     if (!object) throw new CortexError('CORTEX_EVIDENCE_UNBOUND', `V5 hit ${hit.objectId} is not in the image.`, hit.objectId);
-    return hitFromObject(object, result.hits.length - index);
+    const score = result.hits.length - index;
+    if (lazyById) {
+      const cached = lazyById.get(hit.objectId);
+      if (cached) return { ...cached, score: roundScore(score) };
+    }
+    return hitFromObject(object, score);
   });
   return {
     hits,
