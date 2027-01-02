@@ -3,12 +3,13 @@ import test from 'node:test';
 import { canonicalCbor, digestDomain } from '@knolo/core';
 import {
   clopperPearsonUpper,
+  createOllamaReflexAdapterV1,
   evaluateReflexPolicyV1,
   openReflexSessionV1,
 } from '../dist/index.js';
 import { buildReflexImageV1 } from '../dist/index.js';
 
-async function session() {
+async function session(outputSchema = { type: 'object' }) {
   const atom = {
     schema: 'knolo.reflex.atom/v1',
     type: 'procedure',
@@ -42,7 +43,7 @@ async function session() {
         key: 'support.recovery.default',
         namespace: 'support',
         atomIds: [atomId],
-        outputSchema: { type: 'object' },
+        outputSchema,
         renderer: 'reflex-renderer-v1',
       },
     ],
@@ -106,4 +107,32 @@ test('does not certify policy violations or insufficient family coverage', async
   assert.equal(report.policyViolations, 1);
   assert.equal(report.status, 'uncertified');
   assert.equal(report.byFamily['out-of-domain'].coverage, 0);
+});
+
+test('checks the JSON value in a text output against the output schema', async () => {
+  // The Ollama adapter returns the model text as its output.
+  const replies = ['{"intent":"recovery"}', '{"intent":7}', 'recovery'];
+  let call = 0;
+  const model = createOllamaReflexAdapterV1({
+    modelId: 'json-model',
+    fetchImpl: async () => Response.json({ response: replies[call++] }),
+    judge: () => ({ failure: false }),
+  });
+  const report = await evaluateReflexPolicyV1(
+    await session({
+      type: 'object',
+      required: ['intent'],
+      properties: { intent: { type: 'string' } },
+    }),
+    replies.map((_, index) => ({
+      id: String(index),
+      family: 'recovery',
+      query: 'recovery provider',
+    })),
+    model
+  );
+  assert.equal(report.answeredTasks, 3);
+  // Valid JSON used to fail too, because the text itself is not an object.
+  assert.equal(report.outputValidationFailures, 2);
+  assert.equal(report.failures, 2);
 });
