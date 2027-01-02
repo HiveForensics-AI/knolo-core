@@ -67,7 +67,7 @@ export class KnowledgeImageStoreV5 {
   }
 
   beginTransaction(options: KnowledgeTransactionOptionsV5 = {}): KnowledgeTransactionV5 {
-    if (this.active) throw new Error('A V5 writer transaction is already active.');
+    if (this.active) throw new Error('A V5 writer transaction is already active. Call commit() or rollback() on it first: a commit that failed leaves it open.');
     const tx = new KnowledgeTransactionV5(this, this.current, options.actor ?? 'knolo-transaction');
     this.active = tx;
     return tx;
