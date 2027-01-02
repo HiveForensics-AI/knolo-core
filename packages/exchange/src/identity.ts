@@ -30,7 +30,9 @@ const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
 )?.get;
-const KEYPAIR_PROBE = new TextEncoder().encode('knolo-exchange-identity-probe-v1');
+const KEYPAIR_PROBE = new TextEncoder().encode(
+  'knolo-exchange-identity-probe-v1'
+);
 
 function isUint8ArrayValue(value: unknown): boolean {
   if (!ArrayBuffer.isView(value)) return false;
@@ -269,35 +271,52 @@ export async function verifyExchangeReceiptSignature(
   ) {
     throw new Error('V5 exchange verification timestamp is invalid.');
   }
-  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+  if (!receipt || typeof receipt !== 'object') {
     throw new Error('Malformed V5 exchange receipt.');
   }
-  const receiptRecord = receipt as unknown as Record<string, unknown>;
   const snapshotRecord: Record<string, unknown> = {};
-  for (const field of Object.keys(receiptRecord)) {
-    const rawVal = receiptRecord[field];
-    const clonedVal =
-      field === 'signature' || field === 'nonce'
-        ? (copyUint8Array(rawVal) ?? rawVal)
-        : rawVal;
-    Object.defineProperty(snapshotRecord, field, {
-      value: clonedVal,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+  try {
+    if (Array.isArray(receipt)) {
+      throw new Error('Malformed V5 exchange receipt.');
+    }
+    const receiptRecord = receipt as unknown as Record<string, unknown>;
+    for (const field of Object.keys(receiptRecord)) {
+      const rawVal = receiptRecord[field];
+      const clonedVal =
+        field === 'signature' || field === 'nonce'
+          ? (copyUint8Array(rawVal) ?? rawVal)
+          : rawVal;
+      Object.defineProperty(snapshotRecord, field, {
+        value: clonedVal,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  } catch {
+    throw new Error('Malformed V5 exchange receipt.');
   }
   const snap = snapshotRecord as unknown as KnowledgeExchangeReceiptV1;
 
-  if (!keyring || typeof keyring !== 'object' || Array.isArray(keyring)) {
+  if (!keyring || typeof keyring !== 'object') {
     throw new Error('V5 exchange receipt signing key is missing.');
   }
-  const keyringRecord = keyring as unknown as Record<string, unknown>;
-  const rawKeys = ownField(keyringRecord, 'keys');
-  if (!Array.isArray(rawKeys)) {
+  let rawKeys: unknown[];
+  let expectedKeyringRoot: unknown;
+  try {
+    if (Array.isArray(keyring)) {
+      throw new Error('V5 exchange receipt signing key is missing.');
+    }
+    const keyringRecord = keyring as unknown as Record<string, unknown>;
+    const candidateKeys = ownField(keyringRecord, 'keys');
+    if (!Array.isArray(candidateKeys)) {
+      throw new Error('V5 exchange receipt signing key is missing.');
+    }
+    rawKeys = candidateKeys;
+    expectedKeyringRoot = ownField(keyringRecord, 'keyringRoot');
+  } catch {
     throw new Error('V5 exchange receipt signing key is missing.');
   }
-  const expectedKeyringRoot = ownField(keyringRecord, 'keyringRoot');
   const snapKeyringRoot = ownField(snapshotRecord, 'keyringRoot');
   if (snapKeyringRoot !== expectedKeyringRoot) {
     throw new Error('V5 exchange receipt keyring root mismatch.');
@@ -375,12 +394,12 @@ export async function verifyExchangeReceiptSignature(
   ) {
     throw new Error('V5 exchange keyring notBefore must be before notAfter.');
   }
-  if (revokedAt !== undefined && now >= revokedAt) {
+  if (revokedAt !== undefined && (now >= revokedAt || issuedAt >= revokedAt)) {
     throw new Error('V5 exchange key is revoked.');
   }
   if (
-    (notBefore !== undefined && now < notBefore) ||
-    (notAfter !== undefined && now >= notAfter)
+    (notBefore !== undefined && (now < notBefore || issuedAt < notBefore)) ||
+    (notAfter !== undefined && (now >= notAfter || issuedAt >= notAfter))
   ) {
     throw new Error('V5 exchange key is outside its validity window.');
   }
