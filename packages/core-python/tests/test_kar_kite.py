@@ -284,3 +284,101 @@ def _tamper_kar_root(evaluation_json: str) -> str:
     chars[-1] = "1" if chars[-1] == "0" else "0"
     root.value = "".join(chars)
     return stringify(value)
+def test_kar_closure_distinguishes_nul_delimited_node_ids() -> None:
+    from knolo.kar_closure import close_frontiers
+    from knolo.kar_model import (
+        AnchorSupplied,
+        Binding,
+        Bounds,
+        Graph,
+        Plan,
+        Relation,
+        WitnessRecord,
+    )
+
+    colliding_anchor = "a\0b"
+    graph = Graph(
+        knowledge_root="sha256-" + "0" * 64,
+        producer="test",
+        nodes=[colliding_anchor, "a", "x\0y", "x"],
+        relations=[
+            Relation("r1", colliding_anchor, "requires", "a"),
+            Relation("r2", colliding_anchor, "supports", "x\0y"),
+            Relation("r3", colliding_anchor, "refutes", "x"),
+        ],
+        bindings=[
+            Binding("b1", "a", "ev-1", ["req-1"]),
+            Binding("b2", "x\0y", "ev-2", ["req-2"]),
+            Binding("b3", "x", "ev-3", ["req-3"]),
+        ],
+    )
+    plan = Plan(
+        anchor=AnchorSupplied([WitnessRecord(colliding_anchor)]),
+        frontier_map=[
+            ("requires", "b\0"),
+            ("supports", "z"),
+            ("refutes", "y\0z"),
+        ],
+        depth=1,
+        cardinality_bound=4,
+        coverage_mode="requirements",
+        requirements=[("F_S", ["req-1"])],
+        floors=[("F_S", "1")],
+        profile="minimum-cover",
+        as_of="2026-06-01",
+        min_authority=None,
+        bounds=Bounds(16, 16, 16, 16, 16, 16, 32),
+        lexical=None,
+    )
+    outcome = close_frontiers(graph, plan, [colliding_anchor])
+    assert outcome is not None
+    assert sorted(a.evidence_id for a in outcome.admissions) == ["ev-1", "ev-2", "ev-3"]
+    assert sorted(w.evidence_id for w in outcome.witnesses) == ["ev-1", "ev-2", "ev-3"]
+
+
+def test_kar_closure_distinguishes_nul_delimited_witness_keys() -> None:
+    from knolo.kar_closure import close_frontiers
+    from knolo.kar_model import (
+        AnchorSupplied,
+        Binding,
+        Bounds,
+        Graph,
+        Plan,
+        Relation,
+        WitnessRecord,
+    )
+
+    graph = Graph(
+        knowledge_root="sha256-" + "0" * 64,
+        producer="test",
+        nodes=["root", "n1", "n2"],
+        relations=[
+            Relation("r1", "root", "rel1", "n1"),
+            Relation("r2", "root", "rel2", "n2"),
+        ],
+        bindings=[
+            Binding("b1", "n1", "b", ["req-1"]),
+            Binding("b2", "n2", "a\0b", ["req-2"]),
+        ],
+    )
+    plan = Plan(
+        anchor=AnchorSupplied([WitnessRecord("root")]),
+        frontier_map=[
+            ("rel1", "F\0a"),
+            ("rel2", "F"),
+        ],
+        depth=1,
+        cardinality_bound=4,
+        coverage_mode="requirements",
+        requirements=[("F_S", ["req-1"])],
+        floors=[("F_S", "1")],
+        profile="minimum-cover",
+        as_of="2026-06-01",
+        min_authority=None,
+        bounds=Bounds(16, 16, 16, 16, 16, 16, 32),
+        lexical=None,
+    )
+    outcome = close_frontiers(graph, plan, ["root"])
+    assert outcome is not None
+    pairs = sorted((w.frontier, w.evidence_id) for w in outcome.witnesses)
+    assert pairs == [("F", "a\0b"), ("F\0a", "b")]
