@@ -1,0 +1,176 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "6948d9c5cbd27debd3f13f1f63306039a14edae70e14e1c2426805cb6c3bf6ea",
+    "stateRoot": "sha256-cb67999103840b06d0d28dc8b2fced471fabc767fba1bf26f2120c37d56881ff"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_a7f10af4dac74be8b8cfd6e2",
+    "createdAt": "2026-12-23T02:45:31.565Z",
+    "imageId": "skills",
+    "byteSha256": "6948d9c5cbd27debd3f13f1f63306039a14edae70e14e1c2426805cb6c3bf6ea",
+    "stateRoot": "sha256-cb67999103840b06d0d28dc8b2fced471fabc767fba1bf26f2120c37d56881ff",
+    "query": "RPKI ROA maxLength ROV invalid prefix filter ASPA",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 32,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-cb67999103840b06d0d28dc8b2fced471fabc767fba1bf26f2120c37d56881ff",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "rpki",
+              "phrase": false
+            },
+            {
+              "text": "roa",
+              "phrase": false
+            },
+            {
+              "text": "maxlength",
+              "phrase": false
+            },
+            {
+              "text": "rov",
+              "phrase": false
+            },
+            {
+              "text": "invalid",
+              "phrase": false
+            },
+            {
+              "text": "prefix",
+              "phrase": false
+            },
+            {
+              "text": "filter",
+              "phrase": false
+            },
+            {
+              "text": "aspa",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-462c18e3fbf5e1395c2f8322a68afde106bbd6c76a789f6cb7c5437f34ee9d7f",
+      "hits": [
+        {
+          "objectId": "sha256-7351977512cd8b040caf5933bd73615550b5fec5141d7a54073db43e0aaeb0eb",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-973bc989afd0c7ddaa39c30506b666e1127dd37592f22e86754fe4bb400484bd",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-b4de82a8fd00a6f3d875c41fe42054f7a22d75e0ec2820151869ea91821e6f88",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-36a19fa2ba8bce6b3fb28526615544f3e81bda19e70d2cbf3c71f2f2b3a387fe",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1227b0f481998dcbf6fb93618c41bdaaefa2e62dbc5204ee2913c591bbca3037",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-9614cff5b6f1363977c28ce3c5263402939b521f86b6789f60ff0ec6ed8399b2"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-cb67999103840b06d0d28dc8b2fced471fabc767fba1bf26f2120c37d56881ff",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-462c18e3fbf5e1395c2f8322a68afde106bbd6c76a789f6cb7c5437f34ee9d7f",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-7351977512cd8b040caf5933bd73615550b5fec5141d7a54073db43e0aaeb0eb",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-973bc989afd0c7ddaa39c30506b666e1127dd37592f22e86754fe4bb400484bd",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-b4de82a8fd00a6f3d875c41fe42054f7a22d75e0ec2820151869ea91821e6f88",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-36a19fa2ba8bce6b3fb28526615544f3e81bda19e70d2cbf3c71f2f2b3a387fe",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1227b0f481998dcbf6fb93618c41bdaaefa2e62dbc5204ee2913c591bbca3037",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-a65013604e61d55b8530b0285caed1d0f3d3ffd24c7c0e6fb58f454bb25dbdb8"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-7351977512cd8b040caf5933bd73615550b5fec5141d7a54073db43e0aaeb0eb",
+        "start": 0,
+        "end": 583
+      },
+      {
+        "objectId": "sha256-973bc989afd0c7ddaa39c30506b666e1127dd37592f22e86754fe4bb400484bd",
+        "start": 0,
+        "end": 435
+      },
+      {
+        "objectId": "sha256-b4de82a8fd00a6f3d875c41fe42054f7a22d75e0ec2820151869ea91821e6f88",
+        "start": 0,
+        "end": 740
+      },
+      {
+        "objectId": "sha256-36a19fa2ba8bce6b3fb28526615544f3e81bda19e70d2cbf3c71f2f2b3a387fe",
+        "start": 0,
+        "end": 340
+      },
+      {
+        "objectId": "sha256-1227b0f481998dcbf6fb93618c41bdaaefa2e62dbc5204ee2913c591bbca3037",
+        "start": 0,
+        "end": 633
+      }
+    ]
+  }
+}
