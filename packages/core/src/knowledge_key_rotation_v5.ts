@@ -46,6 +46,12 @@ export type KnowledgeKeyRotationVerificationOptionsV1 = {
   now: number;
   resolveKey: (principal: string, algorithm: string, keyId?: string) => Uint8Array | undefined;
   verifySignature: (algorithm: string, key: Uint8Array, message: Uint8Array, signature: Uint8Array) => boolean;
+  /**
+   * Optional allowlist of issuer principals permitted to rotate keys belonging
+   * to a different principal. When omitted, only self-rotation
+   * (`record.issuer === record.principal`) is permitted.
+   */
+  authorizedIssuers?: readonly string[];
 };
 
 export type KnowledgeKeyRotationAsyncVerificationOptionsV1 = Omit<KnowledgeKeyRotationVerificationOptionsV1, 'verifySignature'> & {
@@ -111,6 +117,7 @@ export function verifyKnowledgeKeyRotationV5(
 ): void {
   validateKeyring(keyring);
   validateRotation(record);
+  assertIssuerAuthorized(record, options);
   if (!isNonNegativeSafeInteger(options.now) || record.issuedAt > options.now || options.now >= record.expiresAt) throw new Error('V5 key rotation is outside its validity window.');
   const issuerKey = keyring.keys.find((key) => key.principal === record.issuer && key.keyId === record.issuerKeyId);
   if (!issuerKey || issuerKey.algorithm !== record.algorithm || !isKeyValidAt(issuerKey, record.issuedAt) || !isKeyValidAt(issuerKey, options.now)) throw new Error('V5 key rotation issuer key is unavailable.');
@@ -130,6 +137,7 @@ export async function verifyKnowledgeKeyRotationV5Async(
 ): Promise<void> {
   validateKeyring(keyring);
   validateRotation(record);
+  assertIssuerAuthorized(record, options);
   if (!isNonNegativeSafeInteger(options.now) || record.issuedAt > options.now || options.now >= record.expiresAt) throw new Error('V5 key rotation is outside its validity window.');
   const issuerKey = keyring.keys.find((key) => key.principal === record.issuer && key.keyId === record.issuerKeyId);
   if (!issuerKey || issuerKey.algorithm !== record.algorithm || !isKeyValidAt(issuerKey, record.issuedAt) || !isKeyValidAt(issuerKey, options.now)) throw new Error('V5 key rotation issuer key is unavailable.');
@@ -218,6 +226,49 @@ function validateRotation(record: KnowledgeKeyRotationRecordV1): void {
   if (record.notAfter !== undefined && (!isNonNegativeSafeInteger(record.notAfter) || record.notAfter <= record.notBefore)) throw new Error('Invalid V5 key rotation notAfter.');
   if (record.revokedAt !== undefined && (!isNonNegativeSafeInteger(record.revokedAt) || record.revokedAt < record.notBefore)) throw new Error('Invalid V5 key rotation revokedAt.');
   if (record.previousKeyId !== undefined && (typeof record.previousKeyId !== 'string' || !record.previousKeyId || record.previousKeyId === record.keyId)) throw new Error('Invalid V5 key rotation predecessor.');
+}
+
+function assertIssuerAuthorized(
+  record: KnowledgeKeyRotationRecordV1,
+  options: Pick<KnowledgeKeyRotationVerificationOptionsV1, 'authorizedIssuers'>,
+): void {
+  if (record.issuer === record.principal) return;
+  if (!options || typeof options !== 'object') {
+    throw new Error('V5 key rotation issuer is not authorized for this principal.');
+  }
+  let raw: unknown;
+  try {
+    raw = Object.prototype.hasOwnProperty.call(options, 'authorizedIssuers')
+      ? options.authorizedIssuers
+      : undefined;
+  } catch {
+    throw new Error('Malformed V5 key rotation authorizedIssuers.');
+  }
+  if (raw === undefined) {
+    throw new Error('V5 key rotation issuer is not authorized for this principal.');
+  }
+  const issuers: string[] = [];
+  try {
+    if (!Array.isArray(raw)) {
+      throw new Error('Malformed V5 key rotation authorizedIssuers.');
+    }
+    const length = raw.length;
+    for (let i = 0; i < length; i += 1) {
+      if (!Object.prototype.hasOwnProperty.call(raw, i)) {
+        throw new Error('Malformed V5 key rotation authorizedIssuers.');
+      }
+      const item: unknown = raw[i];
+      if (typeof item !== 'string' || item.length === 0) {
+        throw new Error('Malformed V5 key rotation authorizedIssuers.');
+      }
+      issuers.push(item);
+    }
+  } catch {
+    throw new Error('Malformed V5 key rotation authorizedIssuers.');
+  }
+  if (!issuers.includes(record.issuer)) {
+    throw new Error('V5 key rotation issuer is not authorized for this principal.');
+  }
 }
 
 function isNonNegativeSafeInteger(value: unknown): value is number {
