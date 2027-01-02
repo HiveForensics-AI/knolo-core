@@ -20,6 +20,7 @@ export {
   DurableKnowledgeQueryIndexStoreV5,
 } from './knowledge_query_v5.node.js';
 export { DurableKnowledgeSyncReplayStoreV5 } from './knowledge_sync_v5.node.js';
+export type { DurableKnowledgeSyncReplayStoreOptionsV1 } from './knowledge_sync_v5.node.js';
 export { createKnowledgeStudioServiceV5 } from './knowledge_studio_v5.node.js';
 export type {
   KnowledgeStudioServiceOptionsV1,

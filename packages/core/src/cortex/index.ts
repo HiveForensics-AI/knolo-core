@@ -29,6 +29,7 @@ export type {
   CortexMode,
   CortexPolicyV1,
   CortexQueryReceiptV1,
+  CortexRejectedRefV1,
   CortexRoundV1,
   CortexTraceV1,
   CortexVerification,
@@ -38,8 +39,18 @@ export { cortexAnswerRoot, cortexEvidenceRoot, cortexQuestionDigest, cortexTrace
 export { validateCortexTrace } from './validate.js';
 export { explainCortexAnswer, explainCortexTrace } from './explain.js';
 export { createCortexSession } from './session.js';
-export type { CortexModelAdapter, CortexSession } from './session.js';
-export type { CortexRetriever } from './retrieve.js';
+export type {
+  CortexModelAdapter,
+  CortexPlanOutput,
+  CortexRefineInput,
+  CortexRefineOutput,
+  CortexSelectInput,
+  CortexSelectOutput,
+  CortexSession,
+  CortexSynthesizeInput,
+  CortexSynthesizeOutput,
+} from './session.js';
+export type { CortexRetriever, CortexRetrieverResult } from './retrieve.js';
 export { askCortex, runCortexRetrievalRound } from './loop.js';
 export { verifyCortexAnswer } from './verify.js';
 export { createCortexDossier, verifyCortexDossier } from './dossier.js';

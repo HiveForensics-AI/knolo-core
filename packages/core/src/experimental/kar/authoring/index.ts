@@ -39,11 +39,13 @@ export type {
   CegRelationSource,
   CegSourceFragment,
   CegSourceV1,
+  InterpretedSource,
 } from './model.js';
 export { canonicalCegSource, interpretCegSource } from './model.js';
 export { parseCegSource } from './parse.js';
 export { openEvidenceCatalog } from './catalog.js';
 export type { EvidenceCatalog, EvidenceObject } from './catalog.js';
+export type { KarImageInput } from '../v5.js';
 export {
   CegSourceBuilder,
   addCegBinding,
@@ -96,8 +98,13 @@ export {
   regexIsSafe,
 } from './domain.js';
 export type {
+  DomainBindingRule,
+  DomainConcept,
+  DomainConceptKind,
   DomainPackV1,
+  DomainRelationRef,
   DomainRule,
+  InterpretedDomain,
   PolicyClass,
   ProducerLimits,
 } from './domain.js';
@@ -112,6 +119,7 @@ export {
   renderProducerReview,
 } from './proposals.js';
 export type {
+  CegAliasProposal,
   CegObservation,
   CegProducerProvenance,
   CegProducerRun,
