@@ -32,9 +32,21 @@ function specifierFor(candidate) {
       (_, scheme) => `${scheme.toLowerCase()}:`
     );
     if (normalized.startsWith('file:')) {
+      let url;
       let filePath;
       try {
-        filePath = fileURLToPath(new URL(normalized));
+        url = new URL(normalized);
+      } catch {
+        throw new TypeError('Core module candidate must be a valid file URL.');
+      }
+      if (url.username || url.password) {
+        throw new TypeError('Core module file URL must not contain credentials.');
+      }
+      if (url.hostname && url.hostname.toLowerCase() !== 'localhost') {
+        throw new TypeError('Core module file URL must refer to the local host.');
+      }
+      try {
+        filePath = fileURLToPath(url);
       } catch {
         throw new TypeError('Core module candidate must be a valid file URL.');
       }

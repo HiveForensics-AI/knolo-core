@@ -1052,3 +1052,23 @@ test('mount add still refuses default-allow policy when mcp:reader is explicitly
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('loadCoreModule rejects remote file URL hosts and embedded credentials', async () => {
+  const { loadCoreModule } = await import('../bin/load-core.mjs');
+  await assert.rejects(
+    () =>
+      loadCoreModule(['file://attacker.example/share/evil.mjs'], () => true),
+    (err) => err instanceof TypeError && /local host/i.test(err.message)
+  );
+  await assert.rejects(
+    () => loadCoreModule(['FILE://192.0.2.1/share/evil.mjs'], () => true),
+    (err) => err instanceof TypeError && /local host/i.test(err.message)
+  );
+  await assert.rejects(
+    () =>
+      loadCoreModule(['file://user:pass@localhost/tmp/mod.mjs'], () => true),
+    (err) =>
+      err instanceof TypeError &&
+      /valid file URL|credentials/i.test(err.message)
+  );
+});
