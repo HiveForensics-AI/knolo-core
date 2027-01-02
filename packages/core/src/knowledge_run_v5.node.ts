@@ -2,9 +2,10 @@ import {
   closeSync,
   constants as fsConstants,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
+  readSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -32,6 +33,11 @@ import {
   type KnowledgeRunV1,
 } from './knowledge_run_v5.js';
 
+const MAX_RUN_STORE_BYTES = 64 * 1024 * 1024;
+const READ_CHUNK_BYTES = 65536;
+const MAX_SNAPSHOT_ARRAY_LEN = 1_000_000;
+const MAX_SNAPSHOT_NODES = 100_000;
+
 export class DurableKnowledgeRunStoreV5 {
   private readonly lockPath: string;
   private closed = false;
@@ -48,6 +54,7 @@ export class DurableKnowledgeRunStoreV5 {
     initial?: KnowledgeRunV1
   ): DurableKnowledgeRunStoreV5 {
     validateStoreFilePath(filePath, 'V5 durable run store');
+    assertNotExistingNonRegularFile(filePath, 'V5 durable run store');
     const lockPath = `${filePath}.lock`;
     mkdirSync(dirname(filePath), { recursive: true });
     acquireLock(lockPath, filePath, 'V5 run store');
@@ -181,11 +188,31 @@ function validateStoreFilePath(filePath: string, label: string): void {
     filePath.endsWith('/') ||
     filePath.endsWith('\\') ||
     filePath === '.' ||
-    filePath === '..'
+    filePath === '..' ||
+    filePath.endsWith('/.') ||
+    filePath.endsWith('\\.') ||
+    filePath.endsWith('/..') ||
+    filePath.endsWith('\\..')
   ) {
     throw new Error(
       `${label} filePath must name a file rather than a directory path.`
     );
+  }
+}
+
+function assertNotExistingNonRegularFile(
+  filePath: string,
+  label: string
+): void {
+  let stat: ReturnType<typeof lstatSync>;
+  try {
+    stat = lstatSync(filePath, { bigint: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  if (stat.isSymbolicLink() || stat.isDirectory() || !stat.isFile()) {
+    throw new Error(`${label} path is not a regular file: ${filePath}.`);
   }
 }
 
@@ -217,108 +244,233 @@ function releaseLockQuietly(lockPath: string): void {
 }
 
 function readRegularFileSync(filePath: string, label: string): Uint8Array {
-  const flags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+  const lstat = lstatSync(filePath, { bigint: true });
+  if (lstat.isSymbolicLink() || !lstat.isFile()) {
+    throw new Error(`${label} path is not a regular file: ${filePath}.`);
+  }
+  const flags =
+    fsConstants.O_RDONLY |
+    (fsConstants.O_NONBLOCK ?? 0) |
+    (fsConstants.O_NOFOLLOW ?? 0);
   let fd: number;
   try {
     fd = openSync(filePath, flags);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EISDIR') {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP' || code === 'EISDIR') {
       throw new Error(`${label} path is not a regular file: ${filePath}.`);
     }
     throw error;
   }
   try {
-    const stat = fstatSync(fd);
+    const stat = fstatSync(fd, { bigint: true });
     if (!stat.isFile()) {
       throw new Error(`${label} path is not a regular file: ${filePath}.`);
     }
-    return new Uint8Array(readFileSync(fd));
+    const sameDev =
+      lstat.dev === 0n || stat.dev === 0n || lstat.dev === stat.dev;
+    if (
+      !sameDev ||
+      (lstat.ino !== 0n && stat.ino !== 0n && lstat.ino !== stat.ino)
+    ) {
+      throw new Error(`${label} path changed during open: ${filePath}.`);
+    }
+    if (stat.size > BigInt(MAX_RUN_STORE_BYTES)) {
+      throw new Error(`${label} exceeds ${MAX_RUN_STORE_BYTES} bytes.`);
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const scratch = new Uint8Array(READ_CHUNK_BYTES);
+    while (true) {
+      const remaining = MAX_RUN_STORE_BYTES + 1 - total;
+      const toRead = Math.min(remaining, scratch.byteLength);
+      const bytesRead = readSync(fd, scratch, 0, toRead, null);
+      if (bytesRead <= 0) break;
+      total += bytesRead;
+      if (total > MAX_RUN_STORE_BYTES) {
+        throw new Error(`${label} exceeds ${MAX_RUN_STORE_BYTES} bytes.`);
+      }
+      const owned = new Uint8Array(bytesRead);
+      owned.set(scratch.subarray(0, bytesRead));
+      chunks.push(owned);
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
   } finally {
     closeSync(fd);
   }
 }
 
-
-const NOOP = (): void => {};
-const OBJECT_TO_STRING = Object.prototype.toString;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
-const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_KEYS = Object.keys;
+const OBJ_TO_STRING = Object.prototype.toString;
+const OBJ_DEFINE_PROPERTY = Object.defineProperty;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
     : undefined;
-const DATA_VIEW_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'byteLength'
-)?.get;
-const TYPED_ARRAY_TAG_PROBE = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag
-)?.get;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const ERROR_IS_ERROR = (
-  Error as unknown as { isError?: (value: unknown) => boolean }
-).isError;
-
-function hasExoticBrand(value: object): boolean {
-  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) return true;
-  if (typeof ERROR_IS_ERROR === 'function') {
-    if (ERROR_IS_ERROR(value)) return true;
-  } else {
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const WEAK_PROBE: object = {};
+const WELL_KNOWN_SYMBOLS: ReadonlySet<symbol> = new Set(
+  Object.getOwnPropertyNames(Symbol)
+    .map((key) => (Symbol as unknown as Record<string, unknown>)[key])
+    .filter((value): value is symbol => typeof value === 'symbol')
+);
+const DOM_EXCEPTION_GETTER: (() => unknown) | undefined = (() => {
+  if (typeof DOMException !== 'function' || !DOMException.prototype) {
+    return undefined;
+  }
+  for (const prop of ['name', 'message', 'code'] as const) {
+    const getter = Object.getOwnPropertyDescriptor(
+      DOMException.prototype,
+      prop
+    )?.get;
+    if (typeof getter !== 'function') continue;
     try {
-      if (OBJECT_TO_STRING.call(value) === '[object Error]') return true;
+      let threwPlain = false;
+      try {
+        REFLECT_APPLY(getter, {}, []);
+      } catch {
+        threwPlain = true;
+      }
+      if (!threwPlain) continue;
+
+      let threwFake = false;
+      try {
+        REFLECT_APPLY(getter, { name: 'x', message: 'y', code: 1 }, []);
+      } catch {
+        threwFake = true;
+      }
+      if (!threwFake) continue;
+
+      REFLECT_APPLY(
+        getter,
+        Object.setPrototypeOf(new DOMException(''), null),
+        []
+      );
+      REFLECT_APPLY(
+        getter,
+        Object.setPrototypeOf(new DOMException(''), Object.prototype),
+        []
+      );
+      return getter;
     } catch {
-      return true;
+      // Probe failed for this getter; try next.
     }
   }
+  return undefined;
+})();
+const DOM_EXCEPTION_BRAND_SYMBOLS: readonly symbol[] = (() => {
+  if (typeof DOMException !== 'function') return [];
   try {
-    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+    return Object.getOwnPropertySymbols(new DOMException('')).filter(
+      (sym) => !WELL_KNOWN_SYMBOLS.has(sym)
+    );
+  } catch {
+    return [];
+  }
+})();
+
+function hasExoticBrand(value: object): boolean {
+  try {
+    if (ArrayBuffer.isView(value)) return true;
+    if (
+      types.isNativeError(value) ||
+      types.isPromise(value) ||
+      types.isDate(value) ||
+      types.isRegExp(value) ||
+      types.isMap(value) ||
+      types.isSet(value) ||
+      types.isWeakMap(value) ||
+      types.isWeakSet(value) ||
+      types.isAnyArrayBuffer(value) ||
+      types.isArrayBufferView(value) ||
+      types.isBoxedPrimitive(value) ||
+      types.isArgumentsObject(value) ||
+      types.isGeneratorObject(value) ||
+      types.isAsyncFunction(value) ||
+      types.isMapIterator(value) ||
+      types.isSetIterator(value) ||
+      types.isModuleNamespaceObject(value) ||
+      types.isExternal(value) ||
+      types.isCryptoKey(value) ||
+      types.isKeyObject(value)
+    ) {
+      return true;
+    }
+    if (value instanceof Error) return true;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
   } catch {
     return true;
   }
-  if (TYPED_ARRAY_TAG_PROBE) {
+  if (WEAK_REF_DEREF) {
     try {
-      if (TYPED_ARRAY_TAG_PROBE.call(value) !== undefined) return true;
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
     } catch {
-      // Non-TypedArray throws or returns undefined.
+      /* not WeakRef */
     }
   }
-  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
-  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
-  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
-  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
-  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
-  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
-  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
-  if (ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
-    try { ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not ArrayBuffer */ }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
-    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not SharedArrayBuffer */ }
+  if (URL_HREF) {
+    try {
+      REFLECT_APPLY(URL_HREF, value, []);
+      return true;
+    } catch {
+      /* not URL */
+    }
   }
-  if (DATA_VIEW_BYTE_LENGTH_PROBE) {
-    try { DATA_VIEW_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not DataView */ }
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['']);
+      return true;
+    } catch {
+      /* not URLSearchParams */
+    }
   }
-  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
-  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
-  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
-  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
-  if (BIGINT_VALUE_OF) {
-    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+  if (DOM_EXCEPTION_GETTER) {
+    try {
+      REFLECT_APPLY(DOM_EXCEPTION_GETTER, value, []);
+      return true;
+    } catch {
+      /* not DOMException */
+    }
+  }
+  if (DOM_EXCEPTION_BRAND_SYMBOLS.length > 0) {
+    try {
+      for (const sym of DOM_EXCEPTION_BRAND_SYMBOLS) {
+        if (REFLECT_APPLY(HAS_OWN, value, [sym])) return true;
+      }
+    } catch {
+      return true;
+    }
   }
   return false;
 }
@@ -326,17 +478,13 @@ function hasExoticBrand(value: object): boolean {
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
-    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
-    const proto = Object.getPrototypeOf(value);
+    if (ARRAY_IS_ARRAY(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
     if (proto !== Object.prototype && proto !== null) return false;
     return !hasExoticBrand(value);
   } catch {
     return false;
   }
-}
-
-function hasOwn(obj: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
@@ -354,20 +502,25 @@ const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
 )?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 
+const typedArrayCopyWithin = typedArrayPrototype.copyWithin;
+
 function copyUint8ArrayViaSlots(value: Uint8Array): Uint8Array {
+  if (typeof typedArrayCopyWithin === 'function') {
+    REFLECT_APPLY(typedArrayCopyWithin, value, [0, 0, 0]);
+  }
   const buffer = typedArrayBufferGetter
-    ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+    ? (REFLECT_APPLY(typedArrayBufferGetter, value, []) as ArrayBufferLike)
     : value.buffer;
   if (types.isArrayBuffer(buffer)) {
-    arrayBufferSlice.call(buffer, 0, 0);
+    REFLECT_APPLY(arrayBufferSlice, buffer, [0, 0]);
   } else if (!types.isSharedArrayBuffer(buffer)) {
     throw new Error('Malformed V5 durable run.');
   }
   const byteOffset = typedArrayByteOffsetGetter
-    ? Number(typedArrayByteOffsetGetter.call(value))
+    ? Number(REFLECT_APPLY(typedArrayByteOffsetGetter, value, []))
     : value.byteOffset;
   const byteLength = typedArrayByteLengthGetter
-    ? Number(typedArrayByteLengthGetter.call(value))
+    ? Number(REFLECT_APPLY(typedArrayByteLengthGetter, value, []))
     : value.byteLength;
   const view = new Uint8Array(buffer, byteOffset, byteLength);
   const copy = new Uint8Array(byteLength);
@@ -378,29 +531,39 @@ function copyUint8ArrayViaSlots(value: Uint8Array): Uint8Array {
 function snapshotValue(
   value: unknown,
   depth: number,
-  active: Set<object>
+  active: Set<object>,
+  budget: { count: number }
 ): unknown {
   if (
     value === null ||
     value === undefined ||
     typeof value === 'boolean' ||
-    typeof value === 'number' ||
     typeof value === 'bigint' ||
     typeof value === 'string'
   ) {
     return value;
   }
-  if (types.isUint8Array(value)) {
-    try {
-      return copyUint8ArrayViaSlots(value);
-    } catch {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || Object.is(value, -0)) {
       throw new Error('Malformed V5 durable run.');
     }
+    return value;
+  }
+  if (typeof value !== 'object') {
+    throw new Error('Malformed V5 durable run.');
+  }
+  try {
+    if (types.isUint8Array(value)) {
+      return copyUint8ArrayViaSlots(value);
+    }
+  } catch {
+    throw new Error('Malformed V5 durable run.');
   }
   if (depth > V5_MAX_CBOR_DEPTH + 8) {
     throw new Error('Malformed V5 durable run.');
   }
-  if (typeof value !== 'object') {
+  budget.count += 1;
+  if (budget.count > MAX_SNAPSHOT_NODES) {
     throw new Error('Malformed V5 durable run.');
   }
   if (active.has(value)) {
@@ -408,23 +571,87 @@ function snapshotValue(
   }
   active.add(value);
   try {
-    if (Array.isArray(value)) {
-      const copy: unknown[] = new Array(value.length);
-      for (let i = 0; i < value.length; i += 1) {
-        if (!hasOwn(value, i)) {
+    let isArr: boolean;
+    try {
+      isArr = ARRAY_IS_ARRAY(value);
+    } catch {
+      throw new Error('Malformed V5 durable run.');
+    }
+    if (isArr) {
+      let len: unknown;
+      try {
+        len = (value as unknown[]).length;
+      } catch {
+        throw new Error('Malformed V5 durable run.');
+      }
+      if (
+        typeof len !== 'number' ||
+        !Number.isSafeInteger(len) ||
+        Object.is(len, -0) ||
+        len < 0 ||
+        len > MAX_SNAPSHOT_ARRAY_LEN
+      ) {
+        throw new Error('Malformed V5 durable run.');
+      }
+      if (len > 0) {
+        let hasEdge: boolean;
+        try {
+          hasEdge =
+            REFLECT_APPLY(HAS_OWN, value, [0]) &&
+            REFLECT_APPLY(HAS_OWN, value, [len - 1]);
+        } catch {
           throw new Error('Malformed V5 durable run.');
         }
-        copy[i] = snapshotValue(value[i], depth + 1, active);
+        if (!hasEdge) {
+          throw new Error('Malformed V5 durable run.');
+        }
+      }
+      const copy: unknown[] = [];
+      for (let i = 0; i < len; i += 1) {
+        let elem: unknown;
+        try {
+          if (!REFLECT_APPLY(HAS_OWN, value, [i])) {
+            throw new Error('Malformed V5 durable run.');
+          }
+          elem = (value as unknown[])[i];
+        } catch {
+          throw new Error('Malformed V5 durable run.');
+        }
+        copy.push(snapshotValue(elem, depth + 1, active, budget));
+      }
+      let endLen: unknown;
+      try {
+        endLen = (value as unknown[]).length;
+      } catch {
+        throw new Error('Malformed V5 durable run.');
+      }
+      if (!Object.is(endLen, len)) {
+        throw new Error('Malformed V5 durable run.');
       }
       return copy;
     }
     if (!isPlainObject(value)) {
       throw new Error('Malformed V5 durable run.');
     }
+    let keys: string[];
+    try {
+      keys = OBJ_KEYS(value);
+    } catch {
+      throw new Error('Malformed V5 durable run.');
+    }
     const copy: Record<string, unknown> = {};
-    for (const key of Object.keys(value)) {
-      Object.defineProperty(copy, key, {
-        value: snapshotValue(value[key], depth + 1, active),
+    for (const key of keys) {
+      let propVal: unknown;
+      try {
+        if (!REFLECT_APPLY(HAS_OWN, value, [key])) {
+          throw new Error('Malformed V5 durable run.');
+        }
+        propVal = value[key];
+      } catch {
+        throw new Error('Malformed V5 durable run.');
+      }
+      OBJ_DEFINE_PROPERTY(copy, key, {
+        value: snapshotValue(propVal, depth + 1, active, budget),
         enumerable: true,
         writable: true,
         configurable: true,
@@ -440,7 +667,9 @@ function snapshotVerifiedRun(input: unknown): KnowledgeRunV1 {
   if (!isPlainObject(input)) {
     throw new Error('Malformed V5 durable run.');
   }
-  const snapped = snapshotValue(input, 0, new Set<object>()) as KnowledgeRunV1;
+  const snapped = snapshotValue(input, 0, new Set<object>(), {
+    count: 0,
+  }) as KnowledgeRunV1;
   return ownKnowledgeRunV1(
     deserializeKnowledgeRunV1(serializeKnowledgeRunV1(snapped))
   );
