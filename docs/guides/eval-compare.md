@@ -10,13 +10,14 @@ knolo eval compare --questions questions.json --before baseline.json --after aft
 ```
 
 The question set uses `knolo-eval-questions-v1`. Each question has a stable
-id, the question text, an expected answer or accepted variants, expected
+unique id, the question text, an expected answer or accepted variants, expected
 sources, and whether the correct behavior is to abstain.
 
 `eval run` searches the local pack, records an extractive answer or an
 abstention, and writes `knolo-eval-results-v1`. Default runs stay local and
 do not call a model. A baseline system can be compared by importing a
-matching results file.
+matching results file. Each results file must contain at most one row per
+question ID; duplicate IDs are rejected rather than silently overwritten.
 
 Scoring is deterministic:
 
