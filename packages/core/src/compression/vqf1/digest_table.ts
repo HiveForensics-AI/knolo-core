@@ -35,6 +35,13 @@ export class VqfDigestTable {
     digests: Iterable<string>,
     options: VqfTableLimits = {}
   ): VqfDigestTable {
+    if (
+      digests === null ||
+      typeof digests !== 'object' ||
+      typeof (digests as Iterable<string>)[Symbol.iterator] !== 'function'
+    ) {
+      throw new TypeError('Expected VQF digest input to be an iterable collection.');
+    }
     const limits = tableLimits(options);
     const unique = new Map<string, Uint8Array>();
     let count = 0;
@@ -61,6 +68,9 @@ export class VqfDigestTable {
     bytes: Uint8Array,
     options: VqfTableLimits = {}
   ): VqfDigestTable {
+    if (!(bytes instanceof Uint8Array)) {
+      throw new TypeError('Expected VQF digest table bytes to be a Uint8Array.');
+    }
     const limits = tableLimits(options);
     const reader = new VqfByteReader(bytes, limits.maxBytes);
     const count = reader.readUVarintNumber(limits.maxEntries);
