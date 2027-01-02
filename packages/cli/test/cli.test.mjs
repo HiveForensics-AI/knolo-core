@@ -1707,6 +1707,74 @@ test('hub yank posts to the owner-only Bearer endpoint', async () => {
   assert.equal(calls[0].init.body, undefined);
 });
 
+test('commands take the name of an installed pack', async () => {
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const v4 = await core.buildPack([
+    { id: 'docs/refunds.md', text: 'Refunds take 30 days.' },
+  ]);
+  const v5 = (await core.migrateV4ToV5(v4)).image;
+  const home = mkdtempSync(path.join(tmpdir(), 'knolo-cli-named-home-'));
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-named-'));
+  const cache = path.join(home, '.knolo/cache/sha256');
+  mkdirSync(cache, { recursive: true });
+  const install = (bytes, version) => {
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    writeFileSync(path.join(cache, `${sha256}.knolo`), bytes);
+    return { version, sha256 };
+  };
+  const packs = {
+    'acme/refunds': install(v4, '1.2.0'),
+    'acme/image': install(v5, '2.0.0'),
+    'acme/missing': { version: '3.0.0', sha256: 'a'.repeat(64) },
+  };
+  writeFileSync(path.join(cwd, 'knolo.lock.json'), JSON.stringify({ packs }));
+  writeFileSync(path.join(cwd, 'copy.knolo'), v4);
+
+  const knolo = (...args) => {
+    const env = { ...process.env, HOME: home, USERPROFILE: home };
+    const options = { cwd, env, encoding: 'utf8' };
+    return spawnSync(process.execPath, [cliPath, ...args], options);
+  };
+  const pack = ['--pack', 'acme/refunds'];
+  const eql = 'FROM chunk SEARCH "Refunds" LIMIT 1';
+  for (const [args, expected] of [
+    [['query', 'refunds', ...pack, '--receipt', 'r.json'], /docs\/refunds\.md/],
+    [['query', 'refunds', '--pack', 'acme/refunds@1.2.0'], /30 days/],
+    [['query', eql, '--pack', 'acme/image'], /30 days/],
+    [['explain', 'r.json', ...pack], /"verified": true/],
+    [['inspect', 'acme/refunds'], /"format": "v4"/],
+    [['verify', 'acme/image'], /"format": "v5-knowledge-image"/],
+    [['diff', 'acme/refunds', 'copy.knolo'], /"equal": true/],
+    [['v5', 'info', 'acme/image'], /"valid": true/],
+    [['v5', 'query', 'acme/image', eql], /30 days/],
+  ]) {
+    const { status, stdout, stderr } = knolo(...args);
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, expected);
+  }
+  for (const [name, message] of [
+    ['acme/refunds@1.0.0', /knolo\.lock\.json pins acme\/refunds at 1\.2\.0/],
+    ['acme/other', /no pack acme\/other\. .* "knolo add acme\/other"/],
+    ['acme/missing', /not in the cache .* "knolo add acme\/missing@3\.0\.0"/],
+  ])
+    assert.match(knolo('verify', name).stderr, message);
+
+  const migrate = knolo('migrate', 'acme/refunds', '--out', 'new.knolo');
+  assert.match(migrate.stderr, /already v4/);
+
+  // The pin decides, not the name of the cached file.
+  const cached = path.join(cache, `${packs['acme/refunds'].sha256}.knolo`);
+  writeFileSync(cached, v5);
+  assert.match(knolo('verify', 'acme/refunds').stderr, /not match its pin/);
+
+  // A file with the same path comes first.
+  mkdirSync(path.join(cwd, 'acme'));
+  writeFileSync(path.join(cwd, 'acme/refunds'), v4);
+  assert.match(knolo('verify', 'acme/refunds').stdout, /"format": "v4"/);
+});
+
 test('hub add fetches the manifest then Blob, verifies bytes, caches, and locks atomically', async () => {
   const { runHubAdd } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
