@@ -24,9 +24,19 @@ if [ ! -f "$PACK_PATH" ]; then
 fi
 
 node --input-type=module - "$PACK_PATH" "$PACK_LABEL" "$ARGS_FILE" <<'EOF'
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 
+const MAX_PACK_BYTES = 8 * 1024 * 1024;
 const [packPath, label, outPath] = process.argv.slice(2);
+if (!label || !label.trim() || label.includes('\0')) {
+  console.error('PACK_LABEL must be a non-empty string without NUL bytes.');
+  process.exit(1);
+}
+const st = statSync(packPath);
+if (!st.isFile() || st.size === 0 || st.size > MAX_PACK_BYTES) {
+  console.error(`PACK_PATH must be a non-empty regular file <= 8 MiB: ${packPath}`);
+  process.exit(1);
+}
 const bytes = readFileSync(packPath);
 const renderedBytes = bytes.length
   ? ` ${Array.from(bytes, (value) => `${value}`).join('; ')} `
