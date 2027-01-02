@@ -39,6 +39,10 @@ Load the YAML in your host application and pass it to the agent runtime
 alongside a mounted Knowledge Image. Retrieval uses the namespace and topK
 from the file. The tool policy controls which tools the agent can call.
 
+Check the definition with `validateAgentDefinition` from `@knolo/core` first.
+It reports a misspelled field, such as `toolPolcy`, which would otherwise allow
+every tool. Put your own values in `metadata`.
+
 These are starting points. Adapt the system prompt, namespaces, and tool
 policy for your own knowledge base.
 

@@ -59,8 +59,9 @@ const docs = [
 
 const bytes = await buildPack(docs);
 const kb = await mountPack({ src: bytes });
-const hits = query(kb, '"react native bridge" throttling', { topK: 5 });
-const patch = makeContextPatch(hits, { budget: "small" });
+const question = '"react native bridge" throttling';
+const hits = query(kb, question, { topK: 5 });
+const patch = makeContextPatch(hits, { budget: "small", query: question });
 ```
 
 ### CLI build
@@ -80,6 +81,8 @@ npx knolo docs.json knowledge.knolo --agents ./examples/agents
 ### Agents and namespace binding
 
 When agent definitions are embedded into `meta.agents`, `resolveAgent(pack, { agentId, query, patch })` enforces **strict namespace binding**: `retrievalDefaults.namespace` always wins over caller `query.namespace`. This keeps retrieval deterministic and on-policy for each agent.
+
+`buildPack` and `validateAgentDefinition` reject a definition with a field they do not know, because a misspelled `toolPolicy` would allow every tool. Put your own values in `metadata`.
 
 ---
 
@@ -112,6 +115,7 @@ type BuildInputDoc = {
 
 ```ts
 const bytes: Uint8Array = await buildPack(docs: BuildInputDoc[], {
+  analyzer?: string; // how text is split into words, see "Languages"
   semantic?: {
     enabled: boolean;
     modelId: string;
@@ -130,6 +134,26 @@ const bytes: Uint8Array = await buildPack(docs: BuildInputDoc[], {
 * Provide `heading` for stronger field boosts.
 * Use stable `id` if you want `hit.source`.
 
+### Languages
+
+The default profile `knolo-analyzer/en-technical-v1` splits text at spaces and drops every accent and vowel sign. That fits English and most languages with Latin, Greek, or Cyrillic letters. For other languages, build the pack with `knolo-analyzer/multilingual-general-v2`:
+
+```ts
+const bytes = await buildPack(docs, {
+  analyzer: 'knolo-analyzer/multilingual-general-v2',
+});
+```
+
+| Text | Default profile | `multilingual-general-v2` |
+| --- | --- | --- |
+| Chinese, Japanese, Thai, Lao, Khmer, Burmese | A whole sentence is one word, so a question for `返金` finds nothing | Indexed by character and by pairs of neighbours |
+| Korean | `환불` does not find `환불은` | The same pairs, so the word is found with every particle |
+| Hindi, Bengali, Tamil, and other languages with vowel signs | `काल` (time) and `कील` (nail) are the same word | Vowel signs stay |
+| Japanese voiced sounds | `ガラス` (glass) and `カラス` (crow) are the same word | They stay different |
+| English and Latin accents | `café` finds `cafe` | The same words, hits, and scores |
+
+The profile is stored in the pack, and `query()`, receipts, and live packs follow it. Mixed text is fine. The index of a Chinese or Japanese text gets larger, because every character is stored twice. Versions before this profile open such a pack, but look up words the old way. The exact rules are pinned in `conformance/analyzers/multilingual-general-v2.json`.
+
 ---
 
 ## Querying & Results
@@ -147,7 +171,7 @@ type QueryOptions = {
     enabled?: boolean;         // default true
     docs?: number;             // top seed docs, default 3
     terms?: number;            // expanded lexical terms, default 4
-    weight?: number;           // tf scaling for expansion terms, default 0.35
+    weight?: number;           // share of all added terms together, default 0.35
     minTermLength?: number;    // default 3
   };
   semantic?: {
@@ -204,6 +228,8 @@ if (hasSemantic(pack)) {
 
 `validateQueryOptions(...)` and `validateSemanticQueryOptions(...)` throw useful errors for invalid option types/ranges (for example `topK`, `queryExpansion.docs`, `topN`, `minLexConfidence`, blend weights, and missing `Float32Array` embedding types).
 
+`query()` searches for the topic of a question. It leaves out words that only phrase it, such as `how`, `do`, and `can you tell me about`, as long as the pack has a word of the topic. A query that is not in the form of a question, such as `A record`, is searched as written. Quoted words, negations, the last word, and words with a capital letter inside a sentence (`IT`, `May`) always count. The word list is English. With `queryExpansion: { enabled: false }`, every word counts as written.
+
 **What the ranker does**
 
 1. Enforces quoted/required phrases (hard filter)
@@ -229,8 +255,10 @@ type ContextPatch = {
   facts: Array<{ s: string; p: string; o: string; evidence?: number[] }>;
 };
 
-const patch = makeContextPatch(hits, { budget: "mini" | "small" | "full" });
+const patch = makeContextPatch(hits, { budget: "mini" | "small" | "full", query: question });
 ```
+
+A long block is cut to the budget. With `query`, the snippet shows the part of the block with the most words of the question, and starts with `…` when text before it is left out. Without `query`, it shows the start of the block.
 
 **Budgets**
 
@@ -281,7 +309,7 @@ query(pack, "throttle bridge", {
 });
 ```
 
-This keeps retrieval lexical/deterministic while increasing recall for related vocabulary found in top-ranked seed blocks.
+This keeps retrieval lexical/deterministic while increasing recall for related vocabulary found in top-ranked seed blocks. The added terms are ranked on their own, and all of them together add `weight` times the score of one term, so the words of the question decide the order.
 
 ### Optional semantic rerank (hybrid MVP)
 

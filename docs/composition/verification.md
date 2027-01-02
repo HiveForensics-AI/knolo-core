@@ -1,5 +1,7 @@
 # Composition verification
 
+A refused check returns `ok: false` with a `code`, a `path` when one field or member is to blame, and a `message` that says why, for example `Missing material for notes.`
+
 `verifyCompositionRecord` recomputes `compositionRoot` before it walks members. A mismatch returns `COMPOSITION_ROOT_MISMATCH` and stops. `assertCompositionRoot` is the same check for attestation create and for `knolo attest verify --composition`, and it runs before member bytes are loaded. Supplied bytes are mounted or inspected with the existing V5 and V4 verifiers. A mounted image that disagrees with the record returns `COMPOSITION_DIGEST_MISMATCH`.
 
 Missing bytes fail only when `requireMaterial` is set or `availability` is `material`. Digest mode without bytes returns success and reports each member as digest-bound.

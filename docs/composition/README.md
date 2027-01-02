@@ -22,7 +22,7 @@ import {
 
 `compositionRoot` is `digestDomain('composition-record', canonicalCbor(body))`. The stored `compositionRoot` field is not part of that preimage. The same rule applies to `excerptRoot`, `attestationRoot`, and `signatureRoot`.
 
-A member keeps the role fixed by its kind: `dependency`, `evidence`, `vocabulary`, `excerpt`, or `nested`. Role does not grant precedence. The same alias, or the same primary identity, fails closed. The host image is not also a member.
+A member keeps the role fixed by its kind: `dependency`, `evidence`, `vocabulary`, `excerpt`, or `nested`. Role does not grant precedence. The same alias, or the same primary identity, fails closed. The host image is not also a member. An alias has 1–128 characters and no whitespace. `host` is reserved for the host image.
 
 `availability: material` requires every member's bytes. `availability: digest` commits to digests only. Supplied bytes are always checked. Upgrading digest to material changes `compositionRoot` when the bytes were not already committed.
 
@@ -38,7 +38,7 @@ Policy lives inside the composition root: `{ default, allow, deny }`. An explici
 
 `used` does not mean `SATISFIED`. It does not mean a claim is true or false. `SATISFIED` still means only that the declared KAR evidence requirements were met.
 
-The content root has no signer and no clock. An optional Ed25519 envelope covers that root. One signer, no delegation. Core verifies with SubtleCrypto. The CLI signs. Core does not generate keys and does not call `Date.now()`.
+The content root has no signer and no clock. An optional Ed25519 envelope covers that root. One signer, no delegation. Core verifies with SubtleCrypto. Where SubtleCrypto has no Ed25519, for example in Chrome before 137, a signature is refused with `ATTESTATION_INVALID` until you pass your own `verifySignature`. The CLI signs. Core does not generate keys and does not call `Date.now()`.
 
 `createCompositionAttestation` recomputes `compositionRoot` before it writes `attestationRoot`. A stored root that does not match the body is `COMPOSITION_ROOT_MISMATCH`. When a signature names `keyringRoot`, that value must equal `authorityKeyringRootV1` of the supplied keyring. The matching key must satisfy `notBefore <= now`, `now < notAfter`, and `now < revokedAt`. A key outside that window is `ATTESTATION_KEY_MISMATCH`.
 
