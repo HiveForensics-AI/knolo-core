@@ -29,6 +29,34 @@
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "node": [
+        "./dist/node.d.ts"
+      ],
+      "experimental/kar": [
+        "./dist/experimental/kar/index.d.ts"
+      ],
+      "experimental/kar/authoring": [
+        "./dist/experimental/kar/authoring/index.d.ts"
+      ],
+      "kar": [
+        "./dist/kar/index.d.ts"
+      ],
+      "kar/authoring": [
+        "./dist/kar/authoring/index.d.ts"
+      ],
+      "composition": [
+        "./dist/composition/index.d.ts"
+      ],
+      "cortex": [
+        "./dist/cortex/index.d.ts"
+      ],
+      "kite": [
+        "./dist/kite/index.d.ts"
+      ]
+    }
+  },
   "files": [
     "dist"
   ],
