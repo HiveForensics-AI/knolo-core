@@ -56,7 +56,7 @@ export function createKnowledgeSyncSummaryV1(input: KnowledgeImageV5 | ArrayBuff
   if (keyringRoot !== undefined && !isValidDigest(keyringRoot)) {
     throw new Error('Malformed V5 sync keyring root.');
   }
-  const image = isKnowledgeImage(input) ? input : mountKnowledgeImageV5(input);
+  const image = mountVerifiedSyncImage(input);
   const summary = {
     version: 1 as const,
     stateRoot: image.stateRoot,
@@ -71,31 +71,58 @@ export function createKnowledgeSyncSummaryV1(input: KnowledgeImageV5 | ArrayBuff
 }
 
 export function verifyKnowledgeSyncSummaryV5(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array, summary: KnowledgeSyncSummaryV1): void {
-  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
+  let hasOwnKeyringRoot: boolean;
+  let keyringRoot: unknown;
+  let parents: unknown;
+  let version: unknown;
+  let summaryRoot: unknown;
+  let stateRoot: unknown;
+  let commitDigest: unknown;
+  let sequence: unknown;
+  let objectRoot: unknown;
+  let eventRoot: unknown;
+  try {
+    if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
+      throw new Error('V5 sync summary root mismatch.');
+    }
+    hasOwnKeyringRoot = Object.prototype.hasOwnProperty.call(summary, 'keyringRoot');
+    keyringRoot = hasOwnKeyringRoot ? (summary as Record<string, unknown>).keyringRoot : undefined;
+    if (!hasOwnKeyringRoot && 'keyringRoot' in summary && summary.keyringRoot !== undefined) {
+      throw new Error('V5 sync summary root mismatch.');
+    }
+    parents = ownProp(summary, 'parents');
+    if (!Array.isArray(parents)) {
+      throw new Error('V5 sync summary root mismatch.');
+    }
+    version = ownProp(summary, 'version');
+    summaryRoot = ownProp(summary, 'summaryRoot');
+    stateRoot = ownProp(summary, 'stateRoot');
+    commitDigest = ownProp(summary, 'commitDigest');
+    sequence = ownProp(summary, 'sequence');
+    objectRoot = ownProp(summary, 'objectRoot');
+    eventRoot = ownProp(summary, 'eventRoot');
+  } catch {
     throw new Error('V5 sync summary root mismatch.');
   }
-  const hasOwnKeyringRoot = Object.prototype.hasOwnProperty.call(summary, 'keyringRoot');
-  const keyringRoot = hasOwnKeyringRoot ? (summary as Record<string, unknown>).keyringRoot : undefined;
   if (hasOwnKeyringRoot && keyringRoot !== undefined && !isValidDigest(keyringRoot)) {
     throw new Error('Malformed V5 sync keyring root.');
   }
-  if (!hasOwnKeyringRoot && 'keyringRoot' in summary && summary.keyringRoot !== undefined) {
-    throw new Error('V5 sync summary root mismatch.');
-  }
-  const parents = ownProp(summary, 'parents');
-  if (!Array.isArray(parents)) {
-    throw new Error('V5 sync summary root mismatch.');
-  }
   const expected = createKnowledgeSyncSummaryV1(input, keyringRoot as Digest | undefined);
+  let parentsMatch = false;
+  try {
+    parentsMatch = sameStrings(parents, expected.parents);
+  } catch {
+    parentsMatch = false;
+  }
   if (
-    ownProp(summary, 'version') !== 1
-    || ownProp(summary, 'summaryRoot') !== expected.summaryRoot
-    || ownProp(summary, 'stateRoot') !== expected.stateRoot
-    || ownProp(summary, 'commitDigest') !== expected.commitDigest
-    || ownProp(summary, 'sequence') !== expected.sequence
-    || !sameStrings(parents, expected.parents)
-    || ownProp(summary, 'objectRoot') !== expected.objectRoot
-    || ownProp(summary, 'eventRoot') !== expected.eventRoot
+    version !== 1
+    || summaryRoot !== expected.summaryRoot
+    || stateRoot !== expected.stateRoot
+    || commitDigest !== expected.commitDigest
+    || sequence !== expected.sequence
+    || !parentsMatch
+    || objectRoot !== expected.objectRoot
+    || eventRoot !== expected.eventRoot
   ) {
     throw new Error('V5 sync summary root mismatch.');
   }
@@ -107,8 +134,8 @@ export function compareKnowledgeSyncImagesV5(
   localKeyringRoot?: Digest,
   remoteKeyringRoot?: Digest,
 ): KnowledgeSyncPlanV1 {
-  const localImage = isKnowledgeImage(localInput) ? localInput : mountKnowledgeImageV5(localInput);
-  const remoteImage = isKnowledgeImage(remoteInput) ? remoteInput : mountKnowledgeImageV5(remoteInput);
+  const localImage = mountVerifiedSyncImage(localInput);
+  const remoteImage = mountVerifiedSyncImage(remoteInput);
   const local = createKnowledgeSyncSummaryV1(localImage, localKeyringRoot);
   const remote = createKnowledgeSyncSummaryV1(remoteImage, remoteKeyringRoot);
   let relation: KnowledgeSyncRelationV1 = 'diverged';
@@ -131,25 +158,41 @@ export function fastForwardKnowledgeImageV5(
   remoteKeyringRoot?: Digest,
 ): KnowledgeFastForwardResultV1 {
   if ((localKeyringRoot !== undefined || remoteKeyringRoot !== undefined) && localKeyringRoot !== remoteKeyringRoot) throw new Error('V5 fast-forward keyring roots do not match.');
-  const remoteImage = mountVerifiedRemoteImage(remoteInput);
-  const plan = compareKnowledgeSyncImagesV5(localInput, remoteImage, localKeyringRoot, remoteKeyringRoot);
+  const localImage = mountVerifiedSyncImage(localInput);
+  const remoteImage = mountVerifiedSyncImage(remoteInput);
+  const plan = compareKnowledgeSyncImagesV5(localImage, remoteImage, localKeyringRoot, remoteKeyringRoot);
   if (plan.relation !== 'remote-ahead') throw new Error(`V5 fast-forward requires a direct remote-ahead state, received ${plan.relation}.`);
   return { image: remoteImage, plan };
 }
 
-function mountVerifiedRemoteImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): KnowledgeImageV5 {
+function mountVerifiedSyncImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): KnowledgeImageV5 {
   if (isKnowledgeImage(input)) {
-    const bytes = ownProp(input, 'bytes');
-    const stateRoot = ownProp(input, 'stateRoot');
-    const commitDigest = ownProp(input, 'commitDigest');
-    if (
-      !(bytes instanceof Uint8Array)
-      && !(bytes instanceof ArrayBuffer)
-      && (typeof SharedArrayBuffer === 'undefined' || !(bytes instanceof SharedArrayBuffer))
-    ) {
+    let bytes: unknown;
+    let stateRoot: unknown;
+    let commitDigest: unknown;
+    try {
+      bytes = ownProp(input, 'bytes');
+      stateRoot = ownProp(input, 'stateRoot');
+      commitDigest = ownProp(input, 'commitDigest');
+    } catch {
+      throw new Error('Malformed V5 sync knowledge image.');
+    }
+    let isBinary = false;
+    try {
+      isBinary =
+        bytes instanceof Uint8Array ||
+        bytes instanceof ArrayBuffer ||
+        (typeof SharedArrayBuffer !== 'undefined' &&
+          bytes instanceof SharedArrayBuffer);
+    } catch {
+      isBinary = false;
+    }
+    if (!isBinary) {
       throw new Error('Malformed V5 remote knowledge image bytes.');
     }
-    const mounted = mountKnowledgeImageV5(bytes);
+    const mounted = mountKnowledgeImageV5(
+      bytes as Uint8Array | ArrayBufferLike
+    );
     if (mounted.stateRoot !== stateRoot || mounted.commitDigest !== commitDigest) {
       throw new Error('V5 fast-forward remote image does not match its bytes.');
     }
@@ -166,6 +209,13 @@ function sameStrings(left: unknown[], right: string[]): boolean {
   return true;
 }
 function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
-function isKnowledgeImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): input is KnowledgeImageV5 { return typeof input === 'object' && input !== null && 'stateRoot' in input && 'objects' in input; }
+function isKnowledgeImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): input is KnowledgeImageV5 {
+  if (typeof input !== 'object' || input === null) return false;
+  try {
+    return 'stateRoot' in input && 'objects' in input;
+  } catch {
+    return false;
+  }
+}
 function isValidDigest(value: unknown): value is Digest { return typeof value === 'string' && SHA256_DIGEST.test(value); }
 function ownProp<T extends object>(record: T, key: string): unknown { return Object.prototype.hasOwnProperty.call(record, key) ? (record as Record<string, unknown>)[key] : undefined; }
