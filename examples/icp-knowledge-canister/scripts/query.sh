@@ -22,10 +22,14 @@ node --input-type=module - "$QUERY_TEXT" "$TOP_K" "$ARGS_FILE" <<'EOF'
 import { writeFileSync } from 'node:fs';
 
 const [queryText, topK, outPath] = process.argv.slice(2);
-const renderedTopK = Number.parseInt(topK, 10);
+const renderedTopK = /^[1-9]\d*$/.test(topK) ? Number(topK) : Number.NaN;
 
-if (!Number.isInteger(renderedTopK) || renderedTopK <= 0) {
-  console.error(`TOP_K must be a positive integer. Received: ${topK}`);
+if (
+  !Number.isSafeInteger(renderedTopK) ||
+  renderedTopK <= 0 ||
+  renderedTopK > 0xffffffff
+) {
+  console.error(`TOP_K must be a positive uint32 integer. Received: ${topK}`);
   process.exit(1);
 }
 
