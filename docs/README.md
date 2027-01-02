@@ -163,6 +163,10 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
   `@knolo/mcp@0.2.7` over stdio through Haystack `MCPToolset`. Knolo does not
   call a model. A search returns a query receipt. `SATISFIED` means evidence
   requirements were met.
+- [Dyad](integrations/dyad.md) — Dyad registers a native stdio MCP server
+  in its Add Plugin dialog. A Node smoke checks the transport options and
+  runs published `@knolo/mcp@0.2.6` stdio tools without a model call.
+  `SATISFIED` means evidence requirements were met.
 - [smolagents](integrations/smolagents.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.7` over stdio through `ToolCollection.from_mcp`.
   Knolo does not call a model. A search returns a query receipt. `SATISFIED`
