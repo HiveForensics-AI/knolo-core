@@ -25,10 +25,303 @@ const typedArrayBuffer = Object.getOwnPropertyDescriptor(
   typedArrayPrototype,
   'buffer'
 )!.get!;
+const typedArrayCopyWithin = typedArrayPrototype.copyWithin;
 const arrayBufferDetached = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'detached'
 )?.get;
+
+type NodeUtilTypes = {
+  isNativeError(value: unknown): boolean;
+  isPromise(value: unknown): boolean;
+  isDate(value: unknown): boolean;
+  isRegExp(value: unknown): boolean;
+  isMap(value: unknown): boolean;
+  isSet(value: unknown): boolean;
+  isWeakMap(value: unknown): boolean;
+  isWeakSet(value: unknown): boolean;
+  isMapIterator(value: unknown): boolean;
+  isSetIterator(value: unknown): boolean;
+  isAnyArrayBuffer(value: unknown): boolean;
+  isArrayBufferView(value: unknown): boolean;
+  isBoxedPrimitive(value: unknown): boolean;
+  isArgumentsObject(value: unknown): boolean;
+  isModuleNamespaceObject(value: unknown): boolean;
+  isGeneratorObject(value: unknown): boolean;
+  isExternal(value: unknown): boolean;
+};
+
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const WEAKMAP_HAS = WeakMap.prototype.has;
+const WEAKSET_HAS = WeakSet.prototype.has;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const BOOL_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ARRAY_ITER_NEXT = OBJ_GET_PROTO([][Symbol.iterator]()).next;
+const MAP_ITER_NEXT = OBJ_GET_PROTO(new Map()[Symbol.iterator]()).next;
+const SET_ITER_NEXT = OBJ_GET_PROTO(new Set()[Symbol.iterator]()).next;
+const GEN_RETURN = OBJ_GET_PROTO((function* () {})()).return;
+const STRING_ITER_NEXT = OBJ_GET_PROTO(''[Symbol.iterator]()).next;
+const REGEXP_ITER_NEXT =
+  typeof ''.matchAll === 'function'
+    ? OBJ_GET_PROTO(''.matchAll(/a/g)).next
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const SENTINEL_OBJ: object = {};
+const NOOP = (): void => {};
+
+function getNodeUtilTypes(): NodeUtilTypes | undefined {
+  try {
+    const proc = (
+      globalThis as {
+        process?: {
+          getBuiltinModule?: (id: string) => { types?: NodeUtilTypes };
+        };
+      }
+    ).process;
+    if (proc && typeof proc.getBuiltinModule === 'function') {
+      const mod = proc.getBuiltinModule('node:util');
+      if (mod && mod.types && typeof mod.types.isNativeError === 'function') {
+        return mod.types;
+      }
+    }
+  } catch {
+    // Pure-JS fallback for Node 20 or non-Node runtimes.
+  }
+  return undefined;
+}
+
+const NODE_UTIL_TYPES = getNodeUtilTypes();
+
+function protoGetter(
+  ctorName: string,
+  prop: string
+): ((this: unknown) => unknown) | undefined {
+  const ctor = (globalThis as Record<string, unknown>)[ctorName];
+  if (typeof ctor !== 'function') return undefined;
+  const proto = (ctor as { prototype?: unknown }).prototype;
+  if (!proto || typeof proto !== 'object') return undefined;
+  return Object.getOwnPropertyDescriptor(proto, prop)?.get;
+}
+
+const EXTRA_BRAND_PROBES: ReadonlyArray<
+  readonly [((...args: any[]) => unknown) | undefined, readonly unknown[]]
+> = [
+  [WEAK_REF_DEREF, []],
+  [FINALIZATION_REGISTRY_UNREGISTER, [SENTINEL_OBJ]],
+  [ARRAY_ITER_NEXT, []],
+  [STRING_ITER_NEXT, []],
+  [REGEXP_ITER_NEXT, []],
+  [URL_SEARCH_PARAMS_HAS, ['']],
+  [protoGetter('URL', 'href'), []],
+  [protoGetter('AbortController', 'signal'), []],
+];
+
+const SYMBOL_WEB_BRAND_PROBES: ReadonlyArray<
+  readonly [((...args: any[]) => unknown) | undefined, readonly unknown[]]
+> = [
+  [protoGetter('AbortSignal', 'aborted'), []],
+  [protoGetter('Blob', 'size'), []],
+  [protoGetter('TextEncoder', 'encoding'), []],
+  [protoGetter('TextDecoder', 'encoding'), []],
+  [protoGetter('ReadableStream', 'locked'), []],
+];
+
+const FALLBACK_BRAND_PROBES: ReadonlyArray<
+  readonly [((...args: any[]) => unknown) | undefined, readonly unknown[]]
+> = [
+  [DATE_VALUE_OF, []],
+  [REGEXP_EXEC, ['']],
+  [MAP_SIZE_GET, []],
+  [SET_SIZE_GET, []],
+  [WEAKMAP_HAS, [SENTINEL_OBJ]],
+  [WEAKSET_HAS, [SENTINEL_OBJ]],
+  [ARRAY_BUFFER_BYTE_LENGTH, []],
+  [SHARED_ARRAY_BUFFER_BYTE_LENGTH, []],
+  [DATA_VIEW_BYTE_LENGTH, []],
+  [BOOL_VALUE_OF, []],
+  [NUMBER_VALUE_OF, []],
+  [STRING_VALUE_OF, []],
+  [SYMBOL_VALUE_OF, []],
+  [BIGINT_VALUE_OF, []],
+  [MAP_ITER_NEXT, []],
+  [SET_ITER_NEXT, []],
+  [GEN_RETURN, []],
+  [protoGetter('DOMException', 'name'), []],
+];
+
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  try {
+    if (NODE_UTIL_TYPES) {
+      if (
+        NODE_UTIL_TYPES.isNativeError(value) ||
+        NODE_UTIL_TYPES.isPromise(value) ||
+        NODE_UTIL_TYPES.isDate(value) ||
+        NODE_UTIL_TYPES.isRegExp(value) ||
+        NODE_UTIL_TYPES.isMap(value) ||
+        NODE_UTIL_TYPES.isSet(value) ||
+        NODE_UTIL_TYPES.isWeakMap(value) ||
+        NODE_UTIL_TYPES.isWeakSet(value) ||
+        NODE_UTIL_TYPES.isMapIterator(value) ||
+        NODE_UTIL_TYPES.isSetIterator(value) ||
+        NODE_UTIL_TYPES.isAnyArrayBuffer(value) ||
+        NODE_UTIL_TYPES.isArrayBufferView(value) ||
+        NODE_UTIL_TYPES.isBoxedPrimitive(value) ||
+        NODE_UTIL_TYPES.isArgumentsObject(value) ||
+        NODE_UTIL_TYPES.isModuleNamespaceObject(value) ||
+        NODE_UTIL_TYPES.isGeneratorObject(value) ||
+        NODE_UTIL_TYPES.isExternal(value)
+      ) {
+        return true;
+      }
+    } else if (ArrayBuffer.isView(value)) {
+      return true;
+    }
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  if (!NODE_UTIL_TYPES) {
+    try {
+      const derived = REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]) as {
+        catch?: (fn: () => void) => void;
+      };
+      if (derived && typeof derived.catch === 'function') {
+        derived.catch(NOOP);
+      }
+      return true;
+    } catch {
+      /* not a Promise */
+    }
+    for (const [probe, args] of FALLBACK_BRAND_PROBES) {
+      if (!probe) continue;
+      try {
+        REFLECT_APPLY(probe, value, args as unknown[]);
+        return true;
+      } catch {
+        /* not this exotic brand */
+      }
+    }
+  }
+  let hasOwnSymbols = false;
+  try {
+    hasOwnSymbols = Object.getOwnPropertySymbols(value).length > 0;
+  } catch {
+    return true;
+  }
+  if (hasOwnSymbols) {
+    for (const [probe, args] of SYMBOL_WEB_BRAND_PROBES) {
+      if (!probe) continue;
+      try {
+        REFLECT_APPLY(probe, value, args as unknown[]);
+        return true;
+      } catch {
+        /* not this exotic brand */
+      }
+    }
+  }
+  for (const [probe, args] of EXTRA_BRAND_PROBES) {
+    if (!probe) continue;
+    try {
+      REFLECT_APPLY(probe, value, args as unknown[]);
+      return true;
+    } catch {
+      /* not this exotic brand */
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    const proto = OBJ_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function isPlainMetaRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    if (hasBuiltinBrand(value)) return false;
+    let proto: unknown = OBJ_GET_PROTO(value);
+    let depth = 0;
+    while (proto !== null && proto !== Object.prototype) {
+      depth += 1;
+      if (depth > 8) return false;
+      if (
+        typeof proto !== 'object' ||
+        ARRAY_IS_ARRAY(proto) ||
+        hasBuiltinBrand(proto) ||
+        REFLECT_APPLY(HAS_OWN, proto, ['constructor'])
+      ) {
+        return false;
+      }
+      proto = OBJ_GET_PROTO(proto);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const MAX_GRAPH_ARRAY_LENGTH = 100_000;
 
 type SnappedMeta = {
   reflex_role?: unknown;
@@ -54,7 +347,7 @@ export function validateReflexLogicalGraphV1(
   manifest: ReflexManifestV1,
   objects: KnowledgeObjectV1[]
 ): void {
-  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+  if (!isPlainRecord(manifest)) {
     throw new Error('Reflex manifest must be an object with ID arrays.');
   }
   const atomIds = snapshotIdArray(ownField(manifest, 'atomIds'), 'atom');
@@ -65,20 +358,49 @@ export function validateReflexLogicalGraphV1(
   );
   const sourceIds = snapshotIdArray(ownField(manifest, 'sourceIds'), 'source');
 
-  if (!Array.isArray(objects)) {
+  if (!safeIsArray(objects)) {
     throw new Error('Reflex objects must be a dense array of objects.');
   }
-  const byId = new Map<string, SnappedGraphObject>();
-  for (let index = 0; index < objects.length; index += 1) {
-    if (!Object.prototype.hasOwnProperty.call(objects, index)) {
+  let objectsLength: number;
+  try {
+    objectsLength = objects.length;
+  } catch {
+    throw new Error('Reflex objects must be a dense array of objects.');
+  }
+  if (
+    typeof objectsLength !== 'number' ||
+    !Number.isSafeInteger(objectsLength) ||
+    Object.is(objectsLength, -0) ||
+    objectsLength < 0 ||
+    objectsLength > MAX_GRAPH_ARRAY_LENGTH
+  ) {
+    throw new Error('Reflex objects must be a dense array of objects.');
+  }
+  if (objectsLength > 0) {
+    let hasEnds = false;
+    try {
+      hasEnds =
+        REFLECT_APPLY(HAS_OWN, objects, [0]) &&
+        REFLECT_APPLY(HAS_OWN, objects, [objectsLength - 1]);
+    } catch {
       throw new Error('Reflex objects must be a dense array of objects.');
     }
-    const rawObject = objects[index];
-    if (
-      !rawObject ||
-      typeof rawObject !== 'object' ||
-      Array.isArray(rawObject)
-    ) {
+    if (!hasEnds) {
+      throw new Error('Reflex objects must be a dense array of objects.');
+    }
+  }
+  const byId = new Map<string, SnappedGraphObject>();
+  for (let index = 0; index < objectsLength; index += 1) {
+    let rawObject: unknown;
+    try {
+      if (!REFLECT_APPLY(HAS_OWN, objects, [index])) {
+        throw new Error('Reflex objects must be a dense array of objects.');
+      }
+      rawObject = objects[index];
+    } catch {
+      throw new Error('Reflex objects must be a dense array of objects.');
+    }
+    if (!isPlainRecord(rawObject)) {
       throw new Error('Reflex objects must be a dense array of objects.');
     }
     const id = ownField(rawObject, 'id');
@@ -97,17 +419,25 @@ export function validateReflexLogicalGraphV1(
       bytesValid = bytes !== null;
     }
     const rawMeta = ownField(rawObject, 'meta');
-    const meta: SnappedMeta | null =
-      rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
-        ? {
-            reflex_role: ownField(rawMeta, 'reflex_role'),
-            reflex_namespace: ownField(rawMeta, 'reflex_namespace'),
-            reflex_type: ownField(rawMeta, 'reflex_type'),
-            reflex_schema: ownField(rawMeta, 'reflex_schema'),
-            reflex_atom: ownField(rawMeta, 'reflex_atom'),
-          }
-        : null;
+    const meta: SnappedMeta | null = isPlainMetaRecord(rawMeta)
+      ? {
+          reflex_role: ownField(rawMeta, 'reflex_role'),
+          reflex_namespace: ownField(rawMeta, 'reflex_namespace'),
+          reflex_type: ownField(rawMeta, 'reflex_type'),
+          reflex_schema: ownField(rawMeta, 'reflex_schema'),
+          reflex_atom: ownField(rawMeta, 'reflex_atom'),
+        }
+      : null;
     byId.set(id, { id, kind, bytes, bytesValid, meta });
+  }
+  let objectsEndLength: number;
+  try {
+    objectsEndLength = objects.length;
+  } catch {
+    throw new Error('Reflex objects must be a dense array of objects.');
+  }
+  if (!Object.is(objectsEndLength, objectsLength)) {
+    throw new Error('Reflex objects must be a dense array of objects.');
   }
   const manifestSourceIds = new Set(sourceIds);
   const atoms = new Map<string, ReflexAtomV1>();
@@ -145,6 +475,21 @@ export function validateReflexLogicalGraphV1(
   }
 
   const requires = new Map<string, string[]>();
+  const conflictGraph = new Map<string, Set<string>>();
+  const addConflictEdge = (left: string, right: string): void => {
+    let leftSet = conflictGraph.get(left);
+    if (!leftSet) {
+      leftSet = new Set<string>();
+      conflictGraph.set(left, leftSet);
+    }
+    leftSet.add(right);
+    let rightSet = conflictGraph.get(right);
+    if (!rightSet) {
+      rightSet = new Set<string>();
+      conflictGraph.set(right, rightSet);
+    }
+    rightSet.add(left);
+  };
   const resolveAtomRelation = (
     owner: ReflexAtomV1,
     relation: string
@@ -182,6 +527,7 @@ export function validateReflexLogicalGraphV1(
         );
       }
       conflictSet.add(targetId);
+      addConflictEdge(atomId, targetId);
     }
     requires.set(atomId, dependencies);
   }
@@ -210,6 +556,44 @@ export function validateReflexLogicalGraphV1(
         visiting.delete(frame.id);
         visited.add(frame.id);
         stack.pop();
+      }
+    }
+  }
+
+  const closureCache = new Map<string, Set<string>>();
+  const requiredClosureOf = (startId: string): Set<string> => {
+    const cached = closureCache.get(startId);
+    if (cached) return cached;
+    const closure = new Set<string>([startId]);
+    const queue = [startId];
+    for (let i = 0; i < queue.length; i += 1) {
+      const current = queue[i];
+      for (const dep of requires.get(current) ?? []) {
+        if (!closure.has(dep)) {
+          closure.add(dep);
+          queue.push(dep);
+        }
+      }
+    }
+    closureCache.set(startId, closure);
+    return closure;
+  };
+  const hasInternalConflict = (atomSet: Set<string>): boolean => {
+    for (const id of atomSet) {
+      const conflicts = conflictGraph.get(id);
+      if (!conflicts) continue;
+      for (const target of conflicts) {
+        if (atomSet.has(target)) return true;
+      }
+    }
+    return false;
+  };
+  if (conflictGraph.size > 0) {
+    for (const [atomId, atom] of atoms) {
+      if (hasInternalConflict(requiredClosureOf(atomId))) {
+        throw new Error(
+          `Reflex atom has conflicting required dependencies: ${atom.key}`
+        );
       }
     }
   }
@@ -271,22 +655,59 @@ export function validateReflexLogicalGraphV1(
 }
 
 function ownField(obj: object, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(obj, key)
-    ? (obj as Record<string, unknown>)[key]
-    : undefined;
+  try {
+    return REFLECT_APPLY(HAS_OWN, obj, [key])
+      ? (obj as Record<string, unknown>)[key]
+      : undefined;
+  } catch {
+    throw new Error(`Reflex field could not be read: ${key}.`);
+  }
 }
 
 function snapshotIdArray(value: unknown, label: string): string[] {
-  if (!Array.isArray(value)) {
+  if (!safeIsArray(value)) {
     throw new Error('Reflex manifest must be an object with ID arrays.');
+  }
+  let length: number;
+  try {
+    length = value.length;
+  } catch {
+    throw new Error('Reflex manifest must be an object with ID arrays.');
+  }
+  if (
+    typeof length !== 'number' ||
+    !Number.isSafeInteger(length) ||
+    Object.is(length, -0) ||
+    length < 0 ||
+    length > MAX_GRAPH_ARRAY_LENGTH
+  ) {
+    throw new Error('Reflex manifest must be an object with ID arrays.');
+  }
+  if (length > 0) {
+    let hasEnds = false;
+    try {
+      hasEnds =
+        REFLECT_APPLY(HAS_OWN, value, [0]) &&
+        REFLECT_APPLY(HAS_OWN, value, [length - 1]);
+    } catch {
+      throw new Error('Reflex manifest must be an object with ID arrays.');
+    }
+    if (!hasEnds) {
+      throw new Error('Reflex manifest must be an object with ID arrays.');
+    }
   }
   const seen = new Set<string>();
   const out: string[] = [];
-  for (let i = 0; i < value.length; i += 1) {
-    if (!Object.prototype.hasOwnProperty.call(value, i)) {
+  for (let i = 0; i < length; i += 1) {
+    let id: unknown;
+    try {
+      if (!REFLECT_APPLY(HAS_OWN, value, [i])) {
+        throw new Error('Reflex manifest must be an object with ID arrays.');
+      }
+      id = value[i];
+    } catch {
       throw new Error('Reflex manifest must be an object with ID arrays.');
     }
-    const id = value[i];
     if (typeof id !== 'string' || !id) {
       throw new Error('Reflex manifest must be an object with ID arrays.');
     }
@@ -295,6 +716,15 @@ function snapshotIdArray(value: unknown, label: string): string[] {
     }
     seen.add(id);
     out.push(id);
+  }
+  let endLength: number;
+  try {
+    endLength = value.length;
+  } catch {
+    throw new Error('Reflex manifest must be an object with ID arrays.');
+  }
+  if (!Object.is(endLength, length)) {
+    throw new Error('Reflex manifest must be an object with ID arrays.');
   }
   return out;
 }
@@ -323,6 +753,9 @@ function copyNonDetachedBytes(value: unknown): Uint8Array | null {
   let byteOffset: number;
   let byteLength: number;
   try {
+    if (typeof typedArrayCopyWithin === 'function') {
+      typedArrayCopyWithin.call(value, 0, 0, 0);
+    }
     buffer = typedArrayBuffer.call(value) as ArrayBufferLike;
     byteOffset = typedArrayByteOffset.call(value) as number;
     byteLength = typedArrayByteLength.call(value) as number;
@@ -331,9 +764,10 @@ function copyNonDetachedBytes(value: unknown): Uint8Array | null {
   }
   if (isDetachedArrayBuffer(buffer)) return null;
   try {
-    return Uint8Array.prototype.slice.call(
-      new Uint8Array(buffer, byteOffset, byteLength)
-    );
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const out = new Uint8Array(byteLength);
+    out.set(view);
+    return out;
   } catch {
     return null;
   }
