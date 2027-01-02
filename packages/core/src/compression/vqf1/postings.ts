@@ -1,3 +1,11 @@
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 import { digestBytes, digestDomain } from '../../cbor.js';
 import type { Pack } from '../../pack.runtime.js';
 import { VqfByteReader, checkBufferLimit } from './byte_reader.js';
@@ -193,7 +201,7 @@ function readLengthDelimited(
 function canonicalDocuments(
   documents: VqfLexicalDocument[]
 ): VqfLexicalDocument[] {
-  if (!Array.isArray(documents)) {
+  if (!safeIsArray(documents)) {
     throw new Error('Expected VQF posting documents.');
   }
   const sorted = documents.map((document) => {
@@ -204,7 +212,7 @@ function canonicalDocuments(
     if (!Number.isSafeInteger(blockId) || blockId < 0) {
       throw new RangeError('Invalid VQF posting block id.');
     }
-    if (!Array.isArray(document.positions)) {
+    if (!safeIsArray(document.positions)) {
       throw new Error('Expected VQF posting positions.');
     }
     const positions = [...document.positions].sort((a, b) => a - b);
@@ -229,7 +237,7 @@ function canonicalDocuments(
 }
 
 function canonicalizeStreams(streams: VqfLexicalStream[]): VqfLexicalStream[] {
-  if (!Array.isArray(streams)) throw new Error('Expected VQF lexical streams.');
+  if (!safeIsArray(streams)) throw new Error('Expected VQF lexical streams.');
   const seenIds = new Set<number>();
   const seenTerms = new Set<string>();
   return streams.map((stream) => {
