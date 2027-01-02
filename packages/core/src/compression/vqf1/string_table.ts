@@ -1,5 +1,6 @@
-import { VqfByteReader } from './byte_reader.js';
+import { MAX_VQF_BUFFER_BYTES, VqfByteReader } from './byte_reader.js';
 import { VqfByteWriter } from './byte_writer.js';
+import { writeUVarint } from './varint.js';
 import {
   checkOrdinal,
   compareBytes,
@@ -122,17 +123,24 @@ export class VqfStringTable {
 
   writeValue(value: string, writer: VqfByteWriter): void {
     const ordinal = this.ordinalOf(value);
-    const bytes = encodeString(value, this.maxBytes);
+    const bytes =
+      ordinal !== undefined
+        ? this.encoded[ordinal]
+        : encodeString(value, MAX_VQF_BUFFER_BYTES);
     if (
       ordinal !== undefined &&
       1 + varintSize(ordinal) < 1 + varintSize(bytes.length) + bytes.length
     ) {
-      writer.writeByte(1);
-      writer.writeUVarint(ordinal);
+      const record: number[] = [1];
+      writeUVarint(ordinal, record);
+      writer.writeBytes(Uint8Array.from(record));
     } else {
-      writer.writeByte(0);
-      writer.writeUVarint(bytes.length);
-      writer.writeBytes(bytes);
+      const header: number[] = [0];
+      writeUVarint(bytes.length, header);
+      const record = new Uint8Array(header.length + bytes.length);
+      record.set(header, 0);
+      record.set(bytes, header.length);
+      writer.writeBytes(record);
     }
   }
 
@@ -146,17 +154,22 @@ export class VqfStringTable {
   readValue(reader: VqfByteReader): string {
     const tag = reader.readByte();
     let value: string;
-    if (tag === 0)
-      value = decodeString(
-        reader.readBytes(reader.readUVarintNumber(reader.remaining))
-      );
-    else if (tag === 1) value = this.stringAt(reader.readUVarintNumber());
-    else throw new Error('Unknown VQF string tag.');
+    let rawLength: number;
+    if (tag === 0) {
+      const raw = reader.readBytes(reader.readUVarintNumber(reader.remaining));
+      value = decodeString(raw);
+      rawLength = raw.length;
+    } else if (tag === 1) {
+      const ord = reader.readUVarintNumber();
+      value = this.stringAt(ord);
+      rawLength = this.encoded[ord].length;
+    } else {
+      throw new Error('Unknown VQF string tag.');
+    }
     const ordinal = this.ordinalOf(value);
-    const raw = encodeString(value, this.maxBytes);
     const shouldReference =
       ordinal !== undefined &&
-      1 + varintSize(ordinal) < 1 + varintSize(raw.length) + raw.length;
+      1 + varintSize(ordinal) < 1 + varintSize(rawLength) + rawLength;
     if ((tag === 1) !== shouldReference)
       throw new Error('Non-canonical VQF string reference.');
     return value;
