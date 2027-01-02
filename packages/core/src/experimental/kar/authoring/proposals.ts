@@ -18,6 +18,7 @@ import {
 
 export const PROPOSAL_STATES = Object.freeze(['PROPOSED', 'ACCEPTED', 'REJECTED', 'NEEDS_REVIEW'] as const);
 const INTERNAL_PROPOSAL_STATES: ReadonlySet<string> = new Set(PROPOSAL_STATES);
+const STATE_NAMES = PROPOSAL_STATES.join(', ');
 export type ProposalState = (typeof PROPOSAL_STATES)[number];
 
 export type CegObservation = {
@@ -286,6 +287,11 @@ export function applyProducerDecisions(runInput: unknown, decisionsInput: unknow
   if (!decisions.ok) return decisions;
   const byId = new Map(run.proposals.map((proposal) => [proposal.id, proposal]));
   const diagnostics: CegDiagnostic[] = [];
+  for (const [index, proposal] of run.proposals.entries()) {
+    if (!INTERNAL_PROPOSAL_STATES.has(proposal.state)) {
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `proposals[${index}].state`, `Proposal state must be one of ${STATE_NAMES}.`));
+    }
+  }
   const chosen: CegProposal[] = [];
   for (const decision of decisions.decisions) {
     const proposal = byId.get(decision.id);
@@ -533,7 +539,7 @@ function interpretDecisions(value: unknown): { ok: true; decisions: Array<{ id: 
   const count = rawDecisions.length;
   for (let index = 0; index < count; index++) {
     if (!hasOwn(rawDecisions, index)) {
-      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions[${index}]`, 'A decision needs a proposal id and a state.'));
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions[${index}]`, `A decision needs a proposal id and a state: ${STATE_NAMES}.`));
       continue;
     }
     const item = rawDecisions[index];
@@ -541,13 +547,13 @@ function interpretDecisions(value: unknown): { ok: true; decisions: Array<{ id: 
       return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', 'decisions', 'Decisions must be ceg-decisions-1.')] };
     }
     if (!isRecord(item)) {
-      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions[${index}]`, 'A decision needs a proposal id and a state.'));
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions[${index}]`, `A decision needs a proposal id and a state: ${STATE_NAMES}.`));
       continue;
     }
     const itemId = ownProp(item, 'id');
     const itemState = ownProp(item, 'state');
     if (typeof itemId !== 'string' || typeof itemState !== 'string' || !INTERNAL_PROPOSAL_STATES.has(itemState)) {
-      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions[${index}]`, 'A decision needs a proposal id and a state.'));
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions[${index}]`, `A decision needs a proposal id and a state: ${STATE_NAMES}.`));
       continue;
     }
     if (seen.has(itemId)) {
