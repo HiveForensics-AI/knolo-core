@@ -1,0 +1,11 @@
+{
+  "name": "knolo-pinned-knowledge-toolset",
+  "description": "FastGPT MCP toolset binding to a local pinned Knolo V5 Knowledge Image over stdio.",
+  "transport": "stdio",
+  "server": "knolo",
+  "package": "@knolo/mcp@0.2.7",
+  "tools": ["knolo_status", "knolo_verify", "knolo_search", "knolo_get"],
+  "model": "",
+  "apiKey": "",
+  "disclaimer": "A receipt is an integrity check; it does not mean a claim is proven."
+}
