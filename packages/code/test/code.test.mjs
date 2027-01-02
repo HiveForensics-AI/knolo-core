@@ -170,6 +170,40 @@ test('a symlink outside the root is refused', async () => {
   });
 });
 
+test('a build leaves out virtual environments and files that .gitignore excludes', async () => {
+  const dir = await mkdirTemp();
+  const functions = Array.from(
+    { length: 201 },
+    (_, index) => `def f${index}():\n    return ${index}\n`
+  ).join('');
+  const files = {
+    '.gitignore': '# build output\n/out/\n*.gen.ts\n!keep.gen.ts\n\n',
+    'app.py': 'def refund_window(days):\n    return days <= 30\n',
+    'env/pyvenv.cfg': 'home = /usr/bin\n',
+    'env/lib/site-packages/pip.py': functions,
+    'keep.gen.ts': 'export const keep = 1;\n',
+    'out/main.js': 'var a = 1;\n'.repeat(30_000),
+    'src/client.gen.ts': 'export const client = 1;\n',
+    'src/out/route.ts': 'export const route = 1;\n',
+    'web/.gitignore': 'public/**/*.js\r\ntmp?\r\n',
+    'web/page.js': 'export const page = 1;\n',
+    'web/public/a/b/vendor.js': 'export const vendor = 1;\n',
+    'web/tmp1/draft.js': 'export const draft = 1;\n',
+  };
+  for (const [name, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await writeFile(path.join(dir, name), text);
+  }
+  await code.buildCodeImage(dir);
+  const { pack } = await code.loadCodeImage(dir);
+  assert.deepEqual([...new Set(pack.docIds)].sort(), [
+    'app.py',
+    'keep.gen.ts',
+    'src/out/route.ts',
+    'web/page.js',
+  ]);
+});
+
 test('oversized files and chunk caps fail closed', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
