@@ -18,6 +18,18 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ACTOR = 'knolo-research';
+// A server serves a chunk only when the policy committed in the image allows
+// it. Without a policy the image commits a default deny, and every
+// knolo_search on the pack ends in ACCESS_DENIED.
+const READER = 'research:reader';
+const POLICY = {
+  version: 1,
+  default: 'deny',
+  rules: [
+    { effect: 'allow', action: 'query', principal: READER, kind: 'chunk' },
+    { effect: 'allow', action: 'read', principal: READER, kind: 'chunk' },
+  ],
+};
 const AGENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const PACKAGE_VALUE_FLAGS = new Set([
@@ -33,6 +45,7 @@ const PACKAGE_VALUE_FLAGS = new Set([
 const PACKAGE_USAGE = `Usage: knolo research package --question <text> --agent <id> --out <image.knolo> --source <file> [--source <file>] [--cite <image.knolo> --trace <answer.cortex.json> [--graph <file>]] [--json]
 
 Packs local files into one V5 Knowledge Image. --agent is the host-supplied caller.
+The image policy allows query and read of the packed files for principal ${READER}.
 --cite and --trace are both required or both omitted. --graph is required when the
 trace contains KAR evaluations, and it is the same file knolo cortex verify would use.
 A trace is verified against --cite before any write. A failed check writes nothing.
@@ -216,6 +229,7 @@ async function packageResearch(flags) {
   const image = apis.core.createKnowledgeImageV5({
     actor: ACTOR,
     sequence: 1,
+    policy: POLICY,
     objects,
   });
   writeNewFile(resolvedOut, outPath, Buffer.from(image.bytes));
