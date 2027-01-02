@@ -1,0 +1,16 @@
+# mini-swe-agent YAML snippet bridging bash execution to @knolo/mcp@0.2.7
+# over stdio via examples/swe-agent/knolo-query.mjs.
+# Matches upstream mini-swe-agent schema (agent.system_template + top-level environment.env).
+# Replace /absolute/knolo-mcp.json with the absolute path to your pinned config.
+# A receipt is an integrity check. It does not mean a claim is proven.
+agent:
+  system_template: |
+    You are a software engineering assistant operating via bash.
+    To query pinned local Knolo Knowledge Images with verifiable qr_ receipts,
+    run:
+      node examples/swe-agent/knolo-query.mjs --query "<terms>" --limit 3
+    Cite the returned imageId, objectId, stateRoot, and receiptId.
+    A receipt is an integrity check. It does not mean a claim is proven.
+environment:
+  env:
+    KNOLO_MCP_CONFIG: '/absolute/knolo-mcp.json'
