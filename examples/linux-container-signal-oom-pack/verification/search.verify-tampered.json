@@ -1,0 +1,20 @@
+{
+  "ok": false,
+  "cases": [
+    {
+      "name": "edited-caller",
+      "exitCode": 1,
+      "error": "knolo: Receipt bundle record digest mismatch."
+    },
+    {
+      "name": "edited-query",
+      "exitCode": 1,
+      "error": "knolo: Receipt bundle query result mismatch: V5 query result root mismatch."
+    },
+    {
+      "name": "widened-policy",
+      "exitCode": 1,
+      "error": "knolo: Receipt bundle policy root mismatch."
+    }
+  ]
+}
