@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { listingSession } from './helpers/listing-session.mjs';
 
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -249,14 +250,7 @@ test('opencode config starts the published stdio server', async () => {
     const child = spawnHost(command[0], command.slice(1), {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    let stdout = '';
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk;
-    });
-    const send = (message) => {
-      child.stdin.write(`${JSON.stringify(message)}\n`);
-    };
+    const { send, reply, stop } = listingSession(child);
     try {
       send({
         jsonrpc: '2.0',
@@ -268,19 +262,11 @@ test('opencode config starts the published stdio server', async () => {
           clientInfo: { name: 'opencode-install', version: '0.0.0' },
         },
       });
-      const initialized = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 1,
-        90000
-      );
+      const initialized = await reply(1, 90000);
       assert.equal(initialized.result.serverInfo.name, 'knolo');
       send({ jsonrpc: '2.0', method: 'notifications/initialized' });
       send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-      const listed = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 2,
-        20000
-      );
+      const listed = await reply(2);
       const names = listed.result.tools.map((tool) => tool.name);
       for (const name of [
         'knolo_search',
@@ -299,18 +285,13 @@ test('opencode config starts the published stdio server', async () => {
           arguments: { query: 'refunds' },
         },
       });
-      const searched = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 3,
-        20000
-      );
+      const searched = await reply(3);
       assert.notEqual(searched.result.isError, true);
       const body = searched.result.structuredContent;
       assert.match(body.hits[0].excerpt, /Annual enterprise refunds/);
       assert.match(body.receipts[0].receiptId, /^qr_/);
     } finally {
-      child.stdin.end();
-      await stop(child);
+      await stop();
     }
 
     const missing = path.join(destination, 'missing-knolo-mcp.json');
@@ -372,14 +353,7 @@ test('kilo config starts the published stdio server', async () => {
     const child = spawnHost(command[0], command.slice(1), {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    let stdout = '';
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk;
-    });
-    const send = (message) => {
-      child.stdin.write(`${JSON.stringify(message)}\n`);
-    };
+    const { send, reply, stop } = listingSession(child);
     try {
       send({
         jsonrpc: '2.0',
@@ -391,19 +365,11 @@ test('kilo config starts the published stdio server', async () => {
           clientInfo: { name: 'kilo-install', version: '0.0.0' },
         },
       });
-      const initialized = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 1,
-        90000
-      );
+      const initialized = await reply(1, 90000);
       assert.equal(initialized.result.serverInfo.name, 'knolo');
       send({ jsonrpc: '2.0', method: 'notifications/initialized' });
       send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-      const listed = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 2,
-        20000
-      );
+      const listed = await reply(2);
       const names = listed.result.tools.map((tool) => tool.name);
       for (const name of [
         'knolo_search',
@@ -422,18 +388,13 @@ test('kilo config starts the published stdio server', async () => {
           arguments: { query: 'refunds' },
         },
       });
-      const searched = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 3,
-        20000
-      );
+      const searched = await reply(3);
       assert.notEqual(searched.result.isError, true);
       const body = searched.result.structuredContent;
       assert.match(body.hits[0].excerpt, /Annual enterprise refunds/);
       assert.match(body.receipts[0].receiptId, /^qr_/);
     } finally {
-      child.stdin.end();
-      await stop(child);
+      await stop();
     }
 
     const missing = path.join(destination, 'missing-knolo-mcp.json');
@@ -491,14 +452,7 @@ test('openhands config starts the published stdio server', async () => {
     const child = spawnHost(server.command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    let stdout = '';
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk;
-    });
-    const send = (message) => {
-      child.stdin.write(`${JSON.stringify(message)}\n`);
-    };
+    const { send, reply, stop } = listingSession(child);
     try {
       send({
         jsonrpc: '2.0',
@@ -510,19 +464,11 @@ test('openhands config starts the published stdio server', async () => {
           clientInfo: { name: 'openhands-install', version: '0.0.0' },
         },
       });
-      const initialized = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 1,
-        90000
-      );
+      const initialized = await reply(1, 90000);
       assert.equal(initialized.result.serverInfo.name, 'knolo');
       send({ jsonrpc: '2.0', method: 'notifications/initialized' });
       send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-      const listed = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 2,
-        20000
-      );
+      const listed = await reply(2);
       const names = listed.result.tools.map((tool) => tool.name);
       for (const name of [
         'knolo_search',
@@ -541,18 +487,13 @@ test('openhands config starts the published stdio server', async () => {
           arguments: { query: 'refunds' },
         },
       });
-      const searched = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 3,
-        20000
-      );
+      const searched = await reply(3);
       assert.notEqual(searched.result.isError, true);
       const body = searched.result.structuredContent;
       assert.match(body.hits[0].excerpt, /Annual enterprise refunds/);
       assert.match(body.receipts[0].receiptId, /^qr_/);
     } finally {
-      child.stdin.end();
-      await stop(child);
+      await stop();
     }
 
     const missing = path.join(destination, 'missing-knolo-mcp.json');
@@ -646,14 +587,7 @@ test('gemini and antigravity configs start the published stdio server', async ()
     const child = spawnHost(server.command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    let stdout = '';
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk;
-    });
-    const send = (message) => {
-      child.stdin.write(`${JSON.stringify(message)}\n`);
-    };
+    const { send, reply, stop } = listingSession(child);
     try {
       send({
         jsonrpc: '2.0',
@@ -665,19 +599,11 @@ test('gemini and antigravity configs start the published stdio server', async ()
           clientInfo: { name: 'gemini-install', version: '0.0.0' },
         },
       });
-      const initialized = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 1,
-        90000
-      );
+      const initialized = await reply(1, 90000);
       assert.equal(initialized.result.serverInfo.name, 'knolo');
       send({ jsonrpc: '2.0', method: 'notifications/initialized' });
       send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-      const listed = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 2,
-        20000
-      );
+      const listed = await reply(2);
       const names = listed.result.tools.map((tool) => tool.name);
       for (const name of [
         'knolo_search',
@@ -696,18 +622,13 @@ test('gemini and antigravity configs start the published stdio server', async ()
           arguments: { query: 'refunds' },
         },
       });
-      const searched = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 3,
-        20000
-      );
+      const searched = await reply(3);
       assert.notEqual(searched.result.isError, true);
       const body = searched.result.structuredContent;
       assert.match(body.hits[0].excerpt, /Annual enterprise refunds/);
       assert.match(body.receipts[0].receiptId, /^qr_/);
     } finally {
-      child.stdin.end();
-      await stop(child);
+      await stop();
     }
 
     const missing = path.join(destination, 'missing-knolo-mcp.json');
@@ -768,14 +689,7 @@ test('zed settings start the published stdio server', async () => {
     const child = spawnHost(server.command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    let stdout = '';
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk;
-    });
-    const send = (message) => {
-      child.stdin.write(`${JSON.stringify(message)}\n`);
-    };
+    const { send, reply, stop } = listingSession(child);
     try {
       send({
         jsonrpc: '2.0',
@@ -787,19 +701,11 @@ test('zed settings start the published stdio server', async () => {
           clientInfo: { name: 'zed-install', version: '0.0.0' },
         },
       });
-      const initialized = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 1,
-        90000
-      );
+      const initialized = await reply(1, 90000);
       assert.equal(initialized.result.serverInfo.name, 'knolo');
       send({ jsonrpc: '2.0', method: 'notifications/initialized' });
       send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-      const listed = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 2,
-        20000
-      );
+      const listed = await reply(2);
       const names = listed.result.tools.map((tool) => tool.name);
       for (const name of [
         'knolo_search',
@@ -818,18 +724,13 @@ test('zed settings start the published stdio server', async () => {
           arguments: { query: 'refunds' },
         },
       });
-      const searched = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 3,
-        20000
-      );
+      const searched = await reply(3);
       assert.notEqual(searched.result.isError, true);
       const body = searched.result.structuredContent;
       assert.match(body.hits[0].excerpt, /Annual enterprise refunds/);
       assert.match(body.receipts[0].receiptId, /^qr_/);
     } finally {
-      child.stdin.end();
-      await stop(child);
+      await stop();
     }
 
     const missing = path.join(destination, 'missing-knolo-mcp.json');
@@ -879,14 +780,7 @@ test('documented pin commands search the fixture', async () => {
       [path.join(packageRoot, 'bin/knolo-mcp.mjs'), '--config', configPath],
       { stdio: ['pipe', 'pipe', 'pipe'] }
     );
-    let stdout = '';
-    server.stdout.setEncoding('utf8');
-    server.stdout.on('data', (chunk) => {
-      stdout += chunk;
-    });
-    const send = (message) => {
-      server.stdin.write(`${JSON.stringify(message)}\n`);
-    };
+    const { send, reply, stop } = listingSession(server);
     try {
       send({
         jsonrpc: '2.0',
@@ -898,10 +792,7 @@ test('documented pin commands search the fixture', async () => {
           clientInfo: { name: 'cline-install', version: '0.0.0' },
         },
       });
-      const initialized = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 1
-      );
+      const initialized = await reply(1);
       assert.equal(initialized.result.serverInfo.name, 'knolo');
       send({ jsonrpc: '2.0', method: 'notifications/initialized' });
       send({
@@ -913,18 +804,14 @@ test('documented pin commands search the fixture', async () => {
           arguments: { query: 'enterprise refunds' },
         },
       });
-      const searched = await waitFor(
-        () => jsonLines(stdout),
-        (message) => message.id === 2
-      );
+      const searched = await reply(2);
       assert.notEqual(searched.result.isError, true);
       const body = searched.result.structuredContent;
       assert.match(body.hits[0].excerpt, /Annual enterprise refunds/);
       assert.match(body.receipts[0].receiptId, /^qr_/);
       assert.equal(body.hits[0].stateRoot, verification.stateRoot);
     } finally {
-      server.stdin.end();
-      await stop(server);
+      await stop();
     }
   } finally {
     await rm(destination, { recursive: true, force: true });
@@ -951,43 +838,13 @@ function run(command, args, cwd) {
       child.kill();
       reject(new Error(`timed out\n${stderr}`));
     }, 20000);
-    child.on('exit', (code) => {
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once('close', (code) => {
       clearTimeout(timer);
       resolve({ code, stdout, stderr });
-    });
-  });
-}
-
-function jsonLines(stdout) {
-  const parts = stdout.split('\n');
-  if (!stdout.endsWith('\n')) parts.pop();
-  return parts
-    .filter((line) => line.length > 0)
-    .map((line) => JSON.parse(line));
-}
-
-async function waitFor(read, predicate, timeoutMs = 20000) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    try {
-      const found = read().find(predicate);
-      if (found) return found;
-    } catch {
-      // A partial stdout chunk can land between reads.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error('timed out waiting for an MCP response');
-}
-
-function stop(child) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      child.kill();
-    }, 1000);
-    child.on('exit', () => {
-      clearTimeout(timer);
-      resolve();
     });
   });
 }
