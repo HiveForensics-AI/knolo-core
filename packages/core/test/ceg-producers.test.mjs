@@ -360,6 +360,73 @@ test('clause match limits count only the requested heading', () => {
   assert.ok(overflow.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'));
 });
 
+test('phrase, regex, and heading match limits count only the requested heading', () => {
+  const run = (rule, text) => {
+    const interpreted = interpretDomainPack({
+      format: 'ceg-domain-1',
+      id: 'context-cap',
+      version: 1,
+      conceptKinds: [{ id: 'record' }],
+      concepts: [{ name: 'record', kind: 'record' }],
+      relations: [],
+      rules: [{ id: 'record.v1', autoAccept: true, concept: 'record', headingContext: 'Payment', maxMatches: 1, ...rule }],
+      planTemplates: {},
+    });
+    assert.equal(interpreted.ok, true, JSON.stringify(interpreted.diagnostics));
+    return runRuleProducer({
+      pack: interpreted.pack,
+      image: imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes,
+    });
+  };
+  const other = 'The vendor shall ship goods. It is effective 2025-01-01.\nThe vendor shall ship parts. It is effective 2025-01-02.\n';
+  const kept = 'The buyer shall pay fees. It is effective 2026-01-01.\n';
+  const text = `# Delivery\n${other}# Payment\n${kept}# Returns\n${other}`;
+  for (const [rule, excerpt] of [
+    [{ kind: 'phrase', pattern: 'shall' }, 'shall'],
+    [{ kind: 'phrase', patternMode: 'regex', pattern: 'shall [a-z]+' }, 'shall pay'],
+    [{ kind: 'date', dateField: 'validFrom', pattern: 'effective' }, 'effective 2026-01-01'],
+  ]) {
+    const label = JSON.stringify(rule);
+    const result = run(rule, text);
+    assert.equal(result.ok, true, `${label} ${JSON.stringify(result.diagnostics)}`);
+    assert.deepEqual(result.run.observations.map((item) => item.excerpt), [excerpt], label);
+    // One more match below the requested heading is still over the limit.
+    const overflow = run(rule, `${text}# Payment\n${kept}`);
+    assert.equal(overflow.ok, false, label);
+    assert.ok(overflow.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'), label);
+  }
+  const terms = { kind: 'heading', pattern: 'Terms' };
+  const headings = '# Delivery\n## Terms\n# Returns\n## Terms\n# Payment\n## Terms\n';
+  const result = run(terms, headings);
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+  assert.equal(result.run.observations.length, 1);
+  assert.equal(run(terms, `${headings}# Payment\n## Terms\n`).ok, false);
+});
+
+test('excludePattern drops every match on its line and no other', () => {
+  const interpreted = interpretDomainPack({
+    format: 'ceg-domain-1',
+    id: 'exclude-line',
+    version: 1,
+    conceptKinds: [{ id: 'record' }],
+    concepts: [{ name: 'record', kind: 'record' }],
+    relations: [],
+    rules: [{ id: 'record.v1', autoAccept: true, concept: 'record', kind: 'phrase', pattern: 'shall', excludePattern: 'shall not', headingContext: 'Payment' }],
+    planTemplates: {},
+  });
+  assert.equal(interpreted.ok, true, JSON.stringify(interpreted.diagnostics));
+  const text = '# Payment\nThey shall pay and shall confirm.\nThey shall wait and shall not sell.\nThey shall file. They shall sign.';
+  const result = runRuleProducer({
+    pack: interpreted.pack,
+    image: imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes,
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+  assert.deepEqual(
+    result.run.observations.map((item) => item.span.start).sort((left, right) => left - right),
+    ['shall pay', 'shall confirm', 'shall file', 'shall sign'].map((words) => text.indexOf(words)),
+  );
+});
+
 test('policy class keeps review and observation matches out of committed source', () => {
   const pack = {
     format: 'ceg-domain-1',
