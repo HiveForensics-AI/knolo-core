@@ -412,6 +412,49 @@ test('pre-pack JSON claim list and knolo.config.json default source discovery wo
   assert.equal(JSON.parse(strictRun.stdout).ok, false);
 });
 
+test('JSON claim rows keep their IDs and findings after packing with a parent claim_id', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-ids-');
+  const bytes = Buffer.from(
+    JSON.stringify({
+      claim_id: 'opening-hours',
+      owner: 'ops',
+      source: 'hours.json',
+      review_by: '2027-02-01',
+      claims: [
+        { id: 'sun', review_by: '2026-12-01' },
+        { text: 'Closed on bank holidays' },
+        { claimId: 'mon', id: 'monday' },
+        { claim_id: 'tue', claimId: 'tuesday', id: 't' },
+      ],
+    })
+  );
+  const image = core.createKnowledgeImageV5({
+    actor: 'knolo-box',
+    objects: [{ kind: 'claims', bytes, meta: { path: 'hours.json' } }],
+  });
+  writeFileSync(path.join(cwd, 'hours.json'), bytes);
+  writeFileSync(path.join(cwd, 'hours.v5'), image.bytes);
+
+  for (const file of ['hours.json', 'hours.v5']) {
+    const res = runCli(
+      ['freshness', file, '--as-of', '2026-12-20', '--json'],
+      cwd
+    );
+    assert.equal(res.status, 1, res.stderr);
+    const { entries, findings } = JSON.parse(res.stdout);
+    assert.deepEqual(
+      entries.map((e) => e.claimId),
+      ['claim-2', 'mon', 'sun', 'tue'],
+      file
+    );
+    assert.deepEqual(
+      findings.map((f) => [f.code, f.claimId]),
+      [['expired', 'sun']],
+      file
+    );
+  }
+});
+
 test('knolo freshness verifies V5 Knowledge Images and detects tampered receipts or swapped packs', (t) => {
   const cwd = withTempDir(t, 'knolo-freshness-v5-');
   const encoder = new TextEncoder();

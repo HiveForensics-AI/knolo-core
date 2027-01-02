@@ -14,6 +14,9 @@ It sits beside `knolo outdated`: `knolo outdated` checks pack-level registry ver
 - JSON claim objects, JSON arrays of claims, or `{ "owner": "...", "source": "...", "claims": [...] }`
 - V5 Knowledge Image object metadata (`chunk`, `source`, and `claims` objects)
 
+Each JSON claim row uses its own `claim_id`, then `claimId`, then `id`, falling back to `claim-N` for the one-based row number.
+Rows can inherit `owner`, `source`, and `review_by` from the enclosing document or V5 object.
+
 Dates must use strict UTC calendar `YYYY-MM-DD` format. Malformed or impossible dates (such as `2026-02-30`) fail closed as `invalid-review-by`.
 
 ## Pre-pack audit
@@ -55,6 +58,8 @@ Verify the receipt digest offline, and optionally replay the check against the V
 ```bash
 knolo freshness verify dist/freshness.receipt.json --pack dist/knowledge.v5 --json
 ```
+
+Older receipts that assigned the enclosing ID to a row will fail image replay. Regenerate those receipts with `knolo freshness` using the same image, `--as-of` date, and policy flags.
 
 ## Programmatic API (`@knolo/core`)
 
