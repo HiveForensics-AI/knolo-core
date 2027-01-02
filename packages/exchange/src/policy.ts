@@ -1,8 +1,73 @@
 import type { KnowledgeExchangeOfferV1 } from '@knolo/core';
 import type { ExchangeReceivePolicy } from './config.js';
 
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const PROMISE_THEN = Promise.prototype.then;
+const ERROR_STACK = Object.getOwnPropertyDescriptor(
+  Error.prototype,
+  'stack'
+)?.get;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isExoticBuiltinObject(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(ERROR_STACK, value)
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return !isExoticBuiltinObject(value);
 }
 
 function ownProperty(record: Record<string, unknown>, key: string): unknown {
