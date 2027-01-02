@@ -196,6 +196,10 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
+- [GitHub Copilot CLI](integrations/copilot-cli.md) — a `copilot mcp add`
+  command and an entry for `~/.copilot/mcp-config.json`. The server does not
+  listen on a port. `@knolo/mcp@0.2.6` is the published command. Works offline
+  with a local model. The smoke test can run the real CLI without an account.
 - [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
   not listen on a port. `@knolo/mcp@0.2.7` is the published command. A missing
   config fails closed.
