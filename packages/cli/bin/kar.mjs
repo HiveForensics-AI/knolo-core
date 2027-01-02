@@ -522,6 +522,9 @@ function runRepoScript(relative) {
     throw new Error(`Could not find ${relative}. Run this command from a knolo-core checkout.`);
   }
   const result = spawnSync(process.execPath, [script], { stdio: 'inherit' });
+  if (result.error) {
+    throw new Error(`Failed to run ${relative}: ${result.error.message}`);
+  }
   process.exitCode = result.status === null ? 1 : result.status;
 }
 
@@ -615,8 +618,9 @@ function parseArgs(argv) {
 }
 
 function required(flags, name) {
-  if (!flags[name]) throw new Error(`Missing --${name}`);
-  return flags[name];
+  const value = flags[name];
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`Missing --${name}`);
+  return value;
 }
 
 function readBytes(file) {
