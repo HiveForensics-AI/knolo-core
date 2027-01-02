@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "knolo": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@knolo/mcp@0.2.6",
+        "--config",
+        "/absolute/knolo-mcp.json"
+      ],
+      "description": "Read-only search over a pinned local Knolo Knowledge Image.",
+      "timeout": 30000,
+      "includeTools": [
+        "knolo_search",
+        "knolo_get",
+        "knolo_verify",
+        "knolo_status"
+      ]
+    }
+  }
+}
