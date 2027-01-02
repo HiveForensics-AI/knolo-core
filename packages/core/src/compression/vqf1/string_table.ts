@@ -42,11 +42,17 @@ export class VqfStringTable {
     for (const value of input) {
       if (++count > limits.maxEntries)
         throw new RangeError('VQF string input exceeds the entry limit.');
-      const bytes = encodeString(value, limits.maxBytes - total);
-      total += bytes.length;
       const existing = candidates.get(value);
-      if (existing) existing.count++;
-      else candidates.set(value, { value, bytes, count: 1 });
+      if (existing) {
+        if (existing.bytes.length > limits.maxBytes - total)
+          throw new RangeError('VQF strings exceed the byte limit.');
+        total += existing.bytes.length;
+        existing.count++;
+      } else {
+        const bytes = encodeString(value, limits.maxBytes - total);
+        total += bytes.length;
+        candidates.set(value, { value, bytes, count: 1 });
+      }
     }
     const values: string[] = [],
       encoded: Uint8Array[] = [];
@@ -122,18 +128,25 @@ export class VqfStringTable {
 
   writeValue(value: string, writer: VqfByteWriter): void {
     const ordinal = this.ordinalOf(value);
-    const bytes = encodeString(value, this.maxBytes);
-    if (
-      ordinal !== undefined &&
-      1 + varintSize(ordinal) < 1 + varintSize(bytes.length) + bytes.length
-    ) {
-      writer.writeByte(1);
-      writer.writeUVarint(ordinal);
-    } else {
-      writer.writeByte(0);
-      writer.writeUVarint(bytes.length);
-      writer.writeBytes(bytes);
+    if (ordinal !== undefined) {
+      const bytes = this.encoded[ordinal];
+      if (
+        1 + varintSize(ordinal) <
+        1 + varintSize(bytes.length) + bytes.length
+      ) {
+        writer.writeByte(1);
+        writer.writeUVarint(ordinal);
+      } else {
+        writer.writeByte(0);
+        writer.writeUVarint(bytes.length);
+        writer.writeBytes(bytes);
+      }
+      return;
     }
+    const bytes = encodeString(value, this.maxBytes);
+    writer.writeByte(0);
+    writer.writeUVarint(bytes.length);
+    writer.writeBytes(bytes);
   }
 
   decodeValue(bytes: Uint8Array): string {
@@ -145,20 +158,29 @@ export class VqfStringTable {
 
   readValue(reader: VqfByteReader): string {
     const tag = reader.readByte();
-    let value: string;
-    if (tag === 0)
-      value = decodeString(
-        reader.readBytes(reader.readUVarintNumber(reader.remaining))
-      );
-    else if (tag === 1) value = this.stringAt(reader.readUVarintNumber());
-    else throw new Error('Unknown VQF string tag.');
-    const ordinal = this.ordinalOf(value);
-    const raw = encodeString(value, this.maxBytes);
-    const shouldReference =
-      ordinal !== undefined &&
-      1 + varintSize(ordinal) < 1 + varintSize(raw.length) + raw.length;
-    if ((tag === 1) !== shouldReference)
-      throw new Error('Non-canonical VQF string reference.');
-    return value;
+    if (tag === 0) {
+      const raw = reader.readBytes(reader.readUVarintNumber(reader.remaining));
+      const value = decodeString(raw);
+      const ordinal = this.ordinalOf(value);
+      if (
+        ordinal !== undefined &&
+        1 + varintSize(ordinal) < 1 + varintSize(raw.length) + raw.length
+      ) {
+        throw new Error('Non-canonical VQF string reference.');
+      }
+      return value;
+    }
+    if (tag === 1) {
+      const ordinal = reader.readUVarintNumber();
+      const value = this.stringAt(ordinal);
+      const byteLength = this.encoded[ordinal].length;
+      if (
+        !(1 + varintSize(ordinal) < 1 + varintSize(byteLength) + byteLength)
+      ) {
+        throw new Error('Non-canonical VQF string reference.');
+      }
+      return value;
+    }
+    throw new Error('Unknown VQF string tag.');
   }
 }
