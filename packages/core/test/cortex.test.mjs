@@ -68,6 +68,34 @@ test('evidence_answer without a model abstains', async () => {
   assert.equal(trace.answer.text, '');
 });
 
+test('refined queries leave a round for every planned subquestion', async () => {
+  const bytes = await buildPack([
+    { id: 'cookies/signed.md', text: 'Signed cookies need a secret.' },
+    { id: 'cookies/delete.md', text: 'deleteCookie removes a value.' },
+    { id: 'cookies/prefix.md', text: 'The secure prefix is __Host.' },
+    { id: 'cookies/age.md', text: 'maxAge sets the lifetime.' },
+    { id: 'validator/zod.md', text: 'The Zod validator checks the input.' },
+  ]);
+  const refinements = ['deleteCookie', 'secure prefix', 'maxAge lifetime'];
+  const ask = async (maxRounds) => {
+    const session = await createCortexSession({
+      image: bytes,
+      policy: { maxRounds },
+      model: {
+        planQuestion: () => ({ subquestions: ['signed cookies', 'zod validator'] }),
+        refineQuery: ({ previousQueries }) => ({ query: refinements[previousQueries.length - 1] ?? '' }),
+        synthesizeAnswer: ({ evidence }) => ({ text: 'Done.', citations: evidence.map((item) => ({ evidenceId: item.id })) }),
+      },
+    });
+    return askCortex(session, { question: 'How do I sign cookies and check the input?' });
+  };
+  const trace = await ask(4);
+  assert.deepEqual(trace.rounds.map((round) => round.query), ['signed cookies', 'deleteCookie', 'secure prefix', 'zod validator']);
+  assert.equal(trace.selectedEvidence.some((item) => item.source === 'validator/zod.md'), true);
+  const short = await ask(2);
+  assert.deepEqual(short.rounds.map((round) => round.query), ['signed cookies', 'zod validator']);
+});
+
 test('allowAbstain false requires a model', async () => {
   const bytes = await packBytes();
   const session = await createCortexSession({ image: bytes, policy: { allowAbstain: false } });
