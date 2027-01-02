@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import {
   existsSync,
@@ -35,6 +35,110 @@ test('exchange help lists the peer commands', async () => {
   await assert.rejects(
     () => runCli(['exchange', 'serve', '--nope']),
     /Unknown flag/
+  );
+});
+
+function runSetup(cwd, ...args) {
+  const result = spawnSync(process.execPath, [cliPath, 'exchange', ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, KNOLO_HOME: path.join(cwd, 'home') },
+  });
+  return {
+    ...result,
+    values: Object.fromEntries(
+      result.stdout
+        .trim()
+        .split('\n')
+        .map((line) => line.split(/: (.*)/s).slice(0, 2))
+    ),
+  };
+}
+
+async function freePort() {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+test('init and trust are all two agents need before offer and pull', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'knolo-exchange-init-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const listen = `127.0.0.1:${await freePort()}`;
+  const a = runSetup(root, 'init', 'agent-a', '--listen', listen);
+  assert.equal(a.status, 0, a.stderr);
+  const b = runSetup(root, 'init', 'agent-b');
+  assert.equal(b.status, 0, b.stderr);
+  assert.equal(b.values.url, 'https://127.0.0.1:8443');
+  assert.match(a.values.key, /^sha256-[0-9a-f]{64}$/);
+  const trusted = runSetup(
+    root,
+    'trust',
+    'agent-b/agent-b.peer.json',
+    '--config',
+    'agent-a/exchange.json'
+  );
+  assert.equal(trusted.status, 0, trusted.stderr);
+  assert.equal(trusted.values.peer, 'agent-b');
+  assert.equal(trusted.values.key, b.values.key);
+  const back = runSetup(
+    root,
+    'trust',
+    a.values.card,
+    '--config',
+    b.values.config
+  );
+  assert.equal(back.status, 0, back.stderr);
+
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'metadata', bytes: new TextEncoder().encode('hi'), meta: {} },
+    ],
+  });
+  writeFileSync(path.join(root, 'k.knolo'), image.bytes);
+  const server = spawn(
+    process.execPath,
+    [cliPath, 'exchange', 'serve', '--config', a.values.config],
+    { stdio: ['ignore', 'pipe', 'inherit'] }
+  );
+  t.after(() => server.kill());
+  await new Promise((resolve) => server.stdout.once('data', resolve));
+  const offer = runSetup(
+    root,
+    'offer',
+    'k.knolo',
+    '--to',
+    'agent-b',
+    '--config',
+    a.values.config
+  );
+  assert.equal(offer.status, 0, offer.stderr);
+  const pulled = runSetup(
+    root,
+    'pull',
+    offer.stdout.trim(),
+    '--from',
+    'agent-a',
+    '--config',
+    b.values.config
+  );
+  assert.equal(pulled.status, 0, pulled.stderr);
+  assert.deepEqual(readFileSync(pulled.values.cache), Buffer.from(image.bytes));
+});
+
+test('init and trust explain what is missing', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'knolo-exchange-init-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.match(runSetup(root, 'init').stderr, /Usage: knolo exchange init/);
+  assert.match(
+    runSetup(root, 'trust', 'card.json').stderr,
+    /Usage: knolo exchange trust/
+  );
+  assert.match(
+    runSetup(root, 'init', 'agent-a', '--to', 'x').stderr,
+    /exchange init does not take --to/
   );
 });
 

@@ -147,6 +147,19 @@ transfer writes the image into the content cache. Mounting, skill
 activation, Hub publication, and `knolo.lock.json` stay separate host
 actions.
 
+Set up each agent once. `init` writes the keys, the certificate, and
+`exchange.json`, plus a card without secrets for the other agent. `trust`
+adds that card ([details](../../packages/exchange/README.md#set-up-two-agents)).
+
+```bash
+knolo exchange init agent-a --listen 127.0.0.1:8443
+knolo exchange init agent-b --listen 127.0.0.1:8444
+knolo exchange trust agent-b/agent-b.peer.json --config agent-a/exchange.json
+knolo exchange trust agent-a/agent-a.peer.json --config agent-b/exchange.json
+```
+
+Then hand over an image:
+
 ```bash
 knolo exchange serve --config exchange.json
 knolo exchange offer ./knowledge.knolo --to agent-b --config exchange.json
