@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "knolo": {
+      "command": "npx",
+      "args": ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
+    }
+  },
+  "phoenix": {
+    "spanKind": "RETRIEVER",
+    "otlpEndpoint": "http://127.0.0.1:6006/v1/traces",
+    "attributes": {
+      "imageId": "knolo.image_id",
+      "stateRoot": "knolo.state_root",
+      "receiptId": "knolo.receipt_id",
+      "objectId": "knolo.object_id",
+      "receiptDisclaimer": "knolo.receipt_disclaimer"
+    }
+  }
+}
