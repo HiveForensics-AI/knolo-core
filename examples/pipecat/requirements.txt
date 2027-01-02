@@ -1,0 +1,2 @@
+pipecat-ai[mcp]==1.19.0
+mcp==2.4.0
