@@ -1,0 +1,15 @@
+{
+  "agentId": "copilotkit-web",
+  "auditDir": "/absolute/path/to/knolo-audit",
+  "mounts": [
+    {
+      "id": "knowledge-pack",
+      "path": "/absolute/path/to/knowledge.v5",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "stateRoot": "sha256-0000000000000000000000000000000000000000000000000000000000000000",
+      "policyPath": "/absolute/path/to/policy.json",
+      "agents": ["copilotkit-web"],
+      "principal": "mcp:reader"
+    }
+  ]
+}
