@@ -9,8 +9,10 @@ import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 
 const EMAIL_ADDRESS = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/u;
 
+// The same home folder can also be written as a file URL, through a WSL or Git
+// Bash drive folder, or with another case on Windows, where case is ignored.
 const HOME_PATH =
-  /(?:^|[\s"'`=(])(?:~\/|\/home\/|\/Users\/|[A-Za-z]:[\\/]Users[\\/])/u;
+  /(?:^|[\s"'`=(])(?:~\/|(?:file:(?:\/\/(?:localhost)?)?)?(?:\/home\/|\/(?:(?:mnt\/)?[A-Za-z]\/)?Users\/|\/?[A-Za-z](?::|%3[Aa])[\\/][Uu][Ss][Ee][Rr][Ss][\\/]))/u;
 
 const PRIVATE_SCOPES = new Set(['memory', 'transcripts']);
 const TEXT_CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu;
