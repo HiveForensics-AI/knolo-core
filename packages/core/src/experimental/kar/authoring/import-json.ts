@@ -385,7 +385,7 @@ function readString(row: Record<string, unknown>, field: string, path: string, d
 
 function readOptionalString(row: Record<string, unknown>, field: string, path: string, diagnostics: CegDiagnostic[]): string | undefined {
   const value = ownField(row, field);
-  if (value === undefined) return undefined;
+  if (value === undefined || value === null) return undefined;
   if (typeof value !== 'string' || value.includes('\u0000') || hasLoneSurrogate(value)) {
     diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', path, `Optional field "${field}" must be a valid UTF-16 string without NUL bytes when present.`));
     return undefined;
@@ -395,7 +395,7 @@ function readOptionalString(row: Record<string, unknown>, field: string, path: s
 
 function readOptionalNumber(row: Record<string, unknown>, field: string, path: string, diagnostics: CegDiagnostic[]): number | undefined {
   const value = ownField(row, field);
-  if (value === undefined) return undefined;
+  if (value === undefined || value === null) return undefined;
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || Object.is(value, -0)) {
     diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', path, `Optional field "${field}" must be a safe integer when present.`));
     return undefined;
