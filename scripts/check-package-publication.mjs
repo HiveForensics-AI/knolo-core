@@ -94,6 +94,37 @@ const npmPackages = [
     expected: ['README.md', 'dist/index.js', 'dist/index.d.ts'],
   },
   {
+    name: '@knolo/evidence-gate',
+    directory: 'evidence-gate',
+    expected: [
+      'README.md',
+      'dist/index.js',
+      'dist/index.d.ts',
+      'bin/evidence-gate.mjs',
+    ],
+  },
+  {
+    name: '@knolo/code',
+    directory: 'code',
+    expected: [
+      'README.md',
+      'dist/index.js',
+      'dist/index.d.ts',
+      'bin/knolo-code.mjs',
+      'examples/sample',
+    ],
+  },
+  {
+    name: '@knolo/openclaw',
+    directory: 'openclaw',
+    expected: [
+      'README.md',
+      'dist/index.js',
+      'dist/plugin.js',
+      'openclaw.plugin.json',
+    ],
+  },
+  {
     name: 'n8n-nodes-knolo',
     directory: 'n8n-nodes-knolo',
     expected: [
