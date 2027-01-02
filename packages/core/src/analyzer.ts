@@ -1,14 +1,19 @@
 import { getTextEncoder } from './utils/utf8.js';
 import { sha256Hex } from './utils/sha256.js';
 
+export const MULTILINGUAL_V2_ID = 'knolo-analyzer/multilingual-general-v2';
+
 export type AnalyzerProfile = {
   id:
     | 'knolo-analyzer/en-technical-v1'
     | 'knolo-analyzer/code-typescript-v1'
-    | 'knolo-analyzer/multilingual-general-v1';
-  version: 1;
-  unicode: 'nfkd-diacritic-fold';
-  identifier: 'split-punctuation-preserve-hyphen';
+    | 'knolo-analyzer/multilingual-general-v1'
+    | typeof MULTILINGUAL_V2_ID;
+  version: 1 | 2;
+  unicode: 'nfkd-diacritic-fold' | 'nfkc-optional-mark-fold';
+  identifier:
+    | 'split-punctuation-preserve-hyphen'
+    | 'split-punctuation-preserve-hyphen-unspaced-pairs';
   exactToken: boolean;
   pathTokens: boolean;
 };
@@ -37,6 +42,14 @@ export const ANALYZER_PROFILES: Readonly<
     version: 1,
     unicode: 'nfkd-diacritic-fold',
     identifier: 'split-punctuation-preserve-hyphen',
+    exactToken: true,
+    pathTokens: true,
+  }),
+  [MULTILINGUAL_V2_ID]: Object.freeze({
+    id: MULTILINGUAL_V2_ID,
+    version: 2,
+    unicode: 'nfkc-optional-mark-fold',
+    identifier: 'split-punctuation-preserve-hyphen-unspaced-pairs',
     exactToken: true,
     pathTokens: true,
   }),
@@ -291,9 +304,9 @@ export function analyzerProfileDigest(profile: AnalyzerProfile): string {
   if (
     typeof id !== 'string' ||
     !Object.prototype.hasOwnProperty.call(ANALYZER_PROFILES, id) ||
-    version !== 1 ||
-    unicode !== 'nfkd-diacritic-fold' ||
-    identifier !== 'split-punctuation-preserve-hyphen' ||
+    version !== ANALYZER_PROFILES[id].version ||
+    unicode !== ANALYZER_PROFILES[id].unicode ||
+    identifier !== ANALYZER_PROFILES[id].identifier ||
     typeof exactToken !== 'boolean' ||
     typeof pathTokens !== 'boolean'
   ) {

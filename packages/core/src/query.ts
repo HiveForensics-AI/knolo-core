@@ -9,7 +9,8 @@
  *  - Near-duplicate suppression + MMR diversity
  */
 
-import { tokenize, parsePhrases, normalize } from "./tokenize.js";
+import { parsePhrases, normalize } from "./tokenize.js";
+import { textAnalysisOf, type TextAnalysis } from "./text_analysis.js";
 import { rankBM25L } from "./rank.js";
 import type { Pack } from "./pack.js";
 import { minCoverSpan, proximityMultiplier } from "./quality/proximity.js";
@@ -74,16 +75,14 @@ export type QueryWithPlanResult = { hits: Hit[]; plan: RetrievalPlan };
 // phrases actually enforced. Punctuation inside a quoted phrase normalizes
 // to token boundaries ("don't" -> ["don", "t"]); phrases that normalize to
 // no tokens enforce nothing and are dropped on both sides.
-function normalizeRequiredPhrases(q: string, opts: QueryOptions): string[][] {
+function normalizeRequiredPhrases(q: string, opts: QueryOptions, analysis: TextAnalysis): string[][] {
   const quoted = parsePhrases(q).map((seq) =>
     seq
-      .map((t) => normalize(t))
+      .map((t) => analysis.normalize(t))
       .flatMap((s) => s.split(/\s+/))
       .filter(Boolean)
   );
-  const extra = (opts.requirePhrases ?? []).map((phrase) =>
-    tokenize(phrase).map((token) => token.term)
-  );
+  const extra = (opts.requirePhrases ?? []).map((phrase) => analysis.phraseUnits(phrase));
   return [...quoted, ...extra].filter((arr) => arr.length > 0);
 }
 
@@ -91,11 +90,12 @@ export function queryWithPlan(pack: Pack, q: string, opts: QueryOptions = {}): Q
   validateQueryOptions(opts);
   const namespace = normalizeNamespaceFilter(opts.namespace);
   const source = normalizeSourceFilter(opts.source);
-  const requiredPhrases = normalizeRequiredPhrases(q, opts);
+  const analysis = textAnalysisOf(pack);
+  const requiredPhrases = normalizeRequiredPhrases(q, opts, analysis);
   const plan = createRetrievalPlan({
     version: 'retrieval-v4.0',
     analyzer: pack.meta.analyzer ? { id: pack.meta.analyzer.id, digest: pack.meta.analyzer.digest } : undefined,
-    normalize: 'unicode-nfkd-diacritic-fold-v1',
+    normalize: analysis.normalize === normalize ? 'unicode-nfkd-diacritic-fold-v1' : 'unicode-nfkc-optional-mark-fold-v2',
     scope: { namespace: [...namespace].sort(), source: [...source].sort(), requiredPhrases },
     generate: ['lexical-postings', ...(opts.queryExpansion?.enabled === false ? [] : ['pseudo-relevance-expansion']), ...(opts.graph?.expand ? ['claim-graph-expansion'] : []), ...(pack.chunks ? ['fielded-chunks'] : [])],
     constrain: ['namespace', 'source', 'required-phrases'],
@@ -489,6 +489,7 @@ export function applyHardConstraints(
   const namespaceFilter = constraints.namespace ?? new Set<string>();
   const sourceFilter = constraints.source ?? new Set<string>();
   const requiredPhrases = constraints.requiredPhrases ?? [];
+  const analysis = textAnalysisOf(pack);
 
   for (const [bid, data] of [...candidates]) {
     if (namespaceFilter.size > 0) {
@@ -507,7 +508,7 @@ export function applyHardConstraints(
     }
     if (requiredPhrases.length > 0) {
       const text = pack.blocks[bid] ?? "";
-      if (!requiredPhrases.every((phrase) => containsPhrase(text, phrase))) {
+      if (!requiredPhrases.every((phrase) => containsPhrase(text, phrase, analysis))) {
         candidates.delete(bid);
         continue;
       }
@@ -585,11 +586,13 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
         })
       : q;
 
-  // --- Query parsing
-  const normTokens = tokenize(graphQuery).map((t) => t.term);
+  // --- Query parsing, with the words of the pack's analyzer profile
+  const analysis = textAnalysisOf(pack);
+  const { tokenize } = analysis;
+  const normTokens = analysis.queryTerms(graphQuery);
 
   // Required phrases, canonicalized exactly as the plan records them.
-  const requiredPhrases: string[][] = normalizeRequiredPhrases(q, opts);
+  const requiredPhrases: string[][] = normalizeRequiredPhrases(q, opts, analysis);
 
   const namespaceFilter = normalizeNamespaceFilter(opts.namespace);
   const sourceFilter = normalizeSourceFilter(opts.source);
@@ -666,7 +669,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   if (candidates.size === 0 && requiredPhrases.length > 0) {
     const phraseTokenIds = new Set<number>();
     for (const seq of requiredPhrases) {
-      for (const t of seq) {
+      for (const t of analysis.queryTerms(seq.join(" "))) {
         const id = pack.lexicon.get(t);
         if (id !== undefined) phraseTokenIds.add(id);
       }
@@ -710,7 +713,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   });
 
   if (expansionOpts.enabled && prelim.length > 0) {
-    const expansionWeights = deriveExpansionTerms(pack, prelim, termSet, requiredPhrases, expansionOpts);
+    const expansionWeights = deriveExpansionTerms(pack, prelim, termSet, requiredPhrases, expansionOpts, analysis);
     if (expansionWeights.size > 0) {
       scanForTermIds(expansionWeights, { collectPositions: false, createCandidates: true });
       applyHardConstraints(pack, candidates, {
@@ -770,7 +773,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     };
   });
 
-  const finalHits = diversifyAndDedupe(pool, { k: topK });
+  const finalHits = diversifyAndDedupe(pool, { k: topK, sim: analysis.createSimilarity() });
   return finalHits;
 }
 
@@ -961,13 +964,14 @@ function deriveExpansionTerms(
   prelim: Array<{ blockId: number; score: number }>,
   baseTermSet: Set<number>,
   requiredPhrases: string[][],
-  opts: { docs: number; terms: number; weight: number; minTermLength: number }
+  opts: { docs: number; terms: number; weight: number; minTermLength: number },
+  analysis: TextAnalysis
 ): Map<number, number> {
   if (prelim.length === 0 || opts.weight <= 0) return new Map();
 
   const forbidden = new Set(baseTermSet);
   for (const seq of requiredPhrases) {
-    for (const term of seq) {
+    for (const term of analysis.queryTerms(seq.join(" "))) {
       const tid = pack.lexicon.get(term);
       if (tid !== undefined) forbidden.add(tid);
     }
@@ -983,8 +987,8 @@ function deriveExpansionTerms(
     const docWeight = Math.max(item.score / bestScore, 0.2);
     const localTfs = new Map<number, number>();
 
-    for (const tok of tokenize(text)) {
-      if (tok.term.length < opts.minTermLength) continue;
+    for (const tok of analysis.tokenize(text)) {
+      if (tok.term.length < opts.minTermLength || analysis.isFragment(tok.term)) continue;
       const tid = pack.lexicon.get(tok.term);
       if (tid === undefined || forbidden.has(tid)) continue;
       localTfs.set(tid, (localTfs.get(tid) ?? 0) + 1);
@@ -1003,10 +1007,10 @@ function deriveExpansionTerms(
 }
 
 /** Ordered phrase check using the SAME tokenizer/normalizer path as the index. */
-function containsPhrase(text: string, seq: string[]): boolean {
+function containsPhrase(text: string, seq: string[], analysis: TextAnalysis): boolean {
   if (seq.length === 0) return false;
-  const seqNorm = tokenize(seq.join(" ")).map((t) => t.term);
-  const toks = tokenize(text).map((t) => t.term);
+  const seqNorm = analysis.phraseUnits(seq.join(" "));
+  const toks = analysis.phraseUnits(text);
   outer: for (let i = 0; i <= toks.length - seqNorm.length; i++) {
     for (let j = 0; j < seqNorm.length; j++) {
       if (toks[i + j] !== seqNorm[j]) continue outer;
