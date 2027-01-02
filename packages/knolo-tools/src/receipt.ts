@@ -61,7 +61,6 @@ function ownProperty(record: Record<string, unknown>, key: string): unknown {
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
   try {
     return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
   } catch {
@@ -92,7 +91,6 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 
 function isUint8Array(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   try {
     return typedArrayTagGetter?.call(value) === 'Uint8Array';
   } catch {
