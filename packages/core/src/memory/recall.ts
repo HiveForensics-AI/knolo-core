@@ -1,7 +1,12 @@
 import { tokenize, normalize } from '../tokenize.js';
 import type { CortexV1 } from './cortex.js';
 import type { MemoryEngramV1 } from './engram.js';
-import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
+import {
+  isUnmatchableFilter,
+  matchesMemoryLabels,
+  readMemoryLabels,
+  validateMemoryLabels,
+} from './label.js';
 import { normalizeMemoryLabel } from './label.js';
 
 export type RecallOptionsV1 = {
@@ -59,10 +64,22 @@ export function recall(
 
   const queryTerms = tokenize(query).map((token) => token.term);
   const hasQuery = queryTerms.length > 0;
-  const kindFilters = normalizeKinds(rawKind);
-  const namespaceFilters = normalizeHierarchicalFilters(rawNamespace);
-  const sourceFilters = normalizeSourceFilters(rawSource);
-  const labelFilters = validateMemoryLabels(rawLabels);
+  const kinds = readStringFilterList(rawKind, 'kind');
+  const namespaces = readStringFilterList(rawNamespace, 'namespace');
+  const sources = readStringFilterList(rawSource, 'source');
+  const labels = readMemoryLabels(rawLabels);
+  const kindFilters = normalizeKinds(kinds);
+  const namespaceFilters = normalizeHierarchicalFilters(namespaces);
+  const sourceFilters = normalizeSourceFilters(sources);
+  const labelFilters = validateMemoryLabels(labels);
+  if (
+    isUnmatchableFilter(kinds, kindFilters) ||
+    isUnmatchableFilter(namespaces, namespaceFilters) ||
+    isUnmatchableFilter(sources, sourceFilters) ||
+    isUnmatchableFilter(labels, labelFilters)
+  ) {
+    return [];
+  }
   const hasFilters =
     kindFilters.length > 0 ||
     labelFilters.length > 0 ||
