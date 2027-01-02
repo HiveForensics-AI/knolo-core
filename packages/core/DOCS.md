@@ -340,6 +340,45 @@ Top-K results apply near-duplicate suppression (5-gram Jaccard) and MMR (λ≈0.
 
 ## Pack Format (Spec)
 
+`buildPack()` writes the version 4 container. `buildPack(docs, { format: 3 })` writes the older version 3 layout. `mountPack()` reads both.
+
+### Version 4 container
+
+The file is a header, the manifest, the section directory, and the sections, in this order. All integers are little-endian. The header has 192 bytes:
+
+| Offset | Type | Field | Value |
+| --- | --- | --- | --- |
+| 0 | 8 bytes | `magic` | `KNLOV4` and two zero bytes |
+| 8 | u16 | `version` | `4` |
+| 10 | u16 | `flags` | `0` |
+| 12 | u32 | `headerLength` | `192 + manifestLength + directoryLength`, the offset of the first section |
+| 16 | u32 | `sectionCount` | Number of directory entries, 1 to 1024 |
+| 20 | u32 | `manifestLength` | Bytes of the manifest JSON |
+| 24 | u32 | `directoryLength` | Bytes of the directory JSON |
+| 28 | u32 | `reserved` | `0` |
+| 32 | 80 bytes | `manifestDigest` | Digest of the manifest JSON |
+| 112 | 80 bytes | `packDigest` | Digest of the bytes from `headerLength` to the end of the last section |
+
+A digest is the ASCII text `sha256-` with 64 lowercase hex digits. In the header it is filled up with zero bytes. JSON is UTF-8.
+
+The manifest is `{ version: 4, sources }`. Each source has an `id`, the `digest` of its text, and the versions of the parser, the analyzer, and the chunking.
+
+The directory is an array with one `{ name, schema, encoding, required, capabilities, offset, length, digest }` for each section. `offset` counts from the start of the file, and `digest` covers the bytes of the section. `schema` is `1` for these sections:
+
+| Section | Encoding | Required | Content |
+| --- | --- | --- | --- |
+| `metadata` | `json` | yes | `version`, `format`, `analyzer`, `stats`, and `agents` and `claimGraph` (its number of nodes and edges) when the pack has them |
+| `lexicon` | `json` | yes | **Lexicon JSON**, see below |
+| `postings` | `raw` | yes | **Postings**, see below. The number of values is `length / 4` |
+| `chunks` | `json` | yes | One object for each block: `id`, `text`, `heading`, `docId`, `namespace`, `len`, and fields derived from the text |
+| `manifest` | `json` | yes | The same bytes as the manifest after the header |
+| `semantic` | `json` | no | `version`, `modelId`, `dims`, `encoding`, `perVectorScale`, `vecs`, and `scales`, with the quantization below |
+| `claims` | `json` | no | The claim graph |
+
+A reader compares every digest with the bytes, rejects a required section that it does not know, and may skip an optional one. `inspectPackV4(arrayBuffer)` does these checks and returns the digests, the manifest, and the directory.
+
+### Version 3 layout
+
 **Binary layout**
 
 ```
@@ -347,7 +386,8 @@ Top-K results apply near-duplicate suppression (5-gram Jaccard) and MMR (λ≈0.
 [lexLen:u32][lexicon JSON]
 [postCount:u32][postings u32[]]
 [blocksLen:u32][blocks JSON]
-[semLen:u32][semantic JSON][semBlobLen:u32][semantic blob] // optional tail at EOF
+[semLen:u32][semantic JSON][semBlobLen:u32][semantic blob] // optional
+[graphLen:u32][claim graph JSON] // optional, on by default
 ```
 
 **Meta JSON**
@@ -366,7 +406,7 @@ Top-K results apply near-duplicate suppression (5-gram Jaccard) and MMR (λ≈0.
 
 **Optional semantic tail**
 
-* Fully backward compatible: if EOF is reached immediately after `blocks JSON`, no semantic data is present.
+* Fully backward compatible: if EOF or the claim graph (a JSON object with `nodes` and `edges`) comes immediately after `blocks JSON`, no semantic data is present.
 * Semantic tail schema version is `1` (`semantic.version = 1`).
 * `buildPack(..., { semantic })` can now generate this section from provided `Float32Array` embeddings (no model inference at build time).
 * Quantization is deterministic `int8_l2norm` per vector:
@@ -444,10 +484,10 @@ const hits = query(pack, userQuestion, {
 * Flattened `Uint32Array`:
 
   ```
-  termId, blockId+1, pos, pos, …, 0, blockId+1, …, 0, 0, termId, ...
+  termId, blockId+1, pos+1, pos+1, …, 0, blockId+1, …, 0, 0, termId, ...
   ```
 
-  Block IDs are encoded as `bid + 1` so `0` is reserved as the delimiter. Each block section ends with `0`, each term section ends with `0`.
+  Block IDs are encoded as `bid + 1` and token positions as `pos + 1`, so `0` is reserved as the delimiter. Each block section ends with `0`, each term section ends with `0`.
 
 **Blocks JSON (v1 / v2)**
 
