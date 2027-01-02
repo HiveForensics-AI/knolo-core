@@ -39,11 +39,9 @@ npm install
 npm run dev
 ```
 
-First-time build:
-
-```bash
-npm run knolo:build
-```
+`npm run dev` and `npm run build` first build the pack from `docs`. To see
+changes to a document in a running app, keep `npm run knolo:dev` open in a
+second terminal.
 
 ---
 
@@ -75,8 +73,11 @@ my-app/
 ```json
 {
   "scripts": {
-    "dev": "next dev",
-    "knolo:build": "knolo build"
+    "dev": "knolo build && next dev",
+    "build": "knolo build && next build",
+    "start": "next start",
+    "knolo:build": "knolo build",
+    "knolo:dev": "knolo dev"
   }
 }
 ```

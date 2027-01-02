@@ -10,11 +10,14 @@ Knolo Cortex is `@knolo/core/cortex` in `6.2.0`.
 
 ```bash
 npm install
-npm run knolo:build
 npm run dev
 ```
 
 Open http://localhost:3000 and ask questions about files in `./docs`.
+
+`npm run dev` and `npm run build` first build the pack
+`dist/knowledge.knolo` from `./docs`. To see changes to a document in a running
+app, keep `npm run knolo:dev` open in a second terminal.
 
 The repository roadmap is maintained in the Knolo source repository at
 [`docs/ROADMAP.md`](https://github.com/HiveForensics-AI/knolo-core/blob/main/docs/ROADMAP.md).
