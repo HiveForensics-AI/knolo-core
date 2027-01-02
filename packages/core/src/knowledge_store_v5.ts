@@ -1,4 +1,5 @@
 import {
+  copyObjectBytes,
   createKnowledgeImageV5,
   mountKnowledgeImageV5,
   type Digest,
@@ -115,7 +116,11 @@ export class KnowledgeTransactionV5 {
 
   addObject(object: KnowledgeObjectInput): this {
     this.assertOpen();
-    this.objects.push({ ...object, bytes: new Uint8Array(object.bytes), meta: { ...object.meta } });
+    this.objects.push({
+      ...object,
+      bytes: copyObjectBytes(object.bytes, 'object.bytes'),
+      meta: { ...object.meta },
+    });
     return this;
   }
 
