@@ -290,32 +290,90 @@ export type CreateKnowledgeImageOptions = {
   baseImage?: KnowledgeImageV5;
 };
 
+function isPlainPolicyObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
+}
+
 /** Canonical policy root. An empty rule set preserves the V5 default-root form. */
 function policyRoot(policy: KnowledgePolicyV1): Digest {
-  if (
-    policy.version !== 1 ||
-    (policy.default !== 'allow' && policy.default !== 'deny')
-  )
+  if (!isPlainPolicyObject(policy)) {
     throw new Error('Unsupported V5 policy.');
-  const rules = policy.rules ?? [];
-  for (const rule of rules) {
-    if (
-      (rule.effect !== 'allow' && rule.effect !== 'deny') ||
-      (rule.action !== 'query' && rule.action !== 'read')
-    )
-      throw new Error('Invalid V5 policy rule.');
-    if (
-      rule.principal !== undefined &&
-      (!rule.principal || typeof rule.principal !== 'string')
-    )
-      throw new Error('Invalid V5 policy principal.');
-    if (
-      rule.kind !== undefined &&
-      (!rule.kind || typeof rule.kind !== 'string')
-    )
-      throw new Error('Invalid V5 policy kind.');
   }
-  const normalizedRules = [...rules]
+  const version = Object.prototype.hasOwnProperty.call(policy, 'version')
+    ? policy.version
+    : undefined;
+  const defaultEffect = Object.prototype.hasOwnProperty.call(policy, 'default')
+    ? policy.default
+    : undefined;
+  if (
+    version !== 1 ||
+    (defaultEffect !== 'allow' && defaultEffect !== 'deny')
+  ) {
+    throw new Error('Unsupported V5 policy.');
+  }
+  const rawRules = Object.prototype.hasOwnProperty.call(policy, 'rules')
+    ? policy.rules
+    : undefined;
+  if (rawRules !== undefined && !Array.isArray(rawRules)) {
+    throw new Error('Invalid V5 policy rule.');
+  }
+  const rules: KnowledgePolicyRuleV1[] = [];
+  if (rawRules) {
+    const len = rawRules.length;
+    for (let i = 0; i < len; i += 1) {
+      if (!Object.prototype.hasOwnProperty.call(rawRules, i)) {
+        throw new Error('Invalid V5 policy rule.');
+      }
+      const rawRule = rawRules[i];
+      if (!isPlainPolicyObject(rawRule)) {
+        throw new Error('Invalid V5 policy rule.');
+      }
+      const effect = Object.prototype.hasOwnProperty.call(rawRule, 'effect')
+        ? rawRule.effect
+        : undefined;
+      const action = Object.prototype.hasOwnProperty.call(rawRule, 'action')
+        ? rawRule.action
+        : undefined;
+      if (
+        (effect !== 'allow' && effect !== 'deny') ||
+        (action !== 'query' && action !== 'read')
+      ) {
+        throw new Error('Invalid V5 policy rule.');
+      }
+      const principal = Object.prototype.hasOwnProperty.call(
+        rawRule,
+        'principal'
+      )
+        ? rawRule.principal
+        : undefined;
+      if (
+        principal !== undefined &&
+        (typeof principal !== 'string' || !principal.trim())
+      ) {
+        throw new Error('Invalid V5 policy principal.');
+      }
+      const kind = Object.prototype.hasOwnProperty.call(rawRule, 'kind')
+        ? rawRule.kind
+        : undefined;
+      if (kind !== undefined && (typeof kind !== 'string' || !kind.trim())) {
+        throw new Error('Invalid V5 policy kind.');
+      }
+      rules.push({
+        effect,
+        action,
+        ...(principal !== undefined ? { principal } : {}),
+        ...(kind !== undefined ? { kind } : {}),
+      });
+    }
+  }
+  const normalizedRules = rules
     .sort((left, right) =>
       compareUtf8(policyRuleKey(left), policyRuleKey(right))
     )
@@ -330,8 +388,8 @@ function policyRoot(policy: KnowledgePolicyV1): Digest {
     });
   const body =
     normalizedRules.length > 0
-      ? { default: policy.default, rules: normalizedRules }
-      : { default: policy.default };
+      ? { default: defaultEffect, rules: normalizedRules }
+      : { default: defaultEffect };
   return digestDomain('policy', canonicalCbor(body as unknown as CborValue));
 }
 
@@ -400,7 +458,7 @@ export function createKnowledgeImageV5(
     if (!objectById.has(object.id)) objectById.set(object.id, object);
   }
   const objects = [...objectById.values()].sort((a, b) =>
-    a.id.localeCompare(b.id)
+    compareUtf8(a.id, b.id)
   );
 
   const objectPayload = canonicalCbor(
@@ -409,7 +467,7 @@ export function createKnowledgeImageV5(
   const objectSegmentDigest = digestDomain('segment', objectPayload);
   const objectIds = objects.map((object) => object.id);
   const transactionObjects = [...newObjects].sort((a, b) =>
-    a.id.localeCompare(b.id)
+    compareUtf8(a.id, b.id)
   );
   const transactionObjectIds = base
     ? transactionObjects.map((object) => object.id)
@@ -453,7 +511,7 @@ export function createKnowledgeImageV5(
   for (const event of preservedEvents) eventById.set(event.id, event);
   for (const event of newEvents) eventById.set(event.id, event);
   const events = [...eventById.values()].sort((a, b) =>
-    a.id.localeCompare(b.id)
+    compareUtf8(a.id, b.id)
   );
   const eventPayload = canonicalCbor(events.map((event) => eventToCbor(event)));
   const eventSegmentDigest = digestDomain('segment', eventPayload);
