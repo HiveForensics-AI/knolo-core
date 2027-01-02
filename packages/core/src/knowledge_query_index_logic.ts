@@ -19,6 +19,33 @@ import {
 } from './compression/vqf1/envelope.js';
 import type { KnowledgeQueryPlanV1 } from './knowledge_query_v5.js';
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isWeakRefOrFinalizationRegistry(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
 export type KnowledgeQueryIndexV1 = {
   version: 1;
   stateRoot: Digest;
@@ -418,7 +445,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (hasErrorBrand(value)) return false;
   if (objectToString.call(value) === '[object Arguments]') return false;
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  return (proto === Object.prototype || proto === null) && !isWeakRefOrFinalizationRegistry(value);
 }
 
 function isUint8Array(value: unknown): value is Uint8Array {
