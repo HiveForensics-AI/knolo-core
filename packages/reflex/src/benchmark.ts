@@ -47,12 +47,55 @@ export type ReflexBenchmarkDatasetClassV1 =
   | 'synthetic-test-only'
   | 'exploratory';
 
-function own(value: object, key: string | number): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
-function ownValue(value: Record<string, unknown>, key: string): unknown {
-  return own(value, key) ? value[key] : undefined;
+function own(value: object, key: PropertyKey): boolean {
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key);
+  } catch {
+    return false;
+  }
+}
+
+function ownValue(value: Record<string, unknown>, key: PropertyKey): unknown {
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key)
+      ? (value as Record<PropertyKey, unknown>)[key]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function ownKeysSafe(value: object): string[] | null {
+  try {
+    return Object.keys(value);
+  } catch {
+    return null;
+  }
+}
+
+function arrayLengthSafe(value: unknown[]): number | null {
+  try {
+    const length = value.length;
+    if (
+      typeof length !== 'number' ||
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      Object.is(length, -0)
+    ) {
+      return null;
+    }
+    return length;
+  } catch {
+    return null;
+  }
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
@@ -77,23 +120,42 @@ function snapshotDenseArray(
   nonArrayError: string,
   sparseError: string
 ): unknown[] {
-  if (!Array.isArray(value)) throw new Error(nonArrayError);
-  const length = value.length;
+  if (!isArraySafe(value)) throw new Error(nonArrayError);
+  const length = arrayLengthSafe(value);
+  if (length === null) throw new Error(nonArrayError);
   const out = new Array<unknown>(length);
   for (let i = 0; i < length; i += 1) {
     if (!own(value, i)) throw new Error(sparseError);
-    out[i] = value[i];
+    try {
+      out[i] = value[i];
+    } catch {
+      throw new Error(sparseError);
+    }
   }
-  if (value.length !== length) throw new Error(sparseError);
+  if (arrayLengthSafe(value) !== length) throw new Error(sparseError);
   return out;
 }
 
 function cloneTaskRecord(
-  raw: Record<string, unknown>
+  raw: Record<string, unknown>,
+  invalidRecordError: string
 ): Record<string, unknown> {
+  const keys = ownKeysSafe(raw);
+  if (!keys) throw new Error(invalidRecordError);
   const copy: Record<string, unknown> = {};
-  for (const key of Object.keys(raw)) {
-    copy[key] = raw[key];
+  for (const key of keys) {
+    let fieldValue: unknown;
+    try {
+      fieldValue = raw[key];
+    } catch {
+      throw new Error(invalidRecordError);
+    }
+    Object.defineProperty(copy, key, {
+      value: fieldValue,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return copy;
 }
@@ -112,7 +174,7 @@ function snapshotTasks(
 ): Array<ReflexEvaluationTaskV1 | ReflexBenchmarkTaskV1> {
   const elements = snapshotDenseArray(
     rawTasks,
-    'Reflex benchmark tasks require IDs, families, and queries.',
+    'Reflex benchmark tasks require IDs, families, and queries. tasks must be an array.',
     options.sparseError
   );
   const seenIds = new Set<string>();
@@ -121,25 +183,31 @@ function snapshotTasks(
     const raw = elements[i];
     if (!isRecord(raw))
       throw new Error(
-        'Reflex benchmark tasks require IDs, families, and queries.'
+        `Reflex benchmark tasks require IDs, families, and queries. tasks[${i}] must be an object.`
       );
-    const copy = cloneTaskRecord(raw);
+    const copy = cloneTaskRecord(
+      raw,
+      `Reflex benchmark tasks require IDs, families, and queries. tasks[${i}] must be an object.`
+    );
     const id = ownValue(copy, 'id');
     const family = ownValue(copy, 'family');
     const query = ownValue(copy, 'query');
-    if (
-      typeof id !== 'string' ||
-      !id.trim() ||
-      typeof family !== 'string' ||
-      !family.trim() ||
-      typeof query !== 'string' ||
-      !query.trim()
-    )
+    if (typeof id !== 'string' || !id.trim())
       throw new Error(
-        'Reflex benchmark tasks require IDs, families, and queries.'
+        `Reflex benchmark tasks require IDs, families, and queries. tasks[${i}].id must be a non-empty string.`
+      );
+    if (typeof family !== 'string' || !family.trim())
+      throw new Error(
+        `Reflex benchmark tasks require IDs, families, and queries. tasks[${i}].family must be a non-empty string.`
+      );
+    if (typeof query !== 'string' || !query.trim())
+      throw new Error(
+        `Reflex benchmark tasks require IDs, families, and queries. tasks[${i}].query must be a non-empty string.`
       );
     if (seenIds.has(id))
-      throw new Error('Reflex benchmark task IDs must be unique.');
+      throw new Error(
+        `Reflex benchmark task IDs must be unique. tasks[${i}].id (${shownId(id)}) is duplicated.`
+      );
     seenIds.add(id);
     const expectedIntent = ownValue(copy, 'expectedIntent');
     if (
@@ -147,7 +215,7 @@ function snapshotTasks(
       (typeof expectedIntent !== 'string' || !expectedIntent.trim())
     )
       throw new Error(
-        'Benchmark expectedIntent values must be non-empty strings.'
+        `Benchmark expectedIntent values must be non-empty strings. tasks[${i}].expectedIntent must be a non-empty string.`
       );
     if (options.requireSplit) {
       const split = ownValue(copy, 'split');
@@ -155,11 +223,17 @@ function snapshotTasks(
         typeof split !== 'string' ||
         !(SPLIT_NAMES as readonly string[]).includes(split)
       )
-        throw new Error(`Invalid benchmark split: ${id}`);
+        throw new Error(
+          `Invalid benchmark split: ${shownId(id)}. tasks[${i}].split must be "calibration", "development", or "test".`
+        );
     }
     snapped.push(copy as ReflexEvaluationTaskV1 | ReflexBenchmarkTaskV1);
   }
   return snapped;
+}
+
+function shownId(value: string): string {
+  return /^[\w@.:/+-]{1,100}$/.test(value) ? value : '(unprintable)';
 }
 
 /** Classify evidence without allowing unclassified data to become production evidence. */
@@ -187,11 +261,14 @@ export function classifyReflexBenchmarkDatasetV1(
 export function validateReflexBenchmarkDatasetEnvelopeV1(
   value: unknown
 ): asserts value is ReflexBenchmarkDatasetEnvelopeV1 {
-  if (
-    !isRecord(value) ||
-    ownValue(value, 'schema') !== 'knolo.reflex.benchmark-dataset/v1'
-  )
-    throw new Error('Invalid Reflex benchmark dataset envelope schema.');
+  if (!isRecord(value))
+    throw new Error(
+      'Invalid Reflex benchmark dataset envelope schema. envelope must be an object.'
+    );
+  if (ownValue(value, 'schema') !== 'knolo.reflex.benchmark-dataset/v1')
+    throw new Error(
+      'Invalid Reflex benchmark dataset envelope schema. schema must be "knolo.reflex.benchmark-dataset/v1".'
+    );
   const kind = ownValue(value, 'kind');
   if (
     typeof kind !== 'string' ||
@@ -210,7 +287,7 @@ export function validateReflexBenchmarkDatasetEnvelopeV1(
       'Benchmark dataset taskType must be support-response or intent-classification.'
     );
   const rawTasks = ownValue(value, 'tasks');
-  if (!Array.isArray(rawTasks))
+  if (!isArraySafe(rawTasks))
     throw new Error('Benchmark dataset envelope requires a tasks array.');
   if (kind === 'production') {
     const source = ownValue(value, 'source');
@@ -231,14 +308,15 @@ export function validateReflexBenchmarkDatasetEnvelopeV1(
     sparseError: 'Benchmark dataset tasks must not be sparse.',
   });
   if (taskType === 'intent-classification') {
-    for (const task of tasks) {
+    for (let i = 0; i < tasks.length; i += 1) {
+      const task = tasks[i];
       const expectedIntent = ownValue(
         task as unknown as Record<string, unknown>,
         'expectedIntent'
       );
       if (typeof expectedIntent !== 'string' || !expectedIntent.trim())
         throw new Error(
-          'Intent-classification datasets require expectedIntent on every task.'
+          `Intent-classification datasets require expectedIntent on every task. tasks[${i}] is missing expectedIntent.`
         );
     }
   }
@@ -346,68 +424,114 @@ export function validateReflexBenchmarkDatasetV1(
 function snapshotAndValidateSplitPlan(
   value: unknown
 ): ReflexBenchmarkSplitPlanV1 {
-  if (!isRecord(value)) throw new Error('Invalid Reflex benchmark split plan.');
+  if (!isRecord(value))
+    throw new Error(
+      'Invalid Reflex benchmark split plan. split plan must be an object.'
+    );
   const schema = ownValue(value, 'schema');
   const rawTasks = ownValue(value, 'tasks');
-  if (schema !== 'knolo.reflex.benchmark-splits/v1' || !Array.isArray(rawTasks))
-    throw new Error('Invalid Reflex benchmark split plan.');
+  if (schema !== 'knolo.reflex.benchmark-splits/v1')
+    throw new Error(
+      'Invalid Reflex benchmark split plan. schema must be "knolo.reflex.benchmark-splits/v1".'
+    );
+  if (!isArraySafe(rawTasks))
+    throw new Error(
+      'Invalid Reflex benchmark split plan. tasks must be an array.'
+    );
   const snappedTasks = snapshotTasks(rawTasks, {
     requireSplit: true,
     sparseError: 'Reflex benchmark tasks must not be sparse.',
   });
   const rawCounts = ownValue(value, 'counts');
   if (!isRecord(rawCounts))
-    throw new Error('Invalid Reflex benchmark split counts.');
-  const countKeys = Object.keys(rawCounts);
+    throw new Error(
+      'Invalid Reflex benchmark split counts. counts must be an object.'
+    );
+  const countKeys = ownKeysSafe(rawCounts);
+  if (!countKeys)
+    throw new Error(
+      'Invalid Reflex benchmark split counts. counts must be an object.'
+    );
   const calibration = ownValue(rawCounts, 'calibration');
   const development = ownValue(rawCounts, 'development');
   const testCount = ownValue(rawCounts, 'test');
-  if (
-    !isNonNegativeSafeInt(calibration) ||
-    !isNonNegativeSafeInt(development) ||
-    !isNonNegativeSafeInt(testCount)
-  )
-    throw new Error('Invalid Reflex benchmark split counts.');
+  if (!isNonNegativeSafeInt(calibration))
+    throw new Error(
+      'Invalid Reflex benchmark split counts. counts.calibration must be a non-negative safe integer.'
+    );
+  if (!isNonNegativeSafeInt(development))
+    throw new Error(
+      'Invalid Reflex benchmark split counts. counts.development must be a non-negative safe integer.'
+    );
+  if (!isNonNegativeSafeInt(testCount))
+    throw new Error(
+      'Invalid Reflex benchmark split counts. counts.test must be a non-negative safe integer.'
+    );
   const counts: Record<ReflexBenchmarkSplitV1, number> = {
     calibration,
     development,
     test: testCount,
   };
-  if (
-    counts.calibration + counts.development + counts.test !==
-    snappedTasks.length
-  )
-    throw new Error('Reflex benchmark split counts do not match tasks.');
+  const countSum = counts.calibration + counts.development + counts.test;
+  if (countSum !== snappedTasks.length)
+    throw new Error(
+      `Reflex benchmark split counts do not match tasks. Sum of counts (${countSum}) != tasks.length (${snappedTasks.length}).`
+    );
   const taskDigest = ownValue(value, 'taskDigest');
   const splitDigest = ownValue(value, 'splitDigest');
   if (
     typeof taskDigest !== 'string' ||
-    !/^sha256-[0-9a-f]{64}$/.test(taskDigest) ||
+    !/^sha256-[0-9a-f]{64}$/.test(taskDigest)
+  )
+    throw new Error(
+      'Invalid Reflex benchmark split digests. taskDigest must be a sha256 digest.'
+    );
+  if (
     typeof splitDigest !== 'string' ||
     !/^sha256-[0-9a-f]{64}$/.test(splitDigest)
   )
-    throw new Error('Invalid Reflex benchmark split digests.');
+    throw new Error(
+      'Invalid Reflex benchmark split digests. splitDigest must be a sha256 digest.'
+    );
   const unsplitTasks = snappedTasks.map((task) => {
     const { split: _split, ...rest } = task;
     return rest as ReflexEvaluationTaskV1;
   });
   const expected = assignFromSnappedTasks(unsplitTasks);
+  if (expected.taskDigest !== taskDigest)
+    throw new Error(
+      'Reflex benchmark split plan digest mismatch. taskDigest does not match the tasks.'
+    );
+  if (expected.splitDigest !== splitDigest)
+    throw new Error(
+      'Reflex benchmark split plan digest mismatch. splitDigest does not match the assigned splits.'
+    );
   if (
-    expected.taskDigest !== taskDigest ||
-    expected.splitDigest !== splitDigest ||
     !bytesEqual(
       canonicalCbor(snappedTasks as never),
       canonicalCbor(expected.tasks as never)
     )
   )
-    throw new Error('Reflex benchmark split plan digest mismatch.');
+    throw new Error(
+      'Reflex benchmark split plan digest mismatch. tasks do not match deterministic split assignment.'
+    );
   // Neither digest covers counts, so bind them to the verified task splits
   // before validateReflexBenchmarkDatasetV1 or a report reads them.
-  if (
-    countKeys.length !== SPLIT_NAMES.length ||
-    SPLIT_NAMES.some((split) => counts[split] !== expected.counts[split])
-  )
-    throw new Error('Reflex benchmark split counts do not match task splits.');
+  if (countKeys.length !== SPLIT_NAMES.length) {
+    const extra = countKeys.find(
+      (k) => !(SPLIT_NAMES as readonly string[]).includes(k)
+    );
+    throw new Error(
+      `Reflex benchmark split counts do not match task splits. counts has unexpected field "${shownId(extra ?? '')}".`
+    );
+  }
+  for (const split of SPLIT_NAMES) {
+    if (counts[split] !== expected.counts[split]) {
+      throw new Error(
+        `Reflex benchmark split counts do not match task splits. counts.${split} is ${counts[split]} (expected ${expected.counts[split]}).`
+      );
+    }
+  }
   return {
     schema: 'knolo.reflex.benchmark-splits/v1',
     tasks: snappedTasks,
@@ -430,7 +554,11 @@ const SPLIT_NAMES: ReflexBenchmarkSplitV1[] = [
 ];
 
 function isRecord(value: unknown): value is Record<string, any> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  try {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 function compareBytes(left: string, right: string): number {
