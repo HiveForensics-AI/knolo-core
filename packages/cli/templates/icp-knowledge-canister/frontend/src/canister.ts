@@ -65,15 +65,24 @@ export const idlFactory: InterfaceFactory = ({ IDL: idl }) => {
 };
 
 function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) return error.message || error.name;
+  try {
+    return String(error);
+  } catch {
+    return 'Unknown error';
+  }
 }
 
-export function getClientConfig(locationLike: Pick<Location, 'hostname'> = window.location) {
+export function getClientConfig(
+  locationLike: Pick<Location, 'hostname'> | undefined =
+    typeof window !== 'undefined' ? window.location : undefined
+) {
+  const hostname = typeof locationLike?.hostname === 'string' ? locationLike.hostname : '';
   const network = resolveNetwork(
     import.meta.env.VITE_DFX_NETWORK ?? __KNOLO_DFX_NETWORK__,
-    locationLike.hostname
+    hostname
   );
-  const host = resolveReplicaHost(locationLike.hostname, import.meta.env.VITE_IC_HOST);
+  const host = resolveReplicaHost(hostname, import.meta.env.VITE_IC_HOST);
   const canisterId = resolveCanisterId(
     import.meta.env.VITE_KNOLO_CANISTER_ID,
     __KNOLO_CANISTER_ID__
