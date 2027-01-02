@@ -107,6 +107,16 @@ function requirePositiveInt(
   return value;
 }
 
+function isPlainPhraseRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveVqfPhraseOptions(
   options: VqfPhraseProfileOptions = {}
 ): {
@@ -114,13 +124,38 @@ export function resolveVqfPhraseOptions(
   profile: VqfCompressionProfile;
   parameters: VqfResolvedPhraseParameters;
 } {
-  const profile = options.profile ?? 'fast';
+  if (!isPlainPhraseRecord(options)) {
+    throw new TypeError('VQF phrase options must be a plain object.');
+  }
+  const rawProfile = Object.prototype.hasOwnProperty.call(options, 'profile')
+    ? options.profile
+    : undefined;
+  const profile = (rawProfile ?? 'fast') as VqfCompressionProfile;
+  if (
+    typeof profile !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(VQF_PHRASE_PROFILE_DEFAULTS, profile)
+  ) {
+    throw new RangeError('Unsupported VQF compression profile.');
+  }
   const defaults = VQF_PHRASE_PROFILE_DEFAULTS[profile];
-  if (!defaults) throw new RangeError('Unsupported VQF compression profile.');
-  const override =
-    typeof options.phraseFactoring === 'object' && options.phraseFactoring
-      ? options.phraseFactoring
-      : {};
+  const rawFactoring = Object.prototype.hasOwnProperty.call(
+    options,
+    'phraseFactoring'
+  )
+    ? options.phraseFactoring
+    : undefined;
+  if (
+    rawFactoring !== undefined &&
+    typeof rawFactoring !== 'boolean' &&
+    !isPlainPhraseRecord(rawFactoring)
+  ) {
+    throw new TypeError(
+      'VQF phraseFactoring must be a boolean or plain object.'
+    );
+  }
+  const override: VqfPhraseFactoringOptions = isPlainPhraseRecord(rawFactoring)
+    ? (rawFactoring as VqfPhraseFactoringOptions)
+    : {};
   const parameters: VqfResolvedPhraseParameters = {
     minPhraseLength: requirePositiveInt(
       'minPhraseLength',
@@ -153,10 +188,9 @@ export function resolveVqfPhraseOptions(
     throw new RangeError('VQF phrase min length exceeds max length.');
   }
   const enabled =
-    options.phraseFactoring === false
+    rawFactoring === false
       ? false
-      : options.phraseFactoring === true ||
-          typeof options.phraseFactoring === 'object'
+      : rawFactoring === true || isPlainPhraseRecord(rawFactoring)
         ? true
         : defaults.phraseFactoring;
   return { enabled, profile, parameters };
