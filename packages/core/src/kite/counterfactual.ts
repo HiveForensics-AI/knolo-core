@@ -1,3 +1,4 @@
+import { hasBuiltInSlot } from '../utils/builtin_slots.js';
 import { KiteError } from './errors.js';
 import {
   KITE_BOUNDS,
@@ -29,128 +30,244 @@ function isNonNegativeSafeInteger(value: unknown): value is number {
   );
 }
 
-const NOOP = (): void => {};
 const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const OBJECT_TO_STRING = Object.prototype.toString;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const WEAK_SET_ADD = WeakSet.prototype.add;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const WEAK_REF_DEREF =
-  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
-const FINALIZATION_REGISTRY_UNREGISTER =
-  typeof FinalizationRegistry === 'function'
-    ? FinalizationRegistry.prototype.unregister
-    : undefined;
-const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
-    : undefined;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'byteLength'
-)?.get;
-const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag
-)?.get;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const ERROR_IS_ERROR = (
-  Error as unknown as { isError?: (value: unknown) => boolean }
-).isError;
+
+const IS_GENERATOR_OBJECT: ((value: unknown) => boolean) | undefined = (() => {
+  try {
+    const host = globalThis as {
+      process?: {
+        getBuiltinModule?: (
+          id: string
+        ) => { isGeneratorObject?: (value: unknown) => boolean } | undefined;
+      };
+    };
+    const fn =
+      host.process?.getBuiltinModule?.('node:util/types')?.isGeneratorObject;
+    return typeof fn === 'function' ? fn : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
+const IS_PROXY: ((value: unknown) => boolean) | undefined = (() => {
+  try {
+    const host = globalThis as {
+      process?: {
+        getBuiltinModule?: (
+          id: string
+        ) => { isProxy?: (value: unknown) => boolean } | undefined;
+      };
+    };
+    const fn = host.process?.getBuiltinModule?.('node:util/types')?.isProxy;
+    return typeof fn === 'function' ? fn : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
+const DOM_EXCEPTION_GETTER: (() => unknown) | undefined = (() => {
+  try {
+    if (typeof DOMException !== 'function' || !DOMException.prototype) {
+      return undefined;
+    }
+    const nullSample = Object.setPrototypeOf(new DOMException(''), null);
+    const objSample = Object.setPrototypeOf(
+      new DOMException(''),
+      Object.prototype
+    );
+    for (const prop of ['name', 'message', 'code'] as const) {
+      const getter = Object.getOwnPropertyDescriptor(
+        DOMException.prototype,
+        prop
+      )?.get;
+      if (typeof getter !== 'function') continue;
+      let throwsOnPlain = false;
+      try {
+        REFLECT_APPLY(getter, {}, []);
+      } catch {
+        throwsOnPlain = true;
+      }
+      if (!throwsOnPlain) continue;
+      try {
+        REFLECT_APPLY(getter, nullSample, []);
+        REFLECT_APPLY(getter, objSample, []);
+        return getter;
+      } catch {
+        // getter cannot detect prototype-stripped DOMException
+      }
+    }
+  } catch {
+    // DOMException unavailable
+  }
+  return undefined;
+})();
+
+const DOM_EXCEPTION_BRAND_SYMBOLS: readonly symbol[] = (() => {
+  try {
+    if (typeof DOMException !== 'function') return [];
+    const wellKnown = new Set<symbol>();
+    for (const key of Object.getOwnPropertyNames(Symbol)) {
+      const sym = (Symbol as unknown as Record<string, unknown>)[key];
+      if (typeof sym === 'symbol') wellKnown.add(sym);
+    }
+    const sample = new DOMException('');
+    return Object.getOwnPropertySymbols(sample).filter(
+      (sym) => !wellKnown.has(sym)
+    );
+  } catch {
+    return [];
+  }
+})();
+
+const GENERATOR_RETURN = (() => {
+  try {
+    return (
+      (function* () {})() as unknown as {
+        return?: (...args: unknown[]) => unknown;
+      }
+    ).return;
+  } catch {
+    return undefined;
+  }
+})();
+
+type WebProbe = [Function | undefined, unknown[]];
+
+const WEB_PROBES: WebProbe[] = [
+  [
+    typeof URL === 'function'
+      ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+      : undefined,
+    [],
+  ],
+  [
+    typeof URLSearchParams === 'function'
+      ? URLSearchParams.prototype.has
+      : undefined,
+    [''],
+  ],
+  [
+    typeof AbortSignal === 'function'
+      ? Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')?.get
+      : undefined,
+    [],
+  ],
+  [
+    typeof AbortController === 'function'
+      ? Object.getOwnPropertyDescriptor(AbortController.prototype, 'signal')
+          ?.get
+      : undefined,
+    [],
+  ],
+  [
+    typeof Blob === 'function'
+      ? Object.getOwnPropertyDescriptor(Blob.prototype, 'size')?.get
+      : undefined,
+    [],
+  ],
+  [
+    typeof TextEncoder === 'function'
+      ? Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding')?.get
+      : undefined,
+    [],
+  ],
+  [
+    typeof TextDecoder === 'function'
+      ? Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding')?.get
+      : undefined,
+    [],
+  ],
+  [DOM_EXCEPTION_GETTER, []],
+  [GENERATOR_RETURN, []],
+];
+const CLEARED_WEB_SLOTS = new WeakSet<object>();
 
 function hasOwn(value: object, key: PropertyKey): boolean {
-  return HAS_OWN.call(value, key);
+  return REFLECT_APPLY(HAS_OWN, value, [key]);
 }
 
-function hasErrorBrand(value: object): boolean {
-  if (typeof ERROR_IS_ERROR === 'function') {
-    return ERROR_IS_ERROR(value);
+function probeWebSlots(value: object): boolean {
+  for (let i = 0; i < DOM_EXCEPTION_BRAND_SYMBOLS.length; i += 1) {
+    try {
+      if (REFLECT_APPLY(HAS_OWN, value, [DOM_EXCEPTION_BRAND_SYMBOLS[i]])) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
   }
-  if (hasOwn(value, Symbol.toStringTag)) return false;
-  const proto = Object.getPrototypeOf(value);
+  for (let i = 0; i < WEB_PROBES.length; i += 1) {
+    const [method, args] = WEB_PROBES[i];
+    if (!method) continue;
+    try {
+      REFLECT_APPLY(method, value, args);
+      return true;
+    } catch {
+      // not this web built-in
+    }
+  }
+  return false;
+}
+
+function hasWebBuiltInSlot(value: object): boolean {
+  if (WEAK_SET_HAS.call(CLEARED_WEB_SLOTS, value)) return false;
+  const limit = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
+  let matched = false;
   if (
-    proto !== null &&
-    proto !== Object.prototype &&
-    Symbol.toStringTag in value
+    limit &&
+    !REFLECT_APPLY(HAS_OWN, limit, ['get']) &&
+    !REFLECT_APPLY(HAS_OWN, limit, ['set']) &&
+    limit.writable === true
   ) {
-    return false;
+    const target = Error as { stackTraceLimit?: unknown };
+    target.stackTraceLimit = 0;
+    try {
+      matched = probeWebSlots(value);
+    } finally {
+      target.stackTraceLimit = limit.value;
+    }
+  } else {
+    matched = probeWebSlots(value);
   }
-  try {
-    return OBJECT_TO_STRING.call(value) === '[object Error]';
-  } catch {
-    return true;
+  if (!matched && IS_PROXY !== undefined && !IS_PROXY(value)) {
+    WEAK_SET_ADD.call(CLEARED_WEB_SLOTS, value);
   }
+  return matched;
 }
 
 function hasExoticBrand(value: object): boolean {
-  if (hasOwn(value, Symbol.toStringTag)) return true;
-  if (hasErrorBrand(value)) return true;
   try {
-    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+    if (value instanceof Error) return true;
   } catch {
     return true;
   }
-  if (TYPED_ARRAY_TAG) {
-    try {
-      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
-    } catch {
-      // Non-TypedArray throws or returns undefined.
+  try {
+    if (hasOwn(value, Symbol.toStringTag)) return true;
+    if (REFLECT_APPLY(OBJECT_TO_STRING, value, []) !== '[object Object]') {
+      return true;
     }
-  }
-  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
-  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
-  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
-  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
-  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
-  if (WEAK_REF_DEREF) {
-    try { WEAK_REF_DEREF.call(value); return true; } catch { /* not WeakRef */ }
-  }
-  if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { FINALIZATION_REGISTRY_UNREGISTER.call(value, value); return true; } catch { /* not FinalizationRegistry */ }
-  }
-  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
-  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not ArrayBuffer */ }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not SharedArrayBuffer */ }
-  }
-  if (DATA_VIEW_BYTE_LENGTH) {
-    try { DATA_VIEW_BYTE_LENGTH.call(value); return true; } catch { /* not DataView */ }
-  }
-  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
-  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
-  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
-  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
-  if (BIGINT_VALUE_OF) {
-    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+    if (IS_GENERATOR_OBJECT && IS_GENERATOR_OBJECT(value)) return true;
+    if (hasBuiltInSlot(value)) return true;
+    if (hasWebBuiltInSlot(value)) return true;
+  } catch {
+    return true;
   }
   return false;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+  if (value === null || typeof value !== 'object') {
     return false;
   }
   try {
-    const proto = Object.getPrototypeOf(value);
+    if (ARRAY_IS_ARRAY(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
     if (proto !== Object.prototype && proto !== null) return false;
     return !hasExoticBrand(value);
   } catch {
@@ -180,7 +297,15 @@ function readOwnData(
       path
     );
   }
-  return desc.value;
+  try {
+    return desc.value;
+  } catch {
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      `${path} is unreadable.`,
+      path
+    );
+  }
 }
 
 function readDenseArray<T>(
@@ -188,16 +313,27 @@ function readDenseArray<T>(
   maxLength: number,
   path: string
 ): T[] {
-  if (!Array.isArray(value)) {
+  let isArr: boolean;
+  try {
+    isArr = ARRAY_IS_ARRAY(value);
+  } catch {
     throw new KiteError(
       'KITE_CONTRACT_INVALID',
       `${path} must be an array.`,
       path
     );
   }
-  let length: number;
+  if (!isArr) {
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      `${path} must be an array.`,
+      path
+    );
+  }
+  const arr = value as unknown[];
+  let length: unknown;
   try {
-    length = value.length;
+    length = arr.length;
   } catch {
     throw new KiteError(
       'KITE_CONTRACT_INVALID',
@@ -219,11 +355,56 @@ function readDenseArray<T>(
       path
     );
   }
+  if (length > 0) {
+    let firstDesc: PropertyDescriptor | undefined;
+    let lastDesc: PropertyDescriptor | undefined;
+    try {
+      firstDesc = Object.getOwnPropertyDescriptor(arr, 0);
+      lastDesc = Object.getOwnPropertyDescriptor(arr, length - 1);
+    } catch {
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${path} is unreadable.`,
+        path
+      );
+    }
+    if (
+      !firstDesc ||
+      'get' in firstDesc ||
+      'set' in firstDesc ||
+      !lastDesc ||
+      'get' in lastDesc ||
+      'set' in lastDesc
+    ) {
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${path} must contain dense own data elements.`,
+        path
+      );
+    }
+  }
   const out: T[] = [];
   for (let i = 0; i < length; i += 1) {
+    let currentLength: unknown;
+    try {
+      currentLength = arr.length;
+    } catch {
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${path} length is unreadable.`,
+        path
+      );
+    }
+    if (!Object.is(currentLength, length)) {
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        `${path} length changed during validation.`,
+        path
+      );
+    }
     let desc: PropertyDescriptor | undefined;
     try {
-      desc = Object.getOwnPropertyDescriptor(value, i);
+      desc = Object.getOwnPropertyDescriptor(arr, i);
     } catch {
       throw new KiteError(
         'KITE_CONTRACT_INVALID',
@@ -239,9 +420,8 @@ function readDenseArray<T>(
       );
     }
     out.push(desc.value as T);
-    let currentLength: number;
     try {
-      currentLength = value.length;
+      currentLength = arr.length;
     } catch {
       throw new KiteError(
         'KITE_CONTRACT_INVALID',
@@ -249,13 +429,30 @@ function readDenseArray<T>(
         path
       );
     }
-    if (currentLength !== length) {
+    if (!Object.is(currentLength, length)) {
       throw new KiteError(
         'KITE_CONTRACT_INVALID',
         `${path} length changed during validation.`,
         path
       );
     }
+  }
+  let endLength: unknown;
+  try {
+    endLength = arr.length;
+  } catch {
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      `${path} length is unreadable.`,
+      path
+    );
+  }
+  if (!Object.is(endLength, length)) {
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      `${path} length changed during validation.`,
+      path
+    );
   }
   return out;
 }
