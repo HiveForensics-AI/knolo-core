@@ -163,6 +163,8 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
   `@knolo/mcp@0.2.7` over stdio through Haystack `MCPToolset`. Knolo does not
   call a model. A search returns a query receipt. `SATISFIED` means evidence
   requirements were met.
+- [Gollem](../examples/gollem/README.md) — a Go agent retries a partial
+  match on a pinned handbook and keeps a tool error distinct from a miss.
 - [smolagents](integrations/smolagents.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.7` over stdio through `ToolCollection.from_mcp`.
   Knolo does not call a model. A search returns a query receipt. `SATISFIED`
