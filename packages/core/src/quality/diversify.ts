@@ -1,5 +1,5 @@
 // src/quality/diversify.ts
-import { jaccard5 } from './similarity.js';
+import { ngramSet } from './similarity.js';
 
 export type HitLike = { blockId: number; score: number; text: string; source?: string };
 
@@ -20,6 +20,37 @@ function ownField(value: object, key: string | number): unknown {
     : undefined;
 }
 
+/** `jaccard5` that splits each text into 5-grams once, not once per comparison. */
+function createTextSimilarity(): (a: HitLike, b: HitLike) => number {
+  const gramIds = new Map<string, number>();
+  const gramsByText = new Map<string, Uint32Array>();
+  const gramsOf = (text: string): Uint32Array => {
+    let grams = gramsByText.get(text);
+    if (!grams) {
+      // React Native cannot fill a typed array from a Set, so spread it first.
+      grams = Uint32Array.from([...ngramSet(text)], (gram) => {
+        const id = gramIds.get(gram) ?? gramIds.size;
+        gramIds.set(gram, id);
+        return id;
+      }).sort();
+      gramsByText.set(text, grams);
+    }
+    return grams;
+  };
+  return (left, right) => {
+    const a = gramsOf(left.text);
+    const b = gramsOf(right.text);
+    if (a.length === 0 && b.length === 0) return 1;
+    let shared = 0;
+    for (let i = 0, j = 0; i < a.length && j < b.length; ) {
+      if (a[i] === b[j]) shared++;
+      if (a[i] <= b[j]) i++;
+      else j++;
+    }
+    return shared / (a.length + b.length - shared);
+  };
+}
+
 export function diversifyAndDedupe(
   hits: HitLike[],
   opts: DiversifyOptions
@@ -32,7 +63,7 @@ export function diversifyAndDedupe(
   const sim: (a: HitLike, b: HitLike) => number =
     typeof rawSim === 'function'
       ? (rawSim as (a: HitLike, b: HitLike) => number)
-      : (a, b) => jaccard5(a.text, b.text);
+      : createTextSimilarity();
   const limit =
     typeof k === 'number' && Number.isFinite(k) && !Object.is(k, -0)
       ? Math.max(0, Math.floor(k))
