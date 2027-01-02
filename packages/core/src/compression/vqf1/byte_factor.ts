@@ -11,11 +11,20 @@ export type VqfByteFactoringOptions = VqfTableLimits & {
   candidateHash?: (bytes: Uint8Array) => string;
 };
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 /** Returns the lowest exact byte offset, including zero for an empty target. */
 export function findLowestByteOffset(
   source: Uint8Array,
   target: Uint8Array
 ): number | undefined {
+  if (!(source instanceof Uint8Array) || !(target instanceof Uint8Array)) {
+    throw new TypeError(
+      'Expected Uint8Array inputs for VQF byte offset lookup.'
+    );
+  }
   if (target.length > source.length) return undefined;
   outer: for (
     let offset = 0;
@@ -54,8 +63,38 @@ export class VqfByteStore {
     input: Iterable<Uint8Array>,
     options: VqfByteFactoringOptions = {}
   ): VqfByteStore {
-    const limits = tableLimits(options);
-    const hash = options.candidateHash ?? sha256Hex;
+    if (
+      !input ||
+      typeof (input as { [Symbol.iterator]?: unknown })[Symbol.iterator] !==
+        'function'
+    ) {
+      throw new TypeError('Expected an iterable of Uint8Array blobs.');
+    }
+    if (!isPlainObject(options)) {
+      throw new RangeError('Invalid VQF byte factoring options.');
+    }
+    const rawMaxEntries = options.maxEntries;
+    const rawMaxBytes = options.maxBytes;
+    if (
+      (typeof rawMaxEntries === 'number' && Object.is(rawMaxEntries, -0)) ||
+      (typeof rawMaxBytes === 'number' && Object.is(rawMaxBytes, -0))
+    ) {
+      throw new RangeError('Invalid VQF byte factoring limits.');
+    }
+    const rawCandidateHash = options.candidateHash;
+    if (
+      rawCandidateHash !== undefined &&
+      typeof rawCandidateHash !== 'function'
+    ) {
+      throw new TypeError('Invalid VQF candidateHash option.');
+    }
+    const limits = tableLimits({
+      ...(rawMaxEntries !== undefined ? { maxEntries: rawMaxEntries } : {}),
+      ...(rawMaxBytes !== undefined ? { maxBytes: rawMaxBytes } : {}),
+    });
+    const customHash = rawCandidateHash as
+      ((bytes: Uint8Array) => string) | undefined;
+    const hash = customHash ?? sha256Hex;
     const candidates = new Map<string, Uint8Array[]>();
     const references: Uint8Array[] = [];
     const unique: Uint8Array[] = [];
@@ -71,7 +110,7 @@ export class VqfByteStore {
       logicalBytes += inputBytes.length;
       // Own bytes before retaining; Buffer inputs must not alias their source.
       const bytes = Uint8Array.from(inputBytes);
-      const key = hash(options.candidateHash ? bytes.slice() : bytes);
+      const key = hash(customHash ? bytes.slice() : bytes);
       const bucket = candidates.get(key) ?? [];
       let blob = bucket.find(
         (candidate) => compareBytes(candidate, bytes) === 0
@@ -94,6 +133,9 @@ export class VqfByteStore {
   }
 
   blobAt(ordinal: number): Uint8Array {
+    if (typeof ordinal === 'number' && Object.is(ordinal, -0)) {
+      throw new RangeError('Invalid VQF table ordinal.');
+    }
     checkOrdinal(ordinal, this.count);
     return this.blobs[ordinal].slice();
   }
