@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createKnowledgeImageV5, createKnowledgeQueryHistoryV5, createKnowledgeQueryIndexV5, queryKnowledgeImageV5 } from '../dist/index.js';
+import { createKnowledgeImageV5, createKnowledgeQueryHistoryV5, createKnowledgeQueryIndexV5, deserializeKnowledgeQueryIndexV1, queryKnowledgeImageV5 } from '../dist/index.js';
 import { DurableKnowledgeQueryHistoryStoreV5, DurableKnowledgeQueryIndexStoreV5 } from '../dist/node.js';
 
 function temp(name) { const directory = mkdtempSync(join(tmpdir(), `knolo-v5-${name}-`)); return { directory, path: join(directory, `${name}.v5`) }; }
@@ -33,6 +33,30 @@ test('Node V5 query stores atomically persist, reopen, and refresh root-bound st
     rmSync(indexFile.directory, { recursive: true, force: true });
     rmSync(historyFile.directory, { recursive: true, force: true });
   }
+});
+
+test('Node V5 query index store rebuilds an index whose image changed while it was closed', () => {
+  const image = createKnowledgeImageV5({ objects: [{ kind: 'source', bytes: new TextEncoder().encode('one'), meta: { n: 1 } }] });
+  const nextImage = createKnowledgeImageV5({ baseImage: image, objects: [{ kind: 'source', bytes: new TextEncoder().encode('two'), meta: { n: 2 } }] });
+  const file = temp('index-stale');
+  try {
+    DurableKnowledgeQueryIndexStoreV5.open(file.path, image).close();
+    const reopened = DurableKnowledgeQueryIndexStoreV5.open(file.path, nextImage);
+    assert.deepEqual(reopened.snapshot(), createKnowledgeQueryIndexV5(nextImage));
+    assert.equal(queryKnowledgeImageV5(nextImage, 'FROM source LIMIT 10', reopened.snapshot()).hits.length, 2);
+    reopened.close();
+    // The rebuilt index was persisted, so it now belongs to the new image.
+    const stored = deserializeKnowledgeQueryIndexV1(new Uint8Array(readFileSync(file.path)));
+    assert.equal(stored.stateRoot, nextImage.stateRoot);
+
+    // A damaged file is still rejected, also for a changed image.
+    const bytes = new Uint8Array(readFileSync(file.path));
+    bytes[bytes.length - 1] ^= 1;
+    writeFileSync(file.path, bytes);
+    assert.throws(() => DurableKnowledgeQueryIndexStoreV5.open(file.path, image), /CBOR|root|index|Malformed/i);
+    assert.deepEqual(new Uint8Array(readFileSync(file.path)), bytes);
+    assert.deepEqual(readdirSync(file.directory), ['index-stale.v5']);
+  } finally { rmSync(file.directory, { recursive: true, force: true }); }
 });
 
 test('Node V5 query stores reject corruption and preserve lock safety', () => {

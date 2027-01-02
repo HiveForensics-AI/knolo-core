@@ -52,8 +52,12 @@ export class DurableKnowledgeQueryIndexStoreV5 {
         'V5 durable query index store'
       );
       const index = deserializeKnowledgeQueryIndexV1(bytes);
-      verifyKnowledgeQueryIndexV5(image, index);
-      return new DurableKnowledgeQueryIndexStoreV5(filePath, index);
+      const store = new DurableKnowledgeQueryIndexStoreV5(filePath, index);
+      // An intact index of another state root means the image changed while the
+      // store was closed: rebuild it, as refresh() does while the store is open.
+      if (index.stateRoot !== image.stateRoot) store.refresh(image);
+      else verifyKnowledgeQueryIndexV5(image, index);
+      return store;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         releaseLockQuietly(lockPath);
