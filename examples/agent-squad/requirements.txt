@@ -1,0 +1,2 @@
+agent-squad[mcp]==1.1.4
+mcp==2.4.1
