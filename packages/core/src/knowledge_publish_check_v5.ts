@@ -1,7 +1,6 @@
 import {
   decodeCanonicalCbor,
   mountKnowledgeImageV5,
-  verifyKnowledgeImageV5,
   type KnowledgeObjectV1,
 } from './knowledge_image_v5.js';
 import { sha256Hex } from './utils/sha256.js';
@@ -149,7 +148,6 @@ export function checkKnowledgePublishV5(
   const allowFindings = rawAllowFindings === true;
 
   const bytes = snapshotInputBytes(input);
-  const verified = verifyKnowledgeImageV5(bytes);
   const image = mountKnowledgeImageV5(bytes);
   const findings: KnowledgePublishFindingV5[] = [];
   const license = rawLicense?.trim() ?? '';
@@ -253,6 +251,20 @@ export function checkKnowledgePublishV5(
     }
   }
 
+  for (const event of image.events) {
+    scanStructuredMetadata(
+      [event.actor, event.kind, event.provenance],
+      `event ${event.id}`,
+      findings
+    );
+  }
+
+  scanStructuredMetadata(
+    [image.commit.actor, Object.keys(image.commit.views)],
+    'commit metadata',
+    findings
+  );
+
   for (const scope of privateScopes) {
     findings.push({
       code: 'private-scope',
@@ -279,7 +291,7 @@ export function checkKnowledgePublishV5(
   return {
     ok: blocking.length === 0,
     verified: true,
-    stateRoot: verified.stateRoot,
+    stateRoot: image.stateRoot,
     sha256: sha256Hex(bytes),
     bytes: bytes.byteLength,
     chunks,
@@ -289,6 +301,39 @@ export function checkKnowledgePublishV5(
     confirmations,
     findings,
   };
+}
+
+function scanStructuredMetadata(
+  values: unknown[],
+  location: string,
+  findings: KnowledgePublishFindingV5[]
+): void {
+  const texts = [...stringsIn(values, true)];
+  const normalized = texts.map((value) => normalizeControlSeparators(value));
+  if (normalized.some((value) => EMAIL_ADDRESS.test(value))) {
+    findings.push({
+      code: 'email',
+      detail: `email address in ${location}`,
+    });
+  }
+  if (normalized.some((value) => HOME_PATH.test(value))) {
+    findings.push({
+      code: 'home-path',
+      detail: `absolute home path in ${location}`,
+    });
+  }
+  const secretRules = new Set<string>();
+  for (const text of texts) {
+    for (const ruleId of matchSecretsWithControlSeparators(text)) {
+      secretRules.add(ruleId);
+    }
+  }
+  for (const ruleId of secretRules) {
+    findings.push({
+      code: 'secret',
+      detail: `matched ${ruleId} in ${location}`,
+    });
+  }
 }
 
 function isSpdxExpression(license: string): boolean {
