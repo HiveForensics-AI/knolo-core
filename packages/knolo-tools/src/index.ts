@@ -1559,6 +1559,12 @@ function readExcerpt(
     return { text: decoder.decode(excerpt), start, end };
   } catch {
     if (end === requested) {
+      if (isValidUtf8(bytes)) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          'Evidence byte range splits a UTF-8 character.'
+        );
+      }
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Evidence object is not valid UTF-8.'
@@ -1566,6 +1572,14 @@ function readExcerpt(
     }
     const trim = incompleteUtf8SuffixLength(excerpt);
     if (!trim || trim >= excerpt.length) {
+      if (isValidUtf8(bytes)) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          trim >= excerpt.length
+            ? 'maxExcerptBytes is too small for the UTF-8 character at this offset.'
+            : 'Evidence byte range splits a UTF-8 character.'
+        );
+      }
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Evidence object is not valid UTF-8.'
@@ -1579,11 +1593,26 @@ function readExcerpt(
         end: safeEnd,
       };
     } catch {
+      if (isValidUtf8(bytes)) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          'Evidence byte range splits a UTF-8 character.'
+        );
+      }
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Evidence object is not valid UTF-8.'
       );
     }
+  }
+}
+
+function isValidUtf8(bytes: Uint8Array): boolean {
+  try {
+    decoder.decode(bytes);
+    return true;
+  } catch {
+    return false;
   }
 }
 
