@@ -2980,6 +2980,193 @@ test('icp init copies the bundled scaffold', () => {
   );
 });
 
+test('build and icp build-pack read .mdx and .markdown files', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-mdx-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs', 'hello.md'));
+  mkdirSync(path.join(cwd, 'docs', 'guides'));
+  writeFileSync(
+    path.join(cwd, 'docs', 'guides', 'caching.mdx'),
+    "import { Note } from '../note'\n\n# Caching\n\n<Note>Call revalidatePath to refresh a page.</Note>\n",
+    'utf8'
+  );
+  writeFileSync(
+    path.join(cwd, 'docs', 'Routing.MARKDOWN'),
+    '# Routing\n\nA folder becomes a route segment.\n',
+    'utf8'
+  );
+
+  assert.match(runCli(['build'], cwd), /indexed 2 files/);
+  const mdx = JSON.parse(runCli(['query', 'revalidatePath', '--json'], cwd));
+  assert.equal(mdx.hits[0].source, 'docs/guides/caching.mdx');
+  assert.match(mdx.hits[0].snippet, /Call revalidatePath to refresh a page/);
+  const markdown = JSON.parse(
+    runCli(['query', 'route segment', '--json'], cwd)
+  );
+  assert.equal(markdown.hits[0].source, 'docs/Routing.MARKDOWN');
+
+  assert.match(
+    runCli(['icp', 'build-pack', './docs', '--out', './dist/icp.knolo'], cwd),
+    /indexed 2 files/
+  );
+  assert.match(
+    runCli(
+      ['icp', 'build-pack', './docs/guides/caching.mdx', '--out', './one.knolo'],
+      cwd
+    ),
+    /indexed 1 files/
+  );
+});
+
+function notebook(cells, metadata = {}) {
+  return JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata, cells });
+}
+
+test('build reads the text and code of a notebook, not its outputs', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-notebook-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs', 'hello.md'));
+  writeFileSync(
+    path.join(cwd, 'docs', 'tuning.ipynb'),
+    notebook(
+      [
+        {
+          cell_type: 'markdown',
+          metadata: {},
+          source: ['# Tuning\n', '\n', 'Lower the warmup first.'],
+        },
+        {
+          cell_type: 'code',
+          metadata: { secretplan: 'hiddenmetadata' },
+          execution_count: 3,
+          source: 'trainer.fit(\n    model)\n',
+          outputs: [
+            {
+              output_type: 'stream',
+              name: 'stdout',
+              text: ['progressbar 12%'],
+            },
+            {
+              output_type: 'display_data',
+              metadata: {},
+              data: { 'image/png': 'iVBORw0KGgo' },
+            },
+          ],
+        },
+        {
+          cell_type: 'code',
+          metadata: {},
+          execution_count: null,
+          source: [],
+          outputs: [],
+        },
+        { cell_type: 'raw', metadata: {}, source: 'A raw remark.' },
+      ],
+      { language_info: { name: 'python' } }
+    )
+  );
+  writeFileSync(path.join(cwd, 'docs', 'blank.ipynb'), notebook([]));
+
+  const built = runCli(['build'], cwd);
+  assert.match(built, /skipped empty file docs\/blank\.ipynb/);
+  assert.match(built, /indexed 1 files/);
+  const found = JSON.parse(runCli(['query', 'warmup', '--json'], cwd));
+  assert.equal(found.hits[0].source, 'docs/tuning.ipynb');
+  assert.equal(
+    found.hits[0].snippet.replace(/\s+/g, ' ').trim(),
+    '# Tuning Lower the warmup first. ```python trainer.fit( model) ``` A raw remark.'
+  );
+  for (const word of [
+    'progressbar',
+    'iVBORw0KGgo',
+    'hiddenmetadata',
+    'nbformat',
+  ]) {
+    assert.equal(
+      JSON.parse(runCli(['query', word, '--json'], cwd)).hits.length,
+      0,
+      word
+    );
+  }
+});
+
+test('build reads reStructuredText files', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-rst-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs', 'hello.md'));
+  writeFileSync(
+    path.join(cwd, 'docs', 'signals.rst'),
+    'Signals\n=======\n\nUse :func:`connect` to subscribe.\n'
+  );
+  assert.match(runCli(['build'], cwd), /indexed 1 files/);
+  const found = JSON.parse(runCli(['query', 'connect', '--json'], cwd));
+  assert.equal(found.hits[0].source, 'docs/signals.rst');
+});
+
+test('build refuses a notebook whose cells cannot be inspected', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-notebook-cells-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, 'docs'));
+  writeFileSync(path.join(cwd, 'docs', 'a.ipynb'), '"notebook"');
+  writeFileSync(
+    path.join(cwd, 'knolo.config.json'),
+    JSON.stringify({
+      version: 1,
+      sources: [{ name: 'docs', path: './docs' }],
+      output: { path: './out.knolo' },
+    })
+  );
+  // JSON cannot hold such values, so this gives them to the reader.
+  const setup = `
+    const { proxy, revoke } = Proxy.revocable([], {});
+    revoke();
+    const notebooks = {
+      throws: { nbformat: 4, get cells() { throw new Error('no cells'); } },
+      revoked: { nbformat: 4, cells: proxy },
+    };
+    const parse = JSON.parse;
+    JSON.parse = (text, ...rest) =>
+      text === '"notebook"' ? notebooks[process.env.CELLS] : parse(text, ...rest);
+  `;
+  for (const CELLS of ['throws', 'revoked']) {
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        `data:text/javascript,${encodeURIComponent(setup)}`,
+        cliPath,
+        'build',
+      ],
+      { cwd, encoding: 'utf8', env: { ...process.env, CELLS } }
+    );
+    assert.equal(status, 1);
+    assert.match(stderr, /a\.ipynb is not a version 4 Jupyter notebook/);
+  }
+});
+
+test('build names a notebook it cannot read', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-notebook-bad-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  const file = path.join(cwd, 'docs', 'broken.ipynb');
+  for (const content of [
+    '{"cells": [',
+    '[]',
+    '{"nbformat": 3, "worksheets": []}',
+    '{"nbformat": 4, "cells": [{"cell_type": "code", "source": 7}]}',
+  ]) {
+    writeFileSync(file, content);
+    assert.throws(
+      () => runCli(['build'], cwd),
+      /docs\/broken\.ipynb is not a version 4 Jupyter notebook/
+    );
+  }
+  assert.equal(existsSync(path.join(cwd, 'dist', 'knowledge.knolo')), false);
+});
+
 test('icp build-pack produces a pack from a docs directory', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-build-pack-'));
   const docsDir = path.join(cwd, 'knowledge');
