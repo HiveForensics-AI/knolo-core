@@ -98,6 +98,20 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
       'bounds'
     );
   }
+  const boundExceededDerivation = (): KiteDerivation => ({
+    verdict: 'BOUND_EXCEEDED',
+    baseWorld: null,
+    agrees: false,
+    witness: null,
+    worldsChecked: 0,
+    worlds: [],
+    invarianceRoot: null,
+    negativeCollections: collections,
+    obligationIds,
+    sourcePartitions,
+    variantsChecked: 0,
+    counterfactualChanges: 0,
+  });
   let exceedsBound = false;
   try {
     exceedsBound =
@@ -110,29 +124,31 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
     }
   }
   if (exceedsBound) {
-    return {
-      verdict: 'BOUND_EXCEEDED',
-      baseWorld: null,
-      agrees: false,
-      witness: null,
-      worldsChecked: 0,
-      worlds: [],
-      invarianceRoot: null,
-      negativeCollections: collections,
-      obligationIds,
-      sourcePartitions,
-      variantsChecked: 0,
-      counterfactualChanges: 0,
-    };
+    return boundExceededDerivation();
   }
   const base = new Map(world.obligations.map((item) => [item.id, item.met]));
-  const worlds: KiteWorldStep[] = [];
+  const baseMet = applyChanges(base, []);
+  const worlds: KiteWorldStep[] = [
+    {
+      changeIds: [],
+      label: labelKiteWorld(new Set(metIds(baseMet)), world),
+    },
+  ];
   const limit = Math.min(
     world.bounds.maxCounterfactualChanges,
     world.changes.length
   );
-  for (let size = 0; size <= limit; size += 1) {
-    for (const subset of combinations(world.changes, size)) {
+  for (let size = 1; size <= limit; size += 1) {
+    let subsets: ReturnType<typeof combinations<KiteWorld['changes'][number]>>;
+    try {
+      subsets = combinations(world.changes, size);
+    } catch (error) {
+      if (error instanceof KiteError && error.code === 'BOUND_EXCEEDED') {
+        return boundExceededDerivation();
+      }
+      throw error;
+    }
+    for (const subset of subsets) {
       const met = applyChanges(base, subset);
       worlds.push({
         changeIds: subset.map((change) => change.id),
