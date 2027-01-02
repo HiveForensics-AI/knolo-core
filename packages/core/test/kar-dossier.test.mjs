@@ -179,3 +179,45 @@ function buildEnterpriseExample() {
   };
   return { image, sidecar, plan, query: 'Can this enterprise customer cancel?' };
 }
+
+test('a dossier for a graph with thousands of clauses is created and verified', () => {
+  const { image, sidecar, plan, query } = buildEnterpriseExample();
+  const { nodes, relations, bindings } = sidecar.graph;
+  const evidenceId = bindings[0].evidenceId;
+  const requirements = Array.from({ length: 12 }, (_, index) => `rule-${index}`);
+  plan.bounds.maxEvidenceBindings = 10_000;
+  for (let i = 0; i < 4_000; i += 1) {
+    nodes.push({ id: `clause-${i}` });
+    relations.push({ id: `r-${i}`, from: `clause-${i}`, relation: 'mentions', to: 'lodging' });
+    bindings.push({ id: `b-${i}`, nodeId: `clause-${i}`, evidenceId, requirements, authority: 1, validFrom: '2026-01-01' });
+  }
+  const input = { image: image.bytes, graph: sidecar, plan, proposition: query };
+  const dossier = createKarDossier(input);
+  assert.equal(dossier.status, 'SATISFIED');
+  const recorded = {
+    manifest: dossier.manifest,
+    certificate: dossier.certificate,
+    evaluation: dossier.evaluation,
+    evidenceMarkdown: renderKarDossier(dossier),
+  };
+  assert.deepEqual(verifyKarDossier({ ...input, ...recorded }), {
+    ok: true,
+    code: 'VERIFIED',
+    reason: '',
+    status: 'SATISFIED',
+  });
+
+  // The rows raise the limit for themselves only, not for the plan or for a row that repeats.
+  const oversizedPlan = { ...plan, extra: new Array(100_001).fill(0) };
+  assert.throws(() => createKarDossier({ ...input, plan: oversizedPlan }), { code: 'KAR_PLAN_INVALID', message: /snapshot node budget/ });
+  const row = nodes.at(-1);
+  const list = new Array(2_000).fill(0);
+  for (const oversized of [
+    { bindings: new Array(10_000).fill(bindings.at(-1)) },
+    { nodes: [...nodes, { ...row, extra: new Array(60).fill(list) }] },
+    { nodes: new Array(400_001).fill(row) },
+  ]) {
+    const graph = { ...sidecar, graph: { ...sidecar.graph, ...oversized } };
+    assert.throws(() => createKarDossier({ ...input, graph }), { code: 'KAR_GRAPH_INVALID', message: /snapshot node budget/ });
+  }
+});
