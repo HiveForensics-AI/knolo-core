@@ -69,3 +69,32 @@ test('rejects tampered frontier contents', () => {
   };
   assert.throws(() => validateReflexMRSFrontierV1(tampered), /digest mismatch/);
 });
+
+test('prefers fewer atoms when subsets tie on tokenCost and predictedSuccess', () => {
+  const tiedProblem = {
+    atoms: [
+      { id: 'a', tokenCost: 1, contribution: 1 },
+      { id: 'b', tokenCost: 1, contribution: 1 },
+      { id: 'z', tokenCost: 2, contribution: 2 },
+    ],
+    intercept: 0,
+    successThreshold: 0.8,
+    maxSearchAtoms: 10,
+  };
+  const frontier = buildReflexMRSFrontierV1(tiedProblem);
+  const optimized = optimizeMinimumReflexSetV1(tiedProblem);
+
+  assert.equal(optimized.status, 'optimal');
+  assert.deepEqual(optimized.selectedAtomIds, ['z']);
+  assert.deepEqual(
+    frontier.entries.map((entry) => entry.selectedAtomIds),
+    [['z'], ['a', 'z'], ['a', 'b', 'z']]
+  );
+  assert.deepEqual(
+    lookupReflexMRSFrontierV1(frontier, ['a', 'b', 'z'], {
+      maxContextAtoms: 1,
+      maxInputTokens: 2,
+    })?.selectedAtomIds,
+    ['z']
+  );
+});

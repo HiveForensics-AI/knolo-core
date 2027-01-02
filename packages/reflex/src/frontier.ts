@@ -273,10 +273,7 @@ function paretoFrontier(
   for (const subset of subsets) {
     const key = `${numberToken(subset.tokenCost)}\0${numberToken(subset.predictedSuccess)}`;
     const previous = unique.get(key);
-    if (
-      !previous ||
-      compareIds(subset.selectedAtomIds, previous.selectedAtomIds) < 0
-    )
+    if (!previous || compareEntries(subset, previous) < 0)
       unique.set(key, subset);
   }
   return [...unique.values()]
