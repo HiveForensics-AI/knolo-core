@@ -147,10 +147,12 @@ export async function codeImageQuery(
     ) {
       throw new CodeImageError('CODE_QUERY', 'type is not a code chunk kind.');
     }
+    const normalizedPath =
+      input.path !== undefined ? normalizeCodePath(input.path) : undefined;
     const key = cacheKey(loaded.pin.packDigest, 'code_image_query', {
       query: input.query,
       topK,
-      path: input.path ?? null,
+      path: normalizedPath ?? null,
       type: input.type ?? null,
     });
     const cached = cache.get(key);
@@ -158,7 +160,7 @@ export async function codeImageQuery(
     const queried = queryWithReceipt(loaded.pack, input.query, {
       topK,
       ...(input.type ? { namespace: input.type } : {}),
-      ...(input.path ? { source: input.path } : {}),
+      ...(normalizedPath ? { source: normalizedPath } : {}),
       queryExpansion: { enabled: false },
       graph: { expand: false },
       semantic: { enabled: false },
@@ -199,8 +201,11 @@ export async function codeImageStructure(
     });
     const cached = cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
+    const normalizedPath = normalizeCodePath(pathOrSymbol);
     const structures = blocksOfKind(loaded.pack, 'structure');
-    const exact = structures.find((chunk) => chunk.path === pathOrSymbol);
+    const exact = structures.find(
+      (chunk) => chunk.path === pathOrSymbol || chunk.path === normalizedPath
+    );
     const selected =
       exact ??
       structures
@@ -478,6 +483,14 @@ function canonicalJson(value: unknown): string {
       .join(',')}}`;
   }
   return JSON.stringify(value) ?? 'null';
+}
+
+function normalizeCodePath(value: string): string {
+  const normalized = value
+    .replace(/\\/gu, '/')
+    .replace(/\/+/gu, '/')
+    .replace(/^(?:\.\/)+/u, '');
+  return normalized || value;
 }
 
 function resolveRoot(root: string | undefined): string {
