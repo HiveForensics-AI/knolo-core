@@ -30,10 +30,14 @@ const coreUrl = pathToFileURL(
 const core = await import(coreUrl);
 
 function runCli(args, cwd) {
-  return spawnSync(process.execPath, [cliBin, ...args], {
+  const result = spawnSync(process.execPath, [cliBin, ...args], {
     cwd,
     encoding: 'utf8',
   });
+  if (result.error) {
+    throw result.error;
+  }
+  return result;
 }
 
 const bytes = readFileSync(imagePath);
@@ -41,6 +45,11 @@ const byteSha256 = createHash('sha256').update(bytes).digest('hex');
 const pins = JSON.parse(readFileSync(pinsPath, 'utf8'));
 const policy = JSON.parse(readFileSync(policyPath, 'utf8'));
 
+assert.match(
+  String(pins?.scopes?.skills?.sha256 ?? ''),
+  /^[a-f0-9]{64}$/,
+  'pins.scopes.skills.sha256 must be a 64-char hex digest'
+);
 assert.equal(byteSha256, pins.scopes.skills.sha256, 'skills.v5 sha256 pin');
 core.verifyKnowledgeImageV5(bytes);
 const image = core.mountKnowledgeImageV5(bytes);
