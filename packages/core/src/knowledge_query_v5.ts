@@ -238,10 +238,21 @@ export function queryKnowledgeImageV5(
     'query-plan',
     canonicalCbor(plan as unknown as CborValue)
   );
+  const matchPlan =
+    typeof expression === 'string' || plan.filters.length === 0
+      ? plan
+      : {
+          ...plan,
+          filters: plan.filters.map((filter) =>
+            typeof filter.value === 'string'
+              ? { ...filter, value: normalizeQueryText(filter.value) }
+              : filter
+          ),
+        };
   const rankByRelevance = plan.textQuery?.rank === 'relevance';
   const matched = image.objects
     .filter((object) => candidates === undefined || candidates.has(object.id))
-    .filter((object) => matchesPlan(object, plan))
+    .filter((object) => matchesPlan(object, matchPlan))
     .map((object) => ({
       object,
       joinedObjectIds: resolveJoins(image.objects, object, plan.joins ?? []),
