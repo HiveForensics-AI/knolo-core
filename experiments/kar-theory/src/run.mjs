@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { generateInstances, GENERATOR_VERSION, PER_SCENARIO, SCENARIOS, SEED } from '../fixtures/generate.mjs';
@@ -13,7 +14,7 @@ import { renderReport } from './report.mjs';
 const ROOT = path.resolve(import.meta.dirname, '../../..');
 const OUT_DIR = path.join(ROOT, 'experiments/kar-theory');
 const RESULT_DIR = path.join(OUT_DIR, 'results');
-const DIST = process.env.KNOLO_DIST ?? '/tmp/knolo-kar-dist';
+const DIST = process.env.KNOLO_DIST ?? path.join(tmpdir(), 'knolo-kar-dist');
 const PRIMARY_K = 5;
 const PRIMARY_DEPTH = 50;
 const ADVERSARIAL = new Set(['A', 'B', 'C', 'D', 'E', 'H', 'I', 'J']);
@@ -21,12 +22,15 @@ const LIMIT = process.env.KAR_LIMIT ? Number(process.env.KAR_LIMIT) : PER_SCENAR
 
 function ensureDist() {
   if (process.env.KNOLO_DIST && existsSync(path.join(DIST, 'query.js'))) return;
+  const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   const result = spawnSync(
-    'npx',
+    npxBin,
     ['tsc', '-p', 'packages/core/tsconfig.json', '--outDir', DIST, '--declaration', 'false'],
     { cwd: ROOT, stdio: 'inherit' },
   );
-  if (result.status !== 0) throw new Error('Failed to compile packages/core for the experiment.');
+  if (result.error || result.status !== 0) {
+    throw new Error(`Failed to compile packages/core for the experiment: ${result.error?.message ?? `exit ${result.status}`}`);
+  }
 }
 
 async function loadCore() {
@@ -836,7 +840,7 @@ async function main() {
   const aggregated = aggregate(records, rng);
   const gates = gatesFor(records, rng);
   const decision = decide(gates, determinismMismatches);
-  const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
+  const commit = (spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout ?? '').trim() || 'unknown';
   const sensitivity = { byK: budgetCurve(records, rng) };
   const kept = new Map(instances.map((instance) => [instance.id, instance]));
   const adversarialRecords = records.filter((record) => ADVERSARIAL.has(record.scenario));
@@ -896,9 +900,11 @@ async function main() {
 
   const report = renderReport(summary);
   if (limit !== PER_SCENARIO) {
-    writeFileSync('/tmp/kar-probe-summary.json', JSON.stringify(summary));
-    writeFileSync('/tmp/kar-probe-report.md', report);
-    console.error(`probe only; decision ${decision.label}; wrote /tmp/kar-probe-report.md`);
+    const probeSummaryPath = path.join(tmpdir(), 'kar-probe-summary.json');
+    const probeReportPath = path.join(tmpdir(), 'kar-probe-report.md');
+    writeFileSync(probeSummaryPath, JSON.stringify(summary));
+    writeFileSync(probeReportPath, report);
+    console.error(`probe only; decision ${decision.label}; wrote ${probeReportPath}`);
     return;
   }
   writeFileSync(path.join(OUT_DIR, 'fixtures/instances.json'), JSON.stringify(instances));
