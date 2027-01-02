@@ -37,6 +37,16 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+`citeReceiptBundle` checks a `knolo-receipt-bundle-v1` object against the
+pinned image bytes with `verifyKnoloReceiptBundleV1` and returns the core
+report plus a `knolo-verified-answer-v1` object, so an adapter can cite a
+bundle without running `knolo receipt cite`. `buildVerifiedAnswer` builds that
+object alone, for a bundle that already verified. Both hash the exact bytes
+passed as `rawBundle` into `bundleSha256`, and both throw when those bytes do
+not decode as UTF-8 JSON that matches the parsed bundle. The version tag is
+`KNOLO_VERIFIED_ANSWER_VERSION`. Neither helper downloads an image or contacts
+a registry.
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.

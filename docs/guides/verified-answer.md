@@ -48,3 +48,12 @@ These commands need a bundle and an image that already exist. The receipt
 tests build that fixture. `knolo receipt cite` is in the published
 `@knolo/cli@6.2.14` tarball. This page does not call the public registry, and
 it does not add an MCP tool.
+
+## Cite a checked bundle from an adapter
+
+`@knolo/tools` exports the same check in process, so a host does not have to
+shell out to `knolo receipt cite`. `citeReceiptBundle(bundle, imageBytes,
+rawBundle)` calls `verifyKnoloReceiptBundleV1` and returns the report plus the
+`knolo-verified-answer-v1` object. `buildVerifiedAnswer(bundle, rawBundle)`
+builds only that object, for a bundle that already verified. `rawBundle` is the
+exact file bytes, and it must decode as UTF-8 JSON matching the parsed bundle.
