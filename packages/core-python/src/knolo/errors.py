@@ -17,5 +17,11 @@ class KarRunError(KnoloError):
     """Raised when a KAR session cannot be opened."""
 
     def __init__(self, code: str, message: str) -> None:
+        if not isinstance(code, str):
+            raise TypeError("KarRunError code must be a string")
+        if not code.strip():
+            raise ValueError("KarRunError code must be non-empty")
+        if not isinstance(message, str):
+            raise TypeError("KarRunError message must be a string")
         super().__init__(message)
         self.code = code
