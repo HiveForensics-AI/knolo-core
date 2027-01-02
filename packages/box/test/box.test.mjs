@@ -22,6 +22,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 let networkCalls = 0;
+// Box stores paths with forward slashes on every system.
+function boxPath(value) {
+  return value.split(path.sep).join('/');
+}
+
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -339,7 +344,7 @@ test('indexes Grok files and keeps secrets out of every image', async () => {
   const home = await tempHome();
   try {
     const { config, output } = await writeComputer(home);
-    assert.equal(config.output, output);
+    assert.equal(config.output, boxPath(output));
     assert.deepEqual(config.agents, ['box', 'publisher']);
     const firstAt = new Date('2026-11-04T03:00:00.000Z');
     const pins = await buildBox(config, firstAt);
@@ -903,7 +908,7 @@ test('an empty computer does not walk the home directory', async () => {
     const pins = await buildBox(config, new Date('2026-11-04T00:00:00.000Z'));
     assert.deepEqual(pins.scopes, {});
     assert.equal(
-      pins.skipped.every((item) => item.path.startsWith(home)),
+      pins.skipped.every((item) => item.path.startsWith(boxPath(home))),
       true
     );
     const names = await readdir(config.output);
@@ -1433,15 +1438,15 @@ test('init follows a real directory and a symlink to the same skills pin', async
     });
     assert.equal(
       real.scopes.skills.roots[0],
-      await realpath(path.join(home, 'agent-data', 'workflows'))
+      boxPath(await realpath(path.join(home, 'agent-data', 'workflows')))
     );
     assert.equal(
       viaLink.scopes.skills.roots[0],
-      await realpath(path.join(store, 'workflows'))
+      boxPath(await realpath(path.join(store, 'workflows')))
     );
     assert.equal(
       viaLink.scopes.skills.roots.includes(
-        path.join(linked, 'sand-data', 'workflows')
+        boxPath(path.join(linked, 'sand-data', 'workflows'))
       ),
       false
     );
@@ -1484,8 +1489,12 @@ test('init records one directory reached through a link and a real path once', a
       env: {},
     });
     assert.deepEqual(config.scopes.skills.roots, [
-      await realpath(path.join(home, 'agent-data', 'workflows')),
-      await realpath(path.join(home, 'agent-data', 'managed-skills', 'skills')),
+      boxPath(await realpath(path.join(home, 'agent-data', 'workflows'))),
+      boxPath(
+        await realpath(
+          path.join(home, 'agent-data', 'managed-skills', 'skills')
+        )
+      ),
     ]);
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -1552,7 +1561,9 @@ test('tolerant init keeps hub skills and does not scan the home directory', asyn
     const written = JSON.parse(await readFile(configPath, 'utf8'));
     assert.equal(written.agentId, 'grok-bot');
     assert.equal(written.autoRebuild, true);
-    assert.deepEqual(written.scopes.skills.roots, [await realpath(hubSkills)]);
+    assert.deepEqual(written.scopes.skills.roots, [
+      boxPath(await realpath(hubSkills)),
+    ]);
     assert.equal(JSON.stringify(written).includes('agent-data'), false);
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -1591,7 +1602,7 @@ test('tolerant init names the flag when two skill folders match', async () => {
     assert.equal(result.status, 0, result.stderr);
     const written = JSON.parse(await readFile(configPath, 'utf8'));
     assert.deepEqual(written.scopes.skills.roots, [
-      await realpath(path.join(home, '.knolo', 'skills')),
+      boxPath(await realpath(path.join(home, '.knolo', 'skills'))),
     ]);
     assert.equal(written.agentId, undefined);
     assert.match(
@@ -1624,7 +1635,7 @@ test('an override skips detection for that role', async () => {
     });
     assert.equal(
       config.scopes.skills.roots[0],
-      await realpath(path.join(custom, 'workflows'))
+      boxPath(await realpath(path.join(custom, 'workflows')))
     );
     assert.equal(await main(['init', '--config']), 1);
     const flagged = await main(
@@ -1711,13 +1722,13 @@ test('init skips a symlink whose target is denied', async () => {
       env: {},
     });
     assert.deepEqual(config.scopes.skills.roots, [
-      await realpath(path.join(home, 'sand-data', 'workflows')),
-      await realpath(path.join(home, 'sand-data', 'managed-skills', 'skills')),
+      boxPath(await realpath(path.join(home, 'sand-data', 'workflows'))),
+      boxPath(
+        await realpath(path.join(home, 'sand-data', 'managed-skills', 'skills'))
+      ),
     ]);
     assert.equal(
-      config.scopes.skills.roots.some((root) =>
-        root.includes(`${path.sep}secrets${path.sep}`)
-      ),
+      config.scopes.skills.roots.some((root) => root.includes('/secrets/')),
       false
     );
   } finally {
@@ -1739,9 +1750,11 @@ test('init mounts one memory directory and one transcript directory', async () =
       home,
       env: {},
     });
-    assert.deepEqual(result.scopes.memory.roots, [await realpath(memory)]);
+    assert.deepEqual(result.scopes.memory.roots, [
+      boxPath(await realpath(memory)),
+    ]);
     assert.deepEqual(result.scopes.transcripts.roots, [
-      await realpath(sessions),
+      boxPath(await realpath(sessions)),
     ]);
     assert.deepEqual(result.scopes.files.roots, []);
     assert.match(result.reports.join('\n'), /files: opt-in, left empty/);
@@ -1929,7 +1942,7 @@ test('caller identity comes from the box config, then the environment', async ()
     assert.equal(fromFile.agentId, 'file-agent');
     assert.equal(fromFile.sessionId, 'file-session');
     assert.equal(fromFile.autoRebuild, false);
-    assert.equal(fromFile.configPath, configPath);
+    assert.equal(fromFile.configPath, boxPath(configPath));
     const bare = defaultBoxConfig(
       {
         GROK_HOME: grok,
@@ -2087,7 +2100,7 @@ test('autoRebuild is off unless the config asks, and then status rebuilds once',
     assert.deepEqual(raw.autoRebuild.args.slice(1), [
       'ensure-fresh',
       '--config',
-      configPath,
+      boxPath(configPath),
     ]);
     const service = await openService(enabled.output);
     const found = await service.search(
@@ -2362,13 +2375,15 @@ test('init accepts an agent-data root and a symlink to sand-data', async () => {
     });
     assert.equal(
       direct.scopes.skills.roots.includes(
-        await realpath(path.join(agentData, 'workflows'))
+        boxPath(await realpath(path.join(agentData, 'workflows')))
       ),
       true
     );
     assert.equal(
       direct.scopes.skills.roots.includes(
-        await realpath(path.join(agentData, 'managed-skills', 'skills'))
+        boxPath(
+          await realpath(path.join(agentData, 'managed-skills', 'skills'))
+        )
       ),
       true
     );
@@ -2386,7 +2401,7 @@ test('init accepts an agent-data root and a symlink to sand-data', async () => {
     });
     assert.equal(
       viaLink.scopes.skills.roots.includes(
-        await realpath(path.join(store, 'workflows'))
+        boxPath(await realpath(path.join(store, 'workflows')))
       ),
       true
     );
@@ -2485,7 +2500,7 @@ for (const placeholder of ['$GROK_HOME', '${GROK_HOME}']) {
         merge: true,
       });
       const after = await loadBoxConfig(configPath, {}, home);
-      assert.deepEqual(after.scopes.skills.roots, [skills]);
+      assert.deepEqual(after.scopes.skills.roots, [boxPath(skills)]);
       const stored = JSON.parse(await readFile(configPath, 'utf8'));
       assert.deepEqual(stored.scopes.skills.roots, [`${placeholder}/skills`]);
     } finally {
@@ -2545,7 +2560,7 @@ test('init merge compares a relative root with its discovered real path', async 
   const stored = JSON.parse(await readFile(configPath, 'utf8'));
   assert.deepEqual(stored.scopes.files.roots, ['./notes']);
   const loaded = await loadBoxConfig(configPath, {}, home);
-  assert.deepEqual(loaded.scopes.files.roots, [files]);
+  assert.deepEqual(loaded.scopes.files.roots, [boxPath(files)]);
 });
 
 test('init refuses to overwrite unless --force, and --merge keeps existing fields', async () => {
@@ -2640,18 +2655,18 @@ test('init refuses to overwrite unless --force, and --merge keeps existing field
     assert.equal(merged.agentId, 'grok-bot');
     assert.equal(merged.autoRebuild, true);
     assert.equal(
-      merged.scopes.skills.roots.includes(path.join(home, 'skills')),
+      merged.scopes.skills.roots.includes(boxPath(path.join(home, 'skills'))),
       false
     );
     assert.deepEqual(merged.scopes.memory.roots, []);
-    assert.equal(merged.scopes.skills.roots.includes(priorRoot), true);
+    assert.equal(merged.scopes.skills.roots.includes(boxPath(priorRoot)), true);
     assert.equal(
-      merged.scopes.skills.roots.includes(await realpath(hub)),
+      merged.scopes.skills.roots.includes(boxPath(await realpath(hub))),
       true
     );
     assert.equal(
       merged.scopes.skills.roots.includes(
-        await realpath(path.join(home, 'agent-data', 'workflows'))
+        boxPath(await realpath(path.join(home, 'agent-data', 'workflows')))
       ),
       true
     );
@@ -2682,26 +2697,30 @@ test('init refuses to overwrite unless --force, and --merge keeps existing field
     assert.equal(omitted.agentId, 'grok-bot');
     assert.equal(omitted.autoRebuild, true);
     assert.equal(
-      omitted.scopes.skills.roots.includes(path.join(grokHome, 'skills')),
-      true
-    );
-    assert.equal(
       omitted.scopes.skills.roots.includes(
-        path.join(grokHome, 'bundled', 'skills')
+        boxPath(path.join(grokHome, 'skills'))
       ),
       true
     );
     assert.equal(
-      omitted.scopes.skills.roots.includes(await realpath(hub)),
+      omitted.scopes.skills.roots.includes(
+        boxPath(path.join(grokHome, 'bundled', 'skills'))
+      ),
       true
     );
     assert.equal(
-      omitted.scopes.memory.roots.includes(path.join(grokHome, 'memory-v2')),
+      omitted.scopes.skills.roots.includes(boxPath(await realpath(hub))),
+      true
+    );
+    assert.equal(
+      omitted.scopes.memory.roots.includes(
+        boxPath(path.join(grokHome, 'memory-v2'))
+      ),
       true
     );
     assert.equal(
       omitted.scopes.transcripts.roots.includes(
-        path.join(grokHome, 'sessions')
+        boxPath(path.join(grokHome, 'sessions'))
       ),
       true
     );
@@ -2992,17 +3011,19 @@ test('loadBoxConfig derives omitted scope defaults from configured grokHome', as
       )}\n`
     );
     const config = await loadBoxConfig(configPath, {}, home);
-    assert.equal(config.grokHome, path.resolve(customGrok));
-    assert.deepEqual(config.scopes.files.roots, [path.resolve(customNotes)]);
+    assert.equal(config.grokHome, boxPath(path.resolve(customGrok)));
+    assert.deepEqual(config.scopes.files.roots, [
+      boxPath(path.resolve(customNotes)),
+    ]);
     assert.deepEqual(config.scopes.skills.roots, [
-      path.join(path.resolve(customGrok), 'skills'),
-      path.join(path.resolve(customGrok), 'bundled', 'skills'),
+      boxPath(path.join(path.resolve(customGrok), 'skills')),
+      boxPath(path.join(path.resolve(customGrok), 'bundled', 'skills')),
     ]);
     assert.deepEqual(config.scopes.memory.roots, [
-      path.join(path.resolve(customGrok), 'memory-v2'),
+      boxPath(path.join(path.resolve(customGrok), 'memory-v2')),
     ]);
     assert.deepEqual(config.scopes.transcripts.roots, [
-      path.join(path.resolve(customGrok), 'sessions'),
+      boxPath(path.join(path.resolve(customGrok), 'sessions')),
     ]);
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -3382,9 +3403,9 @@ test('relative paths in a box config resolve against the config file directory',
     );
     assert.notEqual(process.cwd(), project);
     const config = await loadBoxConfig(configPath, {}, home);
-    assert.equal(config.output, path.join(project, 'out'));
-    assert.equal(config.grokHome, path.join(project, 'grok'));
-    assert.deepEqual(config.scopes.files.roots, [notes]);
+    assert.equal(config.output, boxPath(path.join(project, 'out')));
+    assert.equal(config.grokHome, boxPath(path.join(project, 'grok')));
+    assert.deepEqual(config.scopes.files.roots, [boxPath(notes)]);
 
     await buildBox(config, new Date('2026-11-04T05:00:00.000Z'));
     const mcpConfig = JSON.parse(
@@ -3392,7 +3413,7 @@ test('relative paths in a box config resolve against the config file directory',
     );
     assert.deepEqual(mcpConfig.autoRebuild.args.slice(-2), [
       '--config',
-      configPath,
+      boxPath(configPath),
     ]);
     // The MCP hook runs from the host's working directory, not the project.
     assert.equal(
@@ -3459,7 +3480,7 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
     );
     const loadedBom = await loadBoxConfig(bomConfig, {}, home);
     assert.equal(loadedBom.agentId, 'bom-agent');
-    assert.equal(loadedBom.output, path.join(home, 'bom-out'));
+    assert.equal(loadedBom.output, boxPath(path.join(home, 'bom-out')));
 
     await assert.rejects(
       () => loadBoxConfig('   ', {}, home),
@@ -3507,7 +3528,7 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
       KNOLO_BOX_AUTO_REBUILD: 'true',
     });
     const fromInherited = defaultBoxConfig(inheritedEnv, home);
-    assert.equal(fromInherited.grokHome, path.join(home, '.grok'));
+    assert.equal(fromInherited.grokHome, boxPath(path.join(home, '.grok')));
     assert.equal(fromInherited.agentId, 'box');
     assert.equal(fromInherited.sessionId, undefined);
     assert.equal(fromInherited.autoRebuild, false);

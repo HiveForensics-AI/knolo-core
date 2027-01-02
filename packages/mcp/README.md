@@ -300,8 +300,8 @@ keeps. Each is a positive integer. A value above its maximum is
 | `maxExcerptBytes` | `1600`                | `65536`               | UTF-8 bytes of one search excerpt or one `get` |
 | `maxQueryBytes`   | `4096`                | `16384`               | UTF-8 bytes of one `knolo_search` query        |
 | `maxImageBytes`   | `262144000` (250 MiB) | `536870912` (512 MiB) | Size of each mounted image file                |
-| `maxAuditRecords` | `10000`               | `1000000`             | Receipt files kept in `auditDir`               |
-| `maxAuditBytes`   | `268435456` (256 MiB) | `1073741824` (1 GiB)  | Total bytes of receipt files in `auditDir`     |
+| `maxAuditRecords` | `10000`               | `1000000`             | Receipt files in `auditDir`, without `archive` |
+| `maxAuditBytes`   | `268435456` (256 MiB) | `1073741824` (1 GiB)  | Total bytes of those receipt files             |
 
 A `knolo_search` `limit` above `maxHits` is lowered to `maxHits`. It is not
 an error. Without `limit`, a search returns up to `maxHits` hits. The query
@@ -317,13 +317,14 @@ An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool
 call that reloads it returns `IMAGE_UNAVAILABLE`.
 
-Receipt retention deletes receipts. Before each receipt is written, the
-server removes the oldest receipt files in `auditDir`, by modification time,
-until the new one fits under both `maxAuditRecords` and `maxAuditBytes`.
+Receipt retention archives receipts. It does not delete them. Before each
+receipt is written, the server moves the oldest receipt files in `auditDir`,
+by modification time, to `auditDir/archive` until the new one fits under both
+`maxAuditRecords` and `maxAuditBytes`. The archive has no limit of its own.
 Query receipts (`qr_`) and KAR, Cortex, and KITE evidence receipts (`er_`)
-share that one budget. A removed receipt can no longer be verified and
-returns `NOT_FOUND`. Copy receipts out of `auditDir` before they age out if
-they must stay verifiable. A single receipt larger than `maxAuditBytes`
+share that one budget. An archived receipt can still be verified. To delete
+archived receipts, run `knolo receipt journal prune`. After that they return
+`NOT_FOUND`. A single receipt larger than `maxAuditBytes`
 returns `AUDIT_UNAVAILABLE` and no result.
 
 Start it with `knolo-mcp --config /absolute/knolo-mcp.json` or

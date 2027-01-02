@@ -6,6 +6,9 @@ Knolo is the open framework AI agents use to share knowledge with one
 another: pack it into a portable Knowledge Image, pin it by digest, mount
 it locally, and prove what was used.
 
+The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
+Start from your own documents with the [first 5 minutes](docs/guides/first-five-minutes.md).
+
 One agent packs knowledge into a file. Another agent mounts that file on
 its own machine. The pin is the digest. A query returns a receipt id and
 the state root. The receipt file stays on the machine that ran the query.
@@ -20,7 +23,7 @@ model, and it does not run the agent. The short guide is
 
 ## Current release
 
-This tree is Knolo 6.2.0. V6 adds [KAR](docs/kar/README.md): deterministic retrieval of a minimum evidence set from a V5 Knowledge Image and a Committed Evidence Graph. 6.1.0 adds [verifiable composition](docs/composition/README.md). 6.2.0 adds [Knolo Cortex](docs/cortex/README.md): bounded evidence retrieval with a verifiable trace. The host owns any model. Verification does not mean an answer is true. Lexical retrieval, V5 images, and V4 packs stay in place.
+This tree's `@knolo/core` package is `6.2.8`. npm `latest` for `@knolo/core` is `6.2.8`. V6 adds [KAR](docs/kar/README.md): deterministic retrieval of a minimum evidence set from a V5 Knowledge Image and a Committed Evidence Graph. 6.1.0 adds [verifiable composition](docs/composition/README.md). 6.2.0 adds [Knolo Cortex](docs/cortex/README.md): bounded evidence retrieval with a verifiable trace. The host owns any model. Verification does not mean an answer is true. Lexical retrieval, V5 images, and V4 packs stay in place.
 
 ```ts
 import {
@@ -176,6 +179,84 @@ The boundary is intentional. Knolo owns the artifact, identity, evidence, roots,
 
 ## Quickstart
 
+### First 5 minutes: pack a local folder
+
+Start from documents you already have. Pack them into a V5 Knowledge Image,
+query that image, and check the query receipt. A receipt confirms that the
+image bytes and the query plan match. It is not a truth verdict. The full
+path is [First 5 minutes](docs/guides/first-five-minutes.md).
+
+```bash
+npm install @knolo/core @knolo/cli
+mkdir -p docs
+printf '%s\n' 'Annual enterprise refunds are available within 30 days.' \
+  > docs/refunds.md
+```
+
+```js
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  createKnowledgeImageV5,
+  queryKnowledgeImageV5,
+  verifyKnowledgeImageV5,
+  verifyKnowledgeQueryResultV5,
+} from '@knolo/core';
+
+const dir = './docs';
+const objects = readdirSync(dir)
+  .filter((name) => name.endsWith('.md') || name.endsWith('.txt'))
+  .sort()
+  .map((name) => ({
+    kind: 'chunk',
+    bytes: new Uint8Array(readFileSync(join(dir, name))),
+    meta: { source: name },
+  }));
+
+const image = createKnowledgeImageV5({ actor: 'local', objects });
+writeFileSync('./knowledge.v5', image.bytes);
+
+const verification = verifyKnowledgeImageV5(image.bytes);
+const result = queryKnowledgeImageV5(
+  image.bytes,
+  'FROM chunk SEARCH "refunds" LIMIT 5'
+);
+verifyKnowledgeQueryResultV5(image.bytes, result);
+
+console.log({
+  verified: verification.valid,
+  stateRoot: verification.stateRoot,
+  hits: result.hits.length,
+});
+```
+
+The same folder can be packed with the CLI. `knolo skill pack` reads
+`knowledge/` inside a skill directory. `knolo research package` takes files,
+not a directory.
+
+```bash
+npx knolo skill init notes
+cp docs/refunds.md notes/knowledge/
+npx knolo skill pack notes --out dist/notes.knolo-skill
+npx knolo query 'FROM chunk SEARCH "refunds" LIMIT 5' \
+  --pack dist/notes.knolo-skill/knowledge.v5 \
+  --receipt ./query-result.json
+npx knolo explain ./query-result.json \
+  --pack dist/notes.knolo-skill/knowledge.v5
+```
+
+From a checkout, build `@knolo/core` and use `npm run knolo --` in place of
+`npx knolo`. `explain` replays the query receipt against the image. A
+passing check means the receipt matches the bytes and the plan.
+
+### Inspect and verify a V5 image
+
+```bash
+npm run knolo -- v5 info ./dist/knowledge.v5
+npm run knolo -- v5 health ./dist/knowledge.v5
+npm run knolo -- v5 studio ./dist/knowledge.v5
+```
+
 ### Create a compatible application
 
 ```bash
@@ -186,14 +267,6 @@ npm run dev
 ```
 
 The starter workspace gives an application a V4-compatible retrieval path while leaving room to adopt V5 artifacts incrementally.
-
-### Inspect and verify a V5 image
-
-```bash
-npm run knolo -- v5 info ./dist/knowledge.v5
-npm run knolo -- v5 health ./dist/knowledge.v5
-npm run knolo -- v5 studio ./dist/knowledge.v5
-```
 
 ### Discover and install a Hub pack
 
@@ -288,7 +361,12 @@ clients are in the [MCP package guide](packages/mcp/README.md#clients).
 The Glama listing is
 [Knolo on Glama](https://glama.ai/mcp/servers/HiveForensics-AI/knolo-core).
 
-### Use the V5 kernel directly
+### Migrate a V4 pack to V5
+
+This path is migration. It assumes you already have V4 bytes. To pack a
+local folder, use [First 5 minutes](docs/guides/first-five-minutes.md).
+The migration notes are in
+[Migrate a V4 pack to V5](docs/guides/v4-to-v5-migration.md).
 
 ```ts
 import {
@@ -303,12 +381,12 @@ const mounted = mountKnowledgeImageV5(image);
 
 console.log({
   verified: verification.valid,
-  stateRoot: mounted.commit.stateRoot,
+  stateRoot: mounted.stateRoot,
   migratedFrom: receipt.sourceDigest,
 });
 ```
 
-The V5 APIs are additive. Existing V4 retrieval APIs and behavior remain the compatibility default for ordinary search.
+The V5 APIs are additive. Existing V4 retrieval APIs and behavior remain the compatibility default for ordinary search. A migration receipt records the source digest, the destination root, and the identity mappings. It is not a truth verdict.
 
 ### Evaluate a committed graph with KAR
 
@@ -347,7 +425,7 @@ if (selection.disposition === 'ready') {
 }
 ```
 
-The package is independently versioned as `0.2.0`, compatible with
+The package is independently versioned as `0.2.2`, compatible with
 `@knolo/core` `^6.0.0`, and includes an optional adapter for a local Ollama
 server. See the [Reflex package guide](packages/reflex/README.md) for the CLI,
 verification, evaluation, optimization, distillation, and security details.
@@ -418,7 +496,6 @@ The active roadmap is maintained in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ### Still ahead
 
-- publish `6.1.0` and run the registry smoke;
 - human validation before a Domain Pack is treated as validated;
 - KAR on the ICP canister, which stays at `5.5.1`;
 - host-owned extensions for model providers and external tools.
@@ -427,7 +504,10 @@ V5 remains the portable image and verification layer. V6 adds KAR on that layer.
 
 ## Documentation
 
+- [Docs site](https://www.knolo.dev/docs)
 - [Documentation index](docs/README.md)
+- [First 5 minutes](docs/guides/first-five-minutes.md)
+- [Migrate a V4 pack to V5](docs/guides/v4-to-v5-migration.md)
 - [KAR](docs/kar/README.md)
 - [KAR quickstart](docs/kar/quickstart.md)
 - [Knolo 6.2.0 release notes](docs/releases/v6.2.0.md)
@@ -479,7 +559,7 @@ docs/cortex/         Knolo Cortex reasoned evidence retrieval
 
 ## Status and contribution
 
-Knolo 6.2.0 is the product line in this repository. V5 Knowledge Images remain the evidence container. V4 retrieval remains the compatibility path for ordinary search. KAR semantics stay `kar-1-research-1`. Composition cites those artifacts and does not change their roots. Cortex retrieves over them and does not change their roots. Domain Packs stay review-required until a person validates them.
+Knolo 6.2.8 is the current `@knolo/core` package in this repository. V5 Knowledge Images remain the evidence container. V4 retrieval remains the compatibility path for ordinary search. KAR semantics stay `kar-1-research-1`. Composition cites those artifacts and does not change their roots. Cortex retrieves over them and does not change their roots. Domain Packs stay review-required until a person validates them.
 
 Before opening a change, read [CONTRIBUTING.md](CONTRIBUTING.md), then run the relevant package tests and `npm run release:check`. Changes to byte formats, digest domains, identity rules, or required sections must include updated specification text and cross-runtime fixtures.
 
