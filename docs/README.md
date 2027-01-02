@@ -122,6 +122,10 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
   that call published `@knolo/mcp@0.2.7` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence
   requirements were met.
+- [AstrBot](integrations/astrbot.md) — AstrBot registers a native stdio MCP
+  server by JSON import. A Python smoke calls published `@knolo/mcp@0.2.6`
+  over stdio. Knolo does not call a model. A search returns a query
+  receipt. `SATISFIED` means evidence requirements were met.
 - [Microsoft Agent Framework](integrations/microsoft-agent-framework.md) —
   a Python agent that calls published `@knolo/mcp@0.2.7` over stdio.
   A search returns a query receipt and an object id. Verification checks
