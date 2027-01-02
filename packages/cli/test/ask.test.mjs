@@ -364,3 +364,32 @@ function listenJson(body) {
     });
   });
 }
+
+test('parseAskArgs rejects single-dash unknown flags, duplicate flags, and whitespace-only values', async () => {
+  const { parseAskArgs } = await import(askUrl);
+
+  assert.throws(
+    () => parseAskArgs(['refund policy', '--all', '-z']),
+    /Unknown flag for ask: -z/
+  );
+  assert.throws(
+    () => parseAskArgs(['refund policy', '--all', '--model', 'a', '--model', 'b']),
+    /Duplicate flag for ask: --model/
+  );
+  assert.throws(
+    () => parseAskArgs(['refund policy', '--all', '--hub', 'https://a.example', '--registry', 'https://b.example']),
+    /Duplicate flag for ask: --registry/
+  );
+  assert.throws(
+    () => parseAskArgs(['refund policy', '--all', '--limit', '2', '--limit', '5']),
+    /Duplicate flag for ask: --limit/
+  );
+  assert.throws(
+    () => parseAskArgs(['refund policy', '--all', '--model', '   ']),
+    /Missing value for --model/
+  );
+  assert.throws(
+    () => parseAskArgs(['refund policy', '--category', '   ']),
+    /Missing value for --category/
+  );
+});

@@ -64,22 +64,27 @@ export function parseAskArgs(args) {
     }
     if (arg === '--category') {
       const value = args[++i];
-      if (value === undefined || value.startsWith('--')) {
+      if (value === undefined || !value.trim() || value.startsWith('--')) {
         throw new Error('Missing value for --category');
       }
       flags.categories = [...(flags.categories ?? []), value];
       continue;
     }
     if (['--model', '--base-url', '--limit', '--hub', '--registry'].includes(arg)) {
+      const key = arg === '--hub' || arg === '--registry' ? 'hub' : arg.slice(2);
+      if (flags[key] !== undefined) {
+        throw new Error(`Duplicate flag for ask: ${arg}`);
+      }
       const value = args[++i];
-      if (value === undefined || value.startsWith('--')) {
+      if (value === undefined || !value.trim() || value.startsWith('--')) {
         throw new Error(`Missing value for ${arg}`);
       }
-      if (arg === '--hub' || arg === '--registry') flags.hub = value;
-      else flags[arg.slice(2)] = value;
+      flags[key] = value;
       continue;
     }
-    if (arg.startsWith('--')) throw new Error(`Unknown flag for ask: ${arg}`);
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+      throw new Error(`Unknown flag for ask: ${arg}`);
+    }
     positional.push(arg);
   }
 
