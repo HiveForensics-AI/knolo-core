@@ -99,6 +99,47 @@ test('skill help states the receipt limit', () => {
   assert.match(bare.stdout, /does not mean a claim is proven/);
 });
 
+test('documented skill publish commands reach the login check', () => {
+  const root = tempDir();
+  const repoRoot = path.resolve(path.dirname(cliPath), '../../..');
+  const help = run(['skill', '--help'], root).stdout;
+  const usage = run(['skill', 'unknown'], root).stderr;
+  const sources = [
+    ['knolo skill --help', help],
+    ['knolo skill usage', usage],
+    ...[
+      'packages/cli/README.md',
+      'docs/skills/README.md',
+      'docs/guides/agents-sharing-knowledge.md',
+      'docs/hub/COMMUNITY.md',
+    ].map((file) => [file, readFileSync(path.join(repoRoot, file), 'utf8')]),
+  ];
+  for (const [name, text] of sources) {
+    const commands = [
+      // A command on its own line, and step 5 of the first session.
+      ...text.matchAll(/^ *(knolo skill publish .+)$/gm),
+      ...text.matchAll(/then `(knolo skill publish [^`]+)`/g),
+    ]
+      .map((match) => match[1].replace(/ \[--.*$/, ''))
+      .filter((command) => !command.includes('--hub'));
+    assert.equal(commands.length, 1, name);
+    const args = commands[0].replace('<id>', 'business').split(' ').slice(1);
+    // An empty home has no token, so the command stops before the network.
+    const result = spawnSync(process.execPath, [cliPath, ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        HOME: root,
+        USERPROFILE: root,
+        XDG_CONFIG_HOME: path.join(root, '.config'),
+      },
+    });
+    assert.equal(result.status, 1, name);
+    assert.match(result.stderr, /Not logged in/, `${name}: ${commands[0]}`);
+  }
+});
+
 test('skill names and guidance stay explicit', () => {
   assert.equal(skillNameError('refund-policy'), null);
   assert.match(skillNameError('Refund'), /SKILL_NAME/);
