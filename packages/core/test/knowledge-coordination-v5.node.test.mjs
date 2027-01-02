@@ -152,6 +152,53 @@ test('V5 durable writer leases exclude live writers and require explicit stale r
   }
 });
 
+test('a leased V5 store stays usable past its first ttl when its lease is renewed', () => {
+  const { directory, path } = temporaryStorePath();
+  let now = 1_000;
+  const lease = (ownerId) => ({ ownerId, ttlMs: 20, now: () => now });
+  let store;
+  try {
+    store = DurableKnowledgeImageStoreV5.open(path, initialImage(), {
+      lease: lease('writer-a'),
+    });
+    const tx = store.beginTransaction({ actor: 'writer-a' });
+    tx.addObject({
+      kind: 'source',
+      bytes: new TextEncoder().encode('committed after a renewal'),
+      meta: {},
+    });
+    now = 1_015;
+    assert.equal(store.renewLease().expiresAt, 1_035);
+    now = 1_030;
+    const renewed = store.renewLease(50);
+    assert.equal(renewed.ownerId, 'writer-a');
+    assert.equal(renewed.expiresAt, 1_080);
+    now = 1_070;
+    assert.equal(store.snapshot().stateRoot, store.stateRoot);
+    const committed = tx.commit();
+    assert.throws(
+      () =>
+        DurableKnowledgeImageStoreV5.open(path, undefined, {
+          lease: lease('writer-b'),
+        }),
+      /already held/i
+    );
+
+    now = 1_080;
+    assert.throws(() => store.renewLease(), /expired/i);
+    assert.throws(() => store.snapshot(), /expired/i);
+    store.close();
+    assert.throws(() => store.renewLease(), /closed/i);
+
+    store = DurableKnowledgeImageStoreV5.open(path);
+    assert.equal(store.stateRoot, committed.stateRoot);
+    assert.throws(() => store.renewLease(), /without a writer lease/i);
+  } finally {
+    store?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('V5 atomic durable commits leave the previous image usable after a crashed temp write', () => {
   const { directory, path } = temporaryStorePath();
   try {
