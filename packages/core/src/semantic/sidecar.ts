@@ -138,6 +138,9 @@ const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const BIGINT_VALUE_OF =
   typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
 const NOOP = (): void => {};
+const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER = typeof FinalizationRegistry === 'function' ? FinalizationRegistry.prototype.unregister : undefined;
+const SENTINEL_TARGET = {};
 
 function hasInternalSlot(
   fn: ((this: unknown) => unknown) | undefined,
@@ -198,6 +201,22 @@ function isBuiltInExotic(value: object): boolean {
     return true;
   } catch {
     /* not a Promise */
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not a WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET);
+      return true;
+    } catch {
+      /* not a FinalizationRegistry */
+    }
   }
   return false;
 }
