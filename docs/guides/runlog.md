@@ -44,9 +44,11 @@ Embedded checkpoint keys are not trusted.
 `knolo run seal <run-log> --key <path>` writes an Ed25519 checkpoint beside
 the log. Signing does not change entry digests. Optional
 `--anchor rfc3161 --tsa <url>` is the only networked run-log operation and
-must be explicit. `recordedAt` remains local-clock time. An anchor only
-proves that the run existed by the anchored time. `knolo verify-run` checks
-anchors offline.
+must be explicit. Both options are required together, and the TSA URL must
+be an absolute HTTP(S) URL. Invalid options are rejected before a checkpoint
+is written. `recordedAt` remains local-clock time. An anchor only proves
+that the run existed by the anchored time. `knolo verify-run` checks anchors
+offline.
 
 `knolo run export <run-log> --out <dir>` writes a new directory and refuses
 to overwrite. The export includes the canonical log, JSON, linked receipts,
