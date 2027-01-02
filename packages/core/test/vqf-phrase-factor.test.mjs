@@ -19,6 +19,7 @@ import {
 } from '../dist/compression/vqf1/postings.js';
 import {
   factorLexicalPhrases,
+  mergePhrasePositions,
   reconstructLexicalStreams,
   resolveVqfPhraseOptions,
 } from '../dist/compression/vqf1/phrase_factor.js';
@@ -495,4 +496,71 @@ test('image compression profiles preserve state identity', () => {
     () => compressKnowledgeImageV5(ordinary.bytes, { mode: 'other' }),
     /Unsupported VQF compression profile/
   );
+});
+
+test('resolveVqfPhraseOptions rejects inherited profiles, non-object overrides, and inherited override keys', () => {
+  for (const badProfile of [
+    'toString',
+    'constructor',
+    'valueOf',
+    '__proto__',
+  ]) {
+    assert.throws(
+      () =>
+        resolveVqfPhraseOptions({
+          profile: badProfile,
+          phraseFactoring: LOW_COST,
+        }),
+      /Unsupported VQF compression profile/
+    );
+  }
+  for (const badOverride of [null, [], 'balanced', 1]) {
+    assert.throws(
+      () =>
+        resolveVqfPhraseOptions({
+          profile: 'fast',
+          phraseFactoring: badOverride,
+        }),
+      /Invalid VQF phraseFactoring option/
+    );
+  }
+  const inheritedOverride = Object.create({
+    minPhraseLength: 6,
+    maxPhraseLength: 10,
+  });
+  const resolved = resolveVqfPhraseOptions({
+    profile: 'fast',
+    phraseFactoring: inheritedOverride,
+  });
+  assert.equal(resolved.enabled, true);
+  assert.equal(resolved.parameters.minPhraseLength, 2);
+  assert.equal(resolved.parameters.maxPhraseLength, 8);
+});
+
+test('mergePhrasePositions rejects non-integer phrase indices and offsets', () => {
+  const phrases = [
+    {
+      termIds: [1, 2],
+      termOrdinals: [0, 1],
+      documents: [{ blockId: 0, positions: [0] }],
+    },
+  ];
+  for (const badIndex of [Number.NaN, 0.5, -1, 1]) {
+    assert.throws(
+      () =>
+        mergePhrasePositions([], phrases, [
+          { phraseIndex: badIndex, offsets: [0] },
+        ]),
+      /VQF phrase reference is out of range/
+    );
+  }
+  for (const badOffset of [Number.NaN, 0.5, -1, 2, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () =>
+        mergePhrasePositions([], phrases, [
+          { phraseIndex: 0, offsets: [badOffset] },
+        ]),
+      /VQF phrase term offset is out of range/
+    );
+  }
 });
