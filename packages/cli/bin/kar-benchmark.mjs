@@ -170,8 +170,10 @@ export function comparePasses(left, right) {
     && conceptKind.agreement !== null
     && relation.agreement >= 0.9
     && conceptKind.agreement >= 0.9;
-  const leftDoc = Object.hasOwn(left, 'documentId') && typeof left.documentId === 'string' ? left.documentId : '';
-  const rightDoc = Object.hasOwn(right, 'documentId') && typeof right.documentId === 'string' ? right.documentId : '';
+  const leftDocRaw = Object.hasOwn(left, 'documentId') ? left.documentId : undefined;
+  const rightDocRaw = Object.hasOwn(right, 'documentId') ? right.documentId : undefined;
+  const leftDoc = typeof leftDocRaw === 'string' ? leftDocRaw : '';
+  const rightDoc = typeof rightDocRaw === 'string' ? rightDocRaw : '';
   return {
     format: 'kar-annotation-agreement-3',
     documents: leftDoc && leftDoc === rightDoc ? 1 : 0,
@@ -192,42 +194,77 @@ export function comparePasses(left, right) {
   };
 }
 
+const SNAPSHOT_FIELDS = ['evidenceId', 'relation', 'fromKind', 'toKind', 'from', 'to'];
+
 function validateItems(pass) {
-  if (!Object.hasOwn(pass, 'items') || !Array.isArray(pass.items)) {
+  const itemsRaw = Object.hasOwn(pass, 'items') ? pass.items : undefined;
+  if (!Array.isArray(itemsRaw)) {
     throw new Error('Annotation pass must include an items array.');
   }
-  const items = [];
-  for (let index = 0; index < pass.items.length; index += 1) {
-    if (!Object.hasOwn(pass.items, index) || !isRecord(pass.items[index])) {
+  const len = itemsRaw.length;
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new Error('Annotation pass must include an items array.');
+  }
+  const items = new Array(len);
+  for (let index = 0; index < len; index += 1) {
+    if (!Object.hasOwn(itemsRaw, index)) {
       throw new Error('Each annotation item must be a JSON object with string requirements.');
     }
-    const item = pass.items[index];
-    if (Object.hasOwn(item, 'requirements') && item.requirements !== undefined) {
-      if (!Array.isArray(item.requirements)) {
-        throw new Error('Each annotation item must be a JSON object with string requirements.');
-      }
-      for (let r = 0; r < item.requirements.length; r += 1) {
-        if (!Object.hasOwn(item.requirements, r) || typeof item.requirements[r] !== 'string') {
+    const item = itemsRaw[index];
+    if (itemsRaw.length !== len || !isRecord(item)) {
+      throw new Error('Each annotation item must be a JSON object with string requirements.');
+    }
+    let requirements = [];
+    if (Object.hasOwn(item, 'requirements')) {
+      const reqRaw = item.requirements;
+      if (reqRaw !== undefined) {
+        if (!Array.isArray(reqRaw)) {
           throw new Error('Each annotation item must be a JSON object with string requirements.');
+        }
+        const reqLen = reqRaw.length;
+        if (!Number.isSafeInteger(reqLen) || reqLen < 0 || Object.is(reqLen, -0)) {
+          throw new Error('Each annotation item must be a JSON object with string requirements.');
+        }
+        requirements = new Array(reqLen);
+        for (let r = 0; r < reqLen; r += 1) {
+          if (!Object.hasOwn(reqRaw, r)) {
+            throw new Error('Each annotation item must be a JSON object with string requirements.');
+          }
+          const req = reqRaw[r];
+          if (reqRaw.length !== reqLen || typeof req !== 'string') {
+            throw new Error('Each annotation item must be a JSON object with string requirements.');
+          }
+          requirements[r] = req;
         }
       }
     }
-    items.push(item);
+    const snapshot = Object.create(null);
+    for (const field of SNAPSHOT_FIELDS) {
+      const raw = Object.hasOwn(item, field) ? item[field] : undefined;
+      if (raw === undefined || raw === null) {
+        snapshot[field] = '';
+      } else if (typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean') {
+        snapshot[field] = String(raw);
+      } else {
+        throw new Error('Annotation item fields must be primitive values.');
+      }
+    }
+    snapshot.requirements = requirements;
+    items[index] = snapshot;
   }
   return items;
 }
 
 function isVerifiedHuman(pass) {
+  const human = Object.hasOwn(pass, 'human') ? pass.human : undefined;
+  if (human !== true) return false;
+  const role = Object.hasOwn(pass, 'role') ? pass.role : undefined;
+  if (typeof role !== 'string' || !HUMAN_ROLES.has(role)) return false;
+  const reviewerId = Object.hasOwn(pass, 'reviewerId') ? pass.reviewerId : undefined;
   return (
-    Object.hasOwn(pass, 'human')
-    && pass.human === true
-    && Object.hasOwn(pass, 'role')
-    && typeof pass.role === 'string'
-    && HUMAN_ROLES.has(pass.role)
-    && Object.hasOwn(pass, 'reviewerId')
-    && typeof pass.reviewerId === 'string'
-    && pass.reviewerId.trim().length > 0
-    && !MODEL_ID.test(pass.reviewerId)
+    typeof reviewerId === 'string'
+    && reviewerId.trim().length > 0
+    && !MODEL_ID.test(reviewerId)
   );
 }
 
@@ -250,11 +287,9 @@ function metric(leftItems, rightItems, fields) {
 function keyOf(item, fields) {
   return JSON.stringify(fields.map((field) => {
     if (field === 'requirements') {
-      const reqs = Object.hasOwn(item, 'requirements') && Array.isArray(item.requirements) ? item.requirements : [];
-      return [...reqs].sort();
+      return item.requirements.slice().sort();
     }
-    const raw = Object.hasOwn(item, field) ? item[field] : undefined;
-    return raw === undefined || raw === null ? '' : String(raw);
+    return item[field];
   }));
 }
 
