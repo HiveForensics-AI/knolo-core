@@ -203,9 +203,13 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
     throw new RangeError('Blocks length exceeds maximum supported limit.');
   }
 
-  // Map term to termId and interim map of termId -> blockId -> positions
+  // Keep one term ID per token, in position order. This avoids retaining a
+  // separate positions array and Map entry for every (term, block) pair.
   const term2id = new Map<string, number>();
-  const termBlockPositions: Map<number, Map<number, number[]>> = new Map();
+  const indexed: { blockId: number; termIds: Uint32Array }[] = [];
+  // Term IDs start at 1. Reserve slot zero in each per-term table.
+  const lengths = [0];
+  const lastBlock = [-1];
 
   const getTermId = (t: string): number => {
     let id = term2id.get(t);
@@ -215,11 +219,13 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
       }
       id = term2id.size + 1; // term IDs start at 1
       term2id.set(t, id);
+      lengths.push(2); // term ID and end-of-term delimiter
+      lastBlock.push(-1);
     }
     return id;
   };
 
-  // Build a local term frequency map per block, then populate the global map
+  // Size the postings while each validated block is in hand.
   const seenBlockIds = new Set<number>();
   for (let index = 0; index < blockCount; index += 1) {
     const entryRead = readOwnProperty(blocks, String(index));
@@ -266,7 +272,8 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
       throw new TypeError('Block text must be a string.');
     }
     const toks = tokenize(text);
-    const perTermPositions = new Map<number, number[]>();
+    if (toks.length === 0) continue;
+    const termIds = new Uint32Array(toks.length);
     for (const tk of toks) {
       if (
         !Number.isSafeInteger(tk.pos) ||
@@ -277,46 +284,38 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
         throw new RangeError('Token position exceeds Uint32 postings limit.');
       }
       const termId = getTermId(tk.term);
-      let positions = perTermPositions.get(termId);
-      if (!positions) {
-        positions = [];
-        perTermPositions.set(termId, positions);
+      termIds[tk.pos] = termId;
+      lengths[termId]++;
+      if (lastBlock[termId] !== blockId) {
+        lengths[termId] += 2; // block ID and end-of-block delimiter
+        lastBlock[termId] = blockId;
       }
-      positions.push(tk.pos);
     }
-    // Merge into global structure
-    for (const [tid, positions] of perTermPositions) {
-      let blockMap = termBlockPositions.get(tid);
-      if (!blockMap) {
-        blockMap = new Map();
-        termBlockPositions.set(tid, blockMap);
-      }
-      blockMap.set(blockId, positions);
-    }
+    indexed.push({ blockId, termIds });
   }
 
-  // Pre-compute exact postings length so we can fill Uint32Array directly
-  // without intermediate array growth or call-stack overflow from spreading
-  // large position lists into push().
+  // Give each term a contiguous slice in first-seen order.
+  const cursor = [0];
   let totalLength = 0;
-  for (const blockMap of termBlockPositions.values()) {
-    totalLength += 2; // termId + end-of-term delimiter
-    for (const positions of blockMap.values()) {
-      totalLength += positions.length + 2; // (blockId+1) + positions + end-of-block delimiter
-    }
+  for (let tid = 1; tid < lengths.length; tid++) {
+    cursor.push(totalLength);
+    totalLength += lengths[tid];
   }
   const postings = new Uint32Array(totalLength);
-  let offset = 0;
-  for (const [tid, blockMap] of termBlockPositions) {
-    postings[offset++] = tid;
-    for (const [bid, positions] of blockMap) {
-      postings[offset++] = bid + 1;
-      for (let i = 0; i < positions.length; i++) {
-        postings[offset++] = positions[i] + 1;
+
+  // Emit the term ID before its first block and a delimiter between blocks.
+  // The final two words in each slice (end of block and term) stay zero.
+  lastBlock.fill(-1);
+  for (const { blockId, termIds } of indexed) {
+    for (let pos = 0; pos < termIds.length; pos++) {
+      const tid = termIds[pos];
+      if (lastBlock[tid] !== blockId) {
+        postings[cursor[tid]++] = lastBlock[tid] === -1 ? tid : 0;
+        postings[cursor[tid]++] = blockId + 1;
+        lastBlock[tid] = blockId;
       }
-      postings[offset++] = 0;
+      postings[cursor[tid]++] = pos + 1;
     }
-    postings[offset++] = 0; // end of term
   }
   // Convert lexicon to array for serialization
   const lexicon = Array.from(term2id.entries());
