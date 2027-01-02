@@ -1745,12 +1745,45 @@ async function cmdSemanticIndex(core, args) {
   console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
 }
 
+// Reads the sidecar file of a semantic command. A missing file, a directory or
+// text that is not JSON is reported by file name instead of as a raw error.
+function readSidecarFile(file) {
+  let stats;
+  try {
+    stats = statSync(file);
+  } catch (error) {
+    if (error.code === 'ENOENT')
+      throw createError(
+        `Sidecar file not found at ${path.relative(process.cwd(), file)}.`
+      );
+    throw error;
+  }
+  if (stats.isDirectory())
+    throw createError(
+      `Sidecar file ${path.relative(process.cwd(), file)} is a directory, not a file.`
+    );
+  return readFileSync(file, 'utf8');
+}
+
+// parseSidecar reports text that is not JSON with a bare SyntaxError.
+function parseSidecarFile(core, file) {
+  const text = readSidecarFile(file);
+  try {
+    return core.parseSidecar(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw createError(
+      `Sidecar file ${path.relative(process.cwd(), file)} is not JSON: ${error.message}.`
+    );
+  }
+}
+
 async function cmdSemanticInspect(core, args) {
   const flags = parseKeyValueArgs(args);
   if (!flags.sidecar)
     throw createError('Usage: knolo semantic:inspect --sidecar <path>');
   const sidecarPath = path.resolve(process.cwd(), flags.sidecar);
-  const sidecar = core.parseSidecar(readFileSync(sidecarPath, 'utf8'));
+  const sidecar = parseSidecarFile(core, sidecarPath);
   console.log(
     JSON.stringify(
       {
@@ -1787,7 +1820,7 @@ async function cmdSemanticValidate(core, args) {
       'semantic:validate targets V4 packs. Query V5 images with bounded EQL through knolo query.'
     );
   const pack = await mountPackFromBytes(core, packBytes);
-  const sidecar = core.parseSidecar(readFileSync(sidecarPath, 'utf8'));
+  const sidecar = parseSidecarFile(core, sidecarPath);
   core.validateSidecarForPack({ sidecar, pack, modelId });
   if (sidecar.blocks.length !== pack.blocks.length)
     throw createError(
