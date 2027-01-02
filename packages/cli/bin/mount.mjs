@@ -10,6 +10,7 @@ import {
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
@@ -18,6 +19,10 @@ const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
 const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const DIGEST_PATTERN = /^sha256:([a-f0-9]{64})$/;
 const PACK_PATTERN = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
+
+// The waits match writeFileDurablySync in @knolo/core.
+const WINDOWS_RENAME_RETRY_MS = [10, 20, 40, 80, 160, 320];
+const WINDOWS_RENAME_BUSY_CODES = new Set(['EACCES', 'EBUSY', 'EPERM']);
 
 export async function runMountCli(args, options = {}) {
   const action = args[0];
@@ -508,10 +513,31 @@ async function writeConfig(configPath, value) {
       mode: 0o600,
       flag: 'wx',
     });
-    await rename(tempPath, configPath);
+    await renameOver(tempPath, configPath);
   } catch (error) {
     if (error?.code !== 'EEXIST') await unlink(tempPath).catch(() => {});
     throw error;
+  }
+}
+
+// Windows refuses to rename over a config that another process, such as a
+// running MCP server, is still reading. Wait briefly for it to close there.
+async function renameOver(from, to) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      const wait = WINDOWS_RENAME_RETRY_MS[attempt];
+      if (
+        process.platform !== 'win32' ||
+        wait === undefined ||
+        !WINDOWS_RENAME_BUSY_CODES.has(error?.code)
+      ) {
+        throw error;
+      }
+      await delay(wait);
+    }
   }
 }
 
