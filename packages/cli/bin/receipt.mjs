@@ -436,17 +436,7 @@ async function citeBundle(args, options) {
   }
   const bundles = [loaded, ...extra];
   const answerText = await readAnswerText(flags, cwd);
-  const answer = {
-    version: ANSWER_VERSION_V2,
-    bundleSha256: `sha256-${digest(loaded.raw)}`,
-    pack: packPointer(loaded.bundle),
-    bundles: bundles.map((item) => ({
-      bundleSha256: `sha256-${digest(item.raw)}`,
-      pack: packPointer(item.bundle),
-    })),
-    answerSha256: `sha256-${digest(Buffer.from(normalizeAnswerText(answerText), 'utf8'))}`,
-    receipts: bundles.map((item) => receiptPointer(item.bundle)),
-  };
+  const answer = bindVerifiedAnswer(bundles, answerText);
   if (flags.cortexAnswer) {
     answer.answerRoot = await cortexAnswerRootFromFile(
       path.resolve(cwd, flags.cortexAnswer),
@@ -464,6 +454,22 @@ async function citeBundle(args, options) {
   if (flags.out) await writeNewFile(path.resolve(cwd, flags.out), serialized);
   (options.print ?? console.log)(serialized.trimEnd());
   return answer;
+}
+
+// Bind exact bundle bytes after receipt verification.
+export function bindVerifiedAnswer(bundles, answerText) {
+  const loaded = bundles[0];
+  return {
+    version: ANSWER_VERSION_V2,
+    bundleSha256: `sha256-${digest(loaded.raw)}`,
+    pack: packPointer(loaded.bundle),
+    bundles: bundles.map((item) => ({
+      bundleSha256: `sha256-${digest(item.raw)}`,
+      pack: packPointer(item.bundle),
+    })),
+    answerSha256: `sha256-${digest(Buffer.from(normalizeAnswerText(answerText), 'utf8'))}`,
+    receipts: bundles.map((item) => receiptPointer(item.bundle)),
+  };
 }
 
 async function verifyAnswerRecord(flags, options) {

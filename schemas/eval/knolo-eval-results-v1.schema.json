@@ -30,6 +30,18 @@
           "abstained": { "type": "boolean" },
           "ungraded": { "type": "boolean" },
           "citations": { "type": "array", "items": { "type": "string" } },
+          "evidence": {
+            "type": "object",
+            "required": ["bundle", "binding"],
+            "properties": {
+              "bundle": {
+                "$ref": "../receipts/knolo-receipt-bundle-v1.schema.json"
+              },
+              "binding": {
+                "$ref": "../receipts/knolo-verified-answer-v2.schema.json"
+              }
+            }
+          },
           "receiptIds": { "type": "array", "items": { "type": "string" } }
         }
       }
