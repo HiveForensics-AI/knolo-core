@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   KAR_CLI_MAX_IMAGE_BYTES,
@@ -291,6 +291,7 @@ function writeNew(file, text) {
   if (pathExistsOrSymlink(resolved)) {
     throw new Error(`Refusing to overwrite ${file}. Choose a new --out path.`);
   }
+  mkdirSync(path.dirname(resolved), { recursive: true });
   try {
     writeFileSync(resolved, text, { flag: 'wx' });
   } catch (error) {

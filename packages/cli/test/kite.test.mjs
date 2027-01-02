@@ -59,7 +59,7 @@ test('knolo kite evaluates and verifies the policy example', () => {
       ],
     });
     const imagePath = path.join(dir, 'policy.knolo');
-    const outPath = path.join(dir, 'result.json');
+    const outPath = path.join(dir, 'results/new/result.json');
     writeFileSync(imagePath, Buffer.from(image.bytes));
     const evaluated = run([
       'kite',

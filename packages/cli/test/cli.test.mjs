@@ -2722,6 +2722,20 @@ test('v5 compress rejects --index and points to --attach-index', async () => {
   assert.equal(indexed.image.segmentCount, plain.image.segmentCount + 1);
 });
 
+test('a JSON build creates the output folder', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-json-out-'));
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ id: 'hello', text: 'Hello from a JSON source.' }])
+  );
+  runCli(['docs.json', 'dist/new/docs.knolo'], cwd);
+  const output = runCli(
+    ['query', 'hello', '--pack', './dist/new/docs.knolo'],
+    cwd
+  );
+  assert.match(output, /Top 1 hit\(s\)/);
+});
+
 test('v5 query uses the verified EQL contract through both CLI entry points', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-query-'));
   const core = await import(
@@ -2779,6 +2793,21 @@ test('v5 query uses the verified EQL contract through both CLI entry points', as
   assert.equal(imageFlagCommand.resultRoot, topLevel.resultRoot);
 
   assert.ok(existsSync(receiptPath));
+  runCli(
+    [
+      'query',
+      expression,
+      '--pack',
+      './knowledge.knolo',
+      '--receipt',
+      './receipts/new/query-result.json',
+    ],
+    cwd
+  );
+  assert.equal(
+    readFileSync(path.join(cwd, 'receipts/new/query-result.json'), 'utf8'),
+    readFileSync(receiptPath, 'utf8')
+  );
   const explained = JSON.parse(
     runCli(
       ['explain', './query-result.json', '--pack', './knowledge.knolo'],
@@ -2945,6 +2974,8 @@ test('query receipts can be explained and verified', () => {
   runCli(['build'], cwd);
   runCli(['query', 'hello', '--receipt', './receipt.json', '--json'], cwd);
   assert.ok(existsSync(path.join(cwd, 'receipt.json')));
+  runCli(['query', 'hello', '--receipt', './receipts/new/receipt.json'], cwd);
+  assert.ok(existsSync(path.join(cwd, 'receipts/new/receipt.json')));
   const explained = runCli(
     ['explain', './receipt.json', '--pack', './dist/knowledge.knolo'],
     cwd

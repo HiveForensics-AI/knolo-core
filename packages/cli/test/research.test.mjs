@@ -70,6 +70,33 @@ test('research help states the evidence limit', () => {
   assert.match(packageHelp.stdout, /--graph/);
 });
 
+test('package creates the --out folder only when the pack is written', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-research-out-'));
+  try {
+    writeFileSync(path.join(dir, 'notes.md'), 'Valve inspection passed.\n');
+    const args = [
+      'research',
+      'package',
+      '--question',
+      'What did the inspection find?',
+      '--agent',
+      'reviewer',
+      '--out',
+      'dist/research.knolo',
+      '--source',
+    ];
+    const missing = run([...args, 'absent.md'], dir);
+    assert.equal(missing.status, 1);
+    assert.equal(existsSync(path.join(dir, 'dist')), false);
+    const packed = run([...args, 'notes.md'], dir);
+    assert.equal(packed.status, 0, packed.stderr || packed.stdout);
+    const verified = run(['research', 'verify', 'dist/research.knolo'], dir);
+    assert.equal(verified.status, 0, verified.stderr || verified.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('package is byte-identical, refuses overwrite, and the question is searchable', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-research-'));
   try {

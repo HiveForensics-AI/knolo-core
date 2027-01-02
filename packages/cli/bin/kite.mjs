@@ -5,7 +5,7 @@
  * It does not call a model and it does not download an image.
  * A certificate is an integrity check. It does not mean a claim is true.
  */
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -146,6 +146,7 @@ function readJson(file) {
 function writeNew(file, body) {
   const resolved = path.resolve(process.cwd(), file);
   if (existsSync(resolved)) throw new Error(`Refusing to overwrite ${file}`);
+  mkdirSync(path.dirname(resolved), { recursive: true });
   try {
     writeFileSync(resolved, body, { flag: 'wx' });
   } catch (error) {

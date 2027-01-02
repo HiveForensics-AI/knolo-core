@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { readBoundedJson } from './kar-limits.mjs';
 
@@ -415,5 +415,7 @@ function readJson(file) {
 }
 
 function writeJson(file, value) {
-  writeFileSync(path.resolve(process.cwd(), file), `${JSON.stringify(value, null, 2)}\n`);
+  const resolved = path.resolve(process.cwd(), file);
+  mkdirSync(path.dirname(resolved), { recursive: true });
+  writeFileSync(resolved, `${JSON.stringify(value, null, 2)}\n`);
 }
