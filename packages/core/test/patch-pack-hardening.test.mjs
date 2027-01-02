@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { buildPack, mountPack } from '../dist/index.js';
 import {
   appendPatch,
+  applyPatchPack,
+  createPatchPack,
   deserializePatchPack,
   mergePatchPacks,
   serializePatchPack,
@@ -156,4 +160,104 @@ test('comparePatchOps orders deterministically bytewise without pipe-delimiter c
   assert.equal(merged1.ops[1].doc.heading, '');
   assert.equal(merged1.ops[2].doc.heading, 'b|c');
   assert.equal(merged1.ops[3].doc.text, 'a|b');
+});
+
+class Fields {
+  constructor(fields) {
+    Object.assign(this, fields);
+  }
+}
+class Article extends Fields {}
+
+test('patch packs accept class instances and records of another realm', async () => {
+  const doc = { id: 'pump', text: 'Check the pump valve.', heading: 'Pump' };
+  const op = { op: 'upsert', id: 'pump', ts: 1, actor: 'alice', doc };
+  const base = await mountPack({
+    src: await buildPack([{ id: 'base', text: 'Base text.' }]),
+  });
+  const plain = createPatchPack(base, [op]);
+  const foreign = (value) => vm.runInNewContext(`(${JSON.stringify(value)})`);
+
+  const sources = {
+    'a class document': { ...op, doc: new Fields(doc) },
+    'a document of a derived class': { ...op, doc: new Article(doc) },
+    'a document without a prototype': {
+      ...op,
+      doc: Object.assign(Object.create(null), doc),
+    },
+    'a class operation': new Fields(op),
+    'an operation of another realm': foreign(op),
+  };
+  for (const [name, source] of Object.entries(sources)) {
+    const patch = createPatchPack(base, [source]);
+    assert.deepEqual(patch, plain, name);
+    assert.deepEqual(appendPatch(createPatchPack(base), source), plain, name);
+    const live = await applyPatchPack(base, { ...plain, ops: [source] });
+    assert.deepEqual(
+      live.query('valve').map((hit) => hit.source),
+      ['pump'],
+      name
+    );
+  }
+  for (const patch of [new Fields(plain), foreign(plain)]) {
+    assert.deepEqual(mergePatchPacks(patch, createPatchPack(base)), plain);
+    assert.deepEqual(serializePatchPack(patch), serializePatchPack(plain));
+  }
+});
+
+test('patch packs still reject inherited fields, built-ins, and revoked proxies', () => {
+  const empty = { version: 1, baseFingerprint: BASE_FP, ops: [] };
+  const doc = { id: 'doc-1', text: 'safe text' };
+  const op = { op: 'upsert', id: 'doc-1', ts: 1, actor: 'alice', doc };
+
+  class Inherited {
+    id = 'doc-1';
+    get text() {
+      return 'inherited text';
+    }
+  }
+  assert.throws(
+    () => appendPatch(empty, { ...op, doc: new Inherited() }),
+    /doc\.text must be non-empty/
+  );
+
+  const { proxy, revoke } = Proxy.revocable(new Fields(doc), {});
+  revoke();
+  // A built-in stays a built-in without its prototype, or behind that of a class.
+  const builtins = [null, Fields.prototype].flatMap((prototype) =>
+    [
+      new Map(),
+      new Set(),
+      new WeakMap(),
+      new WeakSet(),
+      new WeakRef({}),
+      new FinalizationRegistry(() => {}),
+      Promise.resolve(),
+      new ArrayBuffer(1),
+      new SharedArrayBuffer(1),
+      new DataView(new ArrayBuffer(1)),
+      new Uint8Array(1),
+      new Date(0),
+      /x/,
+      new Error('x'),
+      Object('x'),
+      Object(1),
+      Object(true),
+      Object(1n),
+      Object(Symbol('x')),
+    ].map((value) => Object.setPrototypeOf(value, prototype))
+  );
+  for (const value of [proxy, ...builtins]) {
+    if (value !== proxy) Object.assign(value, doc);
+    assert.throws(
+      () => appendPatch(empty, { ...op, doc: value }),
+      /expected upsert or remove/
+    );
+    if (value !== proxy) Object.assign(value, op, empty);
+    assert.throws(() => appendPatch(empty, value), /^Error: Invalid patch op/);
+    assert.throws(
+      () => serializePatchPack(value),
+      /^Error: Invalid patch pack/
+    );
+  }
 });
