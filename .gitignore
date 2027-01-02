@@ -23,6 +23,8 @@ scripts/*
 !scripts/smoke-v6-rc.sh
 !scripts/check-kar-bundle-graph.mjs
 !scripts/bench-kar-v6-surface.mjs
+!scripts/verify-example-packs.mjs
+!scripts/verify-example-packs.test.mjs
 !scripts/flight/
 !scripts/flight/**
 npm-debug.log*
