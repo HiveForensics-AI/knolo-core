@@ -4,7 +4,6 @@
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { compileDocuments } from './compile.mjs';
 import { activate } from './activate.mjs';
 import { semanticArtifactRoot } from './canonicalize.mjs';
@@ -17,6 +16,7 @@ function assert(condition, message) {
 }
 
 export async function selfTestSemantics(tokenize) {
+  assert(typeof tokenize === 'function', 'selfTestSemantics requires a tokenize function');
   for (const file of COMPILER_FILES) {
     const source = readFileSync(path.join(import.meta.dirname, file), 'utf8');
     const hits = BANS.filter((term) => source.includes(term));
