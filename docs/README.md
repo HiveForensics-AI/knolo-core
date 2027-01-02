@@ -126,6 +126,8 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
   a Python agent that calls published `@knolo/mcp@0.2.7` over stdio.
   A search returns a query receipt and an object id. Verification checks
   the image. `SATISFIED` means evidence requirements were met.
+- [Microsoft Teams](../examples/teams/README.md) — send native Teams
+  citations with a replayable Knolo receipt for each passage.
 - [OpenAI Agents SDK](integrations/openai-agents.md) — TypeScript and Python
   smokes that call published `@knolo/mcp@0.2.7` over stdio, and native
   `@knolo/openai-agents` tools. Knolo does not call a model. A search returns
