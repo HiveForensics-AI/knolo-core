@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 from pathlib import Path
@@ -26,6 +27,9 @@ KITE_CASES = ROOT / "packages/core-rust/tests/fixtures/kite-v1/cases.json"
 KITE_EXPECTED = ROOT / "conformance/kite/v1/expected.json"
 KITE_PUBLIC_WORLDS = (
     Path(__file__).resolve().parent / "fixtures" / "kite-public-worlds.json"
+)
+KAR_BYTE_ORDER_MARK = (
+    Path(__file__).resolve().parent / "fixtures" / "kar-byte-order-mark.json"
 )
 
 
@@ -130,6 +134,21 @@ def test_public_kar_v1_vectors_match() -> None:
         assert canonicalize(parse_json(json.dumps(left))) == canonicalize(
             parse_json(json.dumps(right))
         ), f"vector {index} {left['id']}"
+
+
+def test_kar_projection_drops_a_leading_byte_order_mark() -> None:
+    """The image and the expected roots come from @knolo/core. The object starts with U+FEFF."""
+    case = json.loads(KAR_BYTE_ORDER_MARK.read_text(encoding="utf-8"))
+    image = base64.b64decode(case["imageBase64"])
+    assert "\ufeffCustomer may cancel.".encode("utf-8") in image
+    sidecar, plan = json.dumps(case["sidecar"]), json.dumps(case["plan"])
+    evaluation = evaluate_kar_v5(image, sidecar, case["proposition"], plan)
+    expected = case["expected"]
+    assert evaluation.status == expected["status"]
+    assert evaluation.knowledge_root == expected["knowledgeRoot"]
+    assert evaluation.kar_root == expected["karRoot"]
+    selected = json.loads(evaluation.json)["selectedEvidence"]
+    assert [item["text"] for item in selected] == [expected["text"]]
 
 
 def test_kite_v1_vectors_replay() -> None:
