@@ -67,6 +67,8 @@ test('each widened secret pattern is a finding and the matched text is not copie
     ['aws-access-key', 'AKIAIOSFODNN7EXAMPLE'],
     ['aws-access-key', `ASIA${'IOSFODNN7EXAMPLE'}`],
     ['google-api-key', `AIza${'A'.repeat(35)}`],
+    ['google-api-key', `AIza${'A'.repeat(34)}-`],
+    ['google-api-key', `const key = "AIza${'A'.repeat(34)}-";`],
     ['slack-token', 'xoxb-1234567890-abcdef'],
     ['stripe-live-key', `sk_live_${'a'.repeat(16)}`],
     ['npm-token', `npm_${'a'.repeat(36)}`],
