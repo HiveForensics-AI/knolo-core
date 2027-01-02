@@ -35,6 +35,49 @@ def kinds(events: list[dict]) -> list[str]:
 
 
 class ExtractTests(unittest.TestCase):
+    def test_nav_state_names_are_the_px4_modes(self):
+        # NAVIGATION_STATE_* in PX4 msg/VehicleStatus.msg, equal in v1.13, v1.14, v1.15 and main.
+        px4 = {
+            0: "manual",
+            1: "altctl",
+            2: "posctl",
+            3: "auto-mission",
+            4: "auto-loiter",
+            5: "auto-rtl",
+            10: "acro",
+            12: "descend",
+            13: "termination",
+            14: "offboard",
+            15: "stab",
+            17: "auto-takeoff",
+            18: "auto-land",
+            19: "auto-follow-target",
+            20: "auto-precland",
+            21: "orbit",
+            22: "auto-vtol-takeoff",
+        }
+        status = Dataset("vehicle_status", {"nav_state": [(10 + state, state) for state in px4]})
+        events = extract_ulog.collect(Log([status]))
+        self.assertEqual(
+            {event["timestampUs"] - 10: event["fields"]["mode"] for event in events}, px4
+        )
+
+    def test_offboard_is_not_recorded_as_descend(self):
+        status = Dataset("vehicle_status", {"nav_state": [(10, 14), (20, 12)]})
+        self.assertEqual(
+            [event["text"] for event in extract_ulog.collect(Log([status]))],
+            ["NAV_STATE offboard at 10 us.", "NAV_STATE descend at 20 us."],
+        )
+
+    def test_a_nav_state_whose_meaning_changed_keeps_its_number(self):
+        # 8 was "land on engine failure" in v1.13 and is "altitude cruise" now.
+        # 23 to 30 are modes that a companion computer registers.
+        status = Dataset("vehicle_status", {"nav_state": [(10, 6), (20, 8), (30, 23)]})
+        self.assertEqual(
+            [event["fields"]["mode"] for event in extract_ulog.collect(Log([status]))],
+            ["mode-6", "mode-8", "mode-23"],
+        )
+
     def test_failsafe_boolean_ignores_defer_state(self):
         status = Dataset(
             "vehicle_status",
