@@ -3,5 +3,9 @@
 import { reportKnoloMcpFailure, startKnoloMcpCli } from '../dist/cli.js';
 
 startKnoloMcpCli().catch((error) => {
-  reportKnoloMcpFailure(error);
+  try {
+    reportKnoloMcpFailure(error);
+  } finally {
+    if (!process.exitCode) process.exitCode = 1;
+  }
 });
