@@ -1,0 +1,13 @@
+{
+  "targetName": "knolo-knowledge",
+  "transport": "stdio",
+  "mcpServer": {
+    "command": "npx",
+    "args": ["-y", "@knolo/mcp@0.2.7", "--config", "/absolute/knolo-mcp.json"]
+  },
+  "allowedTools": ["knolo_get", "knolo_search", "knolo_status", "knolo_verify"],
+  "aws": {
+    "authOwner": "host-agentcore-runtime",
+    "modelOwner": "host-bedrock-converse"
+  }
+}
