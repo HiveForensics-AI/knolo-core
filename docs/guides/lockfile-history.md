@@ -14,11 +14,12 @@ knolo lock history
 knolo lock history acme/refund-policy
 ```
 
-`knolo receipt verify` and `knolo receipt cite` resolve
-`publisher/slug@version` from the current pin, then from `history`, then
-from the local cache. A receipt made against an earlier pin can still be
-checked when those bytes remain cached. If the old bytes are gone, the
-command fails and does not contact a registry.
+`knolo receipt verify` and `knolo receipt cite` match both the requested
+version and the receipt's image digest against the current pin and then
+the history. If you replace `acme/refund-policy@1.0.0` with different bytes
+under the same version, old receipts still select the original image.
+The CLI reads only the matching file from the local cache. If that file
+is missing, the check fails without contacting a registry.
 
 History records pins. It does not keep old pack bytes forever. Cached
 bytes follow the existing cache rules.

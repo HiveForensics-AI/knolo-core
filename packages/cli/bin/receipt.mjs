@@ -660,7 +660,13 @@ async function cortexAnswerRootFromFile(filePath, answerText) {
 }
 
 async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
-  const resolved = await resolvePack(spec, cwd, homeDir, action);
+  const resolved = await resolvePack(
+    spec,
+    cwd,
+    homeDir,
+    action,
+    bundle?.pack?.byteSha256
+  );
   if (
     bundle?.pack?.reference &&
     resolved.reference &&
@@ -697,7 +703,7 @@ async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
   return bytes;
 }
 
-async function resolvePack(spec, cwd, homeDir, action) {
+async function resolvePack(spec, cwd, homeDir, action, byteSha256) {
   const packMatch = PACK_REF.exec(spec);
   if (!packMatch) {
     return {
@@ -717,28 +723,25 @@ async function resolvePack(spec, cwd, homeDir, action) {
       `Pack ${reference} is not in knolo.lock.json. Receipt ${action} does not contact a registry.`
     );
   }
-  if (String(entry.version) !== version) {
+  // A forced replacement can keep the version but change the image bytes.
+  let pin = entry;
+  if (String(entry.version) !== version || entry.sha256 !== byteSha256) {
     const history = Array.isArray(entry.history) ? entry.history : [];
-    const past = [...history]
-      .reverse()
-      .find((item) => item && String(item.version) === version);
-    if (!past?.sha256 || !HEX_64.test(past.sha256)) {
+    pin = history.findLast(
+      (item) =>
+        item && String(item.version) === version && item.sha256 === byteSha256
+    );
+    if (!pin?.sha256 || !HEX_64.test(pin.sha256)) {
       throw new Error(
-        `Lockfile pins ${name} at ${entry.version}. Receipt ${action} does not contact a registry.`
+        `Receipt digest does not match a lockfile pin for ${reference}. Receipt ${action} does not contact a registry.`
       );
     }
-    return {
-      filePath: cachePath(homeDir, past.sha256),
-      reference,
-      sha256: past.sha256,
-      stateRoot: typeof past.stateRoot === 'string' ? past.stateRoot : null,
-    };
   }
   return {
-    filePath: cachePath(homeDir, entry.sha256),
+    filePath: cachePath(homeDir, pin.sha256),
     reference,
-    sha256: entry.sha256,
-    stateRoot: typeof entry.stateRoot === 'string' ? entry.stateRoot : null,
+    sha256: pin.sha256,
+    stateRoot: typeof pin.stateRoot === 'string' ? pin.stateRoot : null,
   };
 }
 
