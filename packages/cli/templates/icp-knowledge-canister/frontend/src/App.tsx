@@ -1,23 +1,55 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { getClientConfig, getKnoloActor, type HitDto, type Opt, type PackInfo } from './canister';
 import './app.css';
 
-function readOpt<T>(value: Opt<T>): T | undefined {
-  return value[0];
+function safeIsArray(value: unknown): value is readonly unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
-function formatCount(value: Opt<bigint>): string {
+export function readOpt<T>(value: Opt<T> | null | undefined): T | undefined {
+  if (!safeIsArray(value)) {
+    return undefined;
+  }
+  try {
+    return value.length > 0 ? (value[0] as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function formatCount(value: Opt<bigint> | null | undefined): string {
   const count = readOpt(value);
-  return count === undefined ? '--' : count.toString();
+  return count === undefined || count === null ? '--' : String(count);
 }
 
-function formatScore(score: number): string {
-  return score.toFixed(3);
+export function formatScore(score: number): string {
+  return typeof score === 'number' && Number.isFinite(score) ? score.toFixed(3) : '--';
 }
 
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+export function formatError(error: unknown): string {
+  try {
+    if (error instanceof Error) {
+      if (typeof error.message === 'string' && error.message.length > 0) {
+        return error.message;
+      }
+    }
+  } catch {
+    return 'Unknown error';
+  }
+  if (typeof error === 'string') {
+    return error.length > 0 ? error : 'Unknown error';
+  }
+  try {
+    const rendered = String(error);
+    return rendered.length > 0 ? rendered : 'Unknown error';
+  } catch {
+    return 'Unknown error';
+  }
 }
 
 const clientConfig = getClientConfig();
@@ -31,6 +63,15 @@ export default function App() {
   const [hasSearched, setHasSearched] = useState(false);
   const [lastQuery, setLastQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const searchSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -65,16 +106,27 @@ export default function App() {
     };
   }, []);
 
+  const packLoaded = packInfo?.loaded ?? false;
+
   async function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const trimmedQuery = query.trim();
-
-    if (!trimmedQuery) {
-      setResults([]);
-      setHasSearched(false);
+    if (isPackLoading || !packLoaded) {
       return;
     }
 
+    const trimmedQuery = query.trim();
+
+    if (!trimmedQuery) {
+      searchSeqRef.current += 1;
+      setResults([]);
+      setHasSearched(false);
+      setIsSearching(false);
+      setError(null);
+      return;
+    }
+
+    const requestSeq = searchSeqRef.current + 1;
+    searchSeqRef.current = requestSeq;
     setIsSearching(true);
     setHasSearched(true);
     setLastQuery(trimmedQuery);
@@ -83,16 +135,25 @@ export default function App() {
     try {
       const actor = await getKnoloActor();
       const nextResults = await actor.search(trimmedQuery, 5);
+      if (!mountedRef.current || searchSeqRef.current !== requestSeq) {
+        return;
+      }
+      if (!safeIsArray(nextResults)) {
+        throw new Error('Canister search returned a malformed result list.');
+      }
       setResults(nextResults);
     } catch (nextError) {
+      if (!mountedRef.current || searchSeqRef.current !== requestSeq) {
+        return;
+      }
       setResults([]);
       setError(formatError(nextError));
     } finally {
-      setIsSearching(false);
+      if (mountedRef.current && searchSeqRef.current === requestSeq) {
+        setIsSearching(false);
+      }
     }
   }
-
-  const packLoaded = packInfo?.loaded ?? false;
   const searchDisabled = isPackLoading || isSearching || !packLoaded || !query.trim();
 
   return (
@@ -203,8 +264,8 @@ export default function App() {
 
         {results.length > 0 ? (
           <ol className="results-list">
-            {results.map((result) => (
-              <li className="result-card" key={`${result.block_id.toString()}-${result.score}`}>
+            {results.map((result, index) => (
+              <li className="result-card" key={`${String(result.block_id)}-${index}`}>
                 <div className="result-meta">
                   <span>Source: {readOpt(result.source) ?? 'Unknown'}</span>
                   <span>Namespace: {readOpt(result.namespace) ?? '--'}</span>

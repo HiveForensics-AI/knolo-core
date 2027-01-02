@@ -3,7 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { createHash, webcrypto } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { authorityKeyringRootV1, createKnowledgeImageV5 } from '../../core/dist/index.js';
 
@@ -426,4 +428,271 @@ test('compose and attest reject unknown, cross-subcommand, duplicate, and stray 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+function loadTranspiledIcpApp(actorImpl) {
+  const appTsxPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../templates/icp-knowledge-canister/frontend/src/App.tsx'
+  );
+  const ts = createRequire(import.meta.url)('typescript');
+  const source = readFileSync(appTsxPath, 'utf8');
+  const transpiled = ts.transpileModule(source, {
+    fileName: 'App.tsx',
+    reportDiagnostics: true,
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.ReactJSX,
+      strict: true,
+      esModuleInterop: true,
+    },
+  });
+  assert.deepEqual(transpiled.diagnostics ?? [], []);
+
+  const states = [];
+  const refs = [];
+  const cleanups = [];
+  let stateIndex = 0;
+  let refIndex = 0;
+  let effectRunCount = 0;
+  let pendingEffects = [];
+  let tree = null;
+
+  const reactMock = {
+    useState(initial) {
+      const idx = stateIndex++;
+      if (!(idx in states)) {
+        states[idx] = typeof initial === 'function' ? initial() : initial;
+      }
+      const setState = (next) => {
+        states[idx] = typeof next === 'function' ? next(states[idx]) : next;
+      };
+      return [states[idx], setState];
+    },
+    useRef(initial) {
+      const idx = refIndex++;
+      if (!(idx in refs)) {
+        refs[idx] = { current: initial };
+      }
+      return refs[idx];
+    },
+    useEffect(fn) {
+      if (effectRunCount === 0) {
+        pendingEffects.push(fn);
+      }
+    },
+  };
+
+  const jsxMock = {
+    jsx(type, props, key) {
+      return { type, props: props ?? {}, key };
+    },
+    jsxs(type, props, key) {
+      return { type, props: props ?? {}, key };
+    },
+  };
+
+  const canisterMock = {
+    getClientConfig: () => ({
+      canisterId: 'rrkah-fqaaa-aaaaa-aaaaq-cai',
+      host: 'http://127.0.0.1:4943',
+      network: 'local',
+    }),
+    getKnoloActor: async () => actorImpl,
+  };
+
+  const moduleObj = { exports: {} };
+  const fakeRequire = (specifier) => {
+    if (specifier === 'react') return reactMock;
+    if (specifier === 'react/jsx-runtime') return jsxMock;
+    if (specifier === './canister') return canisterMock;
+    if (specifier === './app.css') return {};
+    throw new Error(`Unexpected import: ${specifier}`);
+  };
+
+  const fn = new Function('require', 'exports', 'module', transpiled.outputText);
+  fn(fakeRequire, moduleObj.exports, moduleObj);
+
+  function render() {
+    stateIndex = 0;
+    refIndex = 0;
+    tree = moduleObj.exports.default();
+    if (effectRunCount === 0) {
+      effectRunCount = 1;
+      for (const effect of pendingEffects) {
+        const cleanup = effect();
+        if (typeof cleanup === 'function') cleanups.push(cleanup);
+      }
+      pendingEffects = [];
+    }
+    return tree;
+  }
+
+  function unmount() {
+    for (const cleanup of cleanups) cleanup();
+  }
+
+  function findElement(node, predicate) {
+    if (!node || typeof node !== 'object') return null;
+    if (predicate(node)) return node;
+    const children = node.props?.children;
+    if (Array.isArray(children)) {
+      for (const child of children) {
+        const found = findElement(child, predicate);
+        if (found) return found;
+      }
+    } else if (children) {
+      return findElement(children, predicate);
+    }
+    return null;
+  }
+
+  return { exports: moduleObj.exports, states, render, unmount, findElement };
+}
+
+function createDeferredIcp() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test('icp frontend App formatting helpers handle malformed Opt values, revoked proxies, non-finite scores, and unprintable errors', () => {
+  const { exports } = loadTranspiledIcpApp({
+    pack_info: async () => ({
+      loaded: false,
+      label: [],
+      version: [],
+      docs: [],
+      blocks: [],
+      terms: [],
+    }),
+    search: async () => [],
+  });
+
+  const revoked = Proxy.revocable([], {});
+  revoked.revoke();
+
+  assert.equal(exports.readOpt(['ok']), 'ok');
+  assert.equal(exports.readOpt([]), undefined);
+  assert.equal(exports.readOpt(null), undefined);
+  assert.equal(exports.readOpt(undefined), undefined);
+  assert.equal(exports.readOpt('not-an-array'), undefined);
+  assert.equal(exports.readOpt(revoked.proxy), undefined);
+
+  assert.equal(exports.formatCount([42n]), '42');
+  assert.equal(exports.formatCount([]), '--');
+  assert.equal(exports.formatCount(null), '--');
+  assert.equal(exports.formatCount(revoked.proxy), '--');
+
+  assert.equal(exports.formatScore(0.8756), '0.876');
+  assert.equal(exports.formatScore(Number.NaN), '--');
+  assert.equal(exports.formatScore(Number.POSITIVE_INFINITY), '--');
+  assert.equal(exports.formatScore(Number.NEGATIVE_INFINITY), '--');
+  assert.equal(exports.formatScore(undefined), '--');
+
+  assert.equal(exports.formatError(new Error('boom')), 'boom');
+  assert.equal(exports.formatError(Object.create(null)), 'Unknown error');
+  assert.equal(exports.formatError(revoked.proxy), 'Unknown error');
+  assert.equal(exports.formatError(''), 'Unknown error');
+  const throwingErr = new Error('hidden');
+  Object.defineProperty(throwingErr, 'message', {
+    get() {
+      throw new Error('getter failed');
+    },
+  });
+  assert.equal(exports.formatError(throwingErr), 'Unknown error');
+});
+
+test('icp frontend App handleSearch drops stale out-of-order responses, blocks unloaded submits, and guards unmount', async () => {
+  const searchCalls = [];
+  const actor = {
+    pack_info: async () => ({
+      loaded: true,
+      label: ['demo'],
+      version: [1],
+      docs: [2n],
+      blocks: [4n],
+      terms: [10n],
+    }),
+    search: (q) => {
+      const d = createDeferredIcp();
+      searchCalls.push({ q, d });
+      return d.promise;
+    },
+  };
+
+  const harness = loadTranspiledIcpApp(actor);
+  let tree = harness.render();
+
+  let form = harness.findElement(tree, (n) => n.type === 'form');
+  await form.props.onSubmit({ preventDefault() {} });
+  assert.equal(searchCalls.length, 0);
+
+  await new Promise((r) => setImmediate(r));
+  tree = harness.render();
+
+  const setQuery = (value) => {
+    const input = harness.findElement(tree, (n) => n.type === 'input');
+    input.props.onChange({ target: { value } });
+    tree = harness.render();
+  };
+
+  setQuery('first');
+  form = harness.findElement(tree, (n) => n.type === 'form');
+  const firstSearch = form.props.onSubmit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+
+  setQuery('second');
+  form = harness.findElement(tree, (n) => n.type === 'form');
+  const secondSearch = form.props.onSubmit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(searchCalls.length, 2);
+
+  const hitSecond = {
+    block_id: 2n,
+    score: 0.9,
+    text: 'fresh result',
+    source: ['s2'],
+    namespace: ['ns'],
+  };
+  const hitFirst = {
+    block_id: 1n,
+    score: 0.5,
+    text: 'stale result',
+    source: ['s1'],
+    namespace: ['ns'],
+  };
+
+  searchCalls[1].d.resolve([hitSecond]);
+  await secondSearch;
+  searchCalls[0].d.resolve([hitFirst]);
+  await firstSearch;
+
+  assert.deepEqual(harness.states[2], [hitSecond]);
+  assert.equal(harness.states[4], false);
+  assert.equal(harness.states[7], null);
+
+  setQuery('bad-shape');
+  form = harness.findElement(tree, (n) => n.type === 'form');
+  const badSearch = form.props.onSubmit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+  searchCalls[2].d.resolve('not-an-array');
+  await badSearch;
+  assert.deepEqual(harness.states[2], []);
+  assert.match(String(harness.states[7]), /malformed result list/i);
+
+  setQuery('after-unmount');
+  form = harness.findElement(tree, (n) => n.type === 'form');
+  const unmountedSearch = form.props.onSubmit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+  harness.unmount();
+  searchCalls[3].d.resolve([hitFirst]);
+  await unmountedSearch;
+  assert.deepEqual(harness.states[2], []);
 });
