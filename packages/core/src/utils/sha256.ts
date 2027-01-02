@@ -17,6 +17,10 @@ const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
 // subclass, Proxy, or own property cannot make the length used for padding
 // differ from the bytes that are actually hashed.
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const typedArrayToStringTagGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get as ((this: unknown) => string | undefined) | undefined;
 const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'buffer'
@@ -33,11 +37,15 @@ const uint8Set = Uint8Array.prototype.set;
 
 function toUint8Bytes(input: unknown): Uint8Array {
   if (
+    typedArrayToStringTagGetter &&
     typedArrayBufferGetter &&
     typedArrayByteOffsetGetter &&
     typedArrayByteLengthGetter
   ) {
     try {
+      if (typedArrayToStringTagGetter.call(input) !== 'Uint8Array') {
+        throw new TypeError('sha256Hex input must be a Uint8Array.');
+      }
       const buffer = typedArrayBufferGetter.call(input);
       const byteOffset = typedArrayByteOffsetGetter.call(input);
       const byteLength = typedArrayByteLengthGetter.call(input);
