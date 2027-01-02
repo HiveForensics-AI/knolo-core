@@ -42,6 +42,14 @@ The content root has no signer and no clock. An optional Ed25519 envelope covers
 
 `createCompositionAttestation` recomputes `compositionRoot` before it writes `attestationRoot`. A stored root that does not match the body is `COMPOSITION_ROOT_MISMATCH`. When a signature names `keyringRoot`, that value must equal `authorityKeyringRootV1` of the supplied keyring. The matching key must satisfy `notBefore <= now`, `now < notAfter`, and `now < revokedAt`. A key outside that window is `ATTESTATION_KEY_MISMATCH`.
 
+`knolo attest create --sign-key key.json` reads the private key from a JSON file:
+
+```json
+{ "principal": "acme", "keyId": "key-1", "privateKey": "<base64>" }
+```
+
+`privateKey` is the base64 of the PKCS #8 bytes or of the 32-byte Ed25519 seed. `seed` is another name for the same field. `--principal` and `--key-id` replace the two names in the file. `--issued-at` and `--expires-at` are Unix milliseconds. Keep this file private; give verifiers a file with `publicKey`, the base64 of the 32-byte public key.
+
 License, price, currency, and usage belong in `commerce.json`. Verification ignores that file. Those fields never enter `compositionRoot`.
 
 ## CLI

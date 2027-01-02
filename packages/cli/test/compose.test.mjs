@@ -84,6 +84,14 @@ test('compose create, verify, attest, and refuse overwrite', async () => {
     const good = run(['verify-attestation', 'signed.json', '--public-key', 'key.json', '--now', '1700000001000'], dir);
     assert.equal(good.status, 0, good.stderr || good.stdout);
     assert.equal(good.stdout.trim(), 'VERIFIED');
+    // The 32-byte seed is the end of the PKCS #8 bytes. Ed25519 signs the same way every time.
+    const seed = Buffer.from(privateKey, 'base64').subarray(-32).toString('base64');
+    for (const [name, key] of [['seed', { seed }], ['raw', { privateKey: seed }]]) {
+      writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ principal: 'cli', keyId: 'key-1', ...key }));
+      const bySeed = run(['attest', 'create', '--composition', 'composition', '--subject', 'composition', '--statement', 'mount', '--out', `signed-${name}.json`, '--sign-key', `${name}.json`, '--issued-at', '1700000000000', '--expires-at', '1800000000000'], dir);
+      assert.equal(bySeed.status, 0, bySeed.stderr || bySeed.stdout);
+      assert.deepEqual(readFileSync(path.join(dir, `signed-${name}.json`)), readFileSync(signedOut));
+    }
     const expired = run(['verify-attestation', 'signed.json', '--public-key', 'key.json', '--now', '1800000000000'], dir);
     assert.equal(expired.status, 1);
     assert.match(expired.stdout, /ATTESTATION_EXPIRED/);
