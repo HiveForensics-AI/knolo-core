@@ -76,6 +76,10 @@ def query(
     source: FilterInput | object = _MISSING,
 ) -> list[Hit]:
     """Run deterministic lexical retrieval over a mounted pack."""
+    if not isinstance(pack, Pack):
+        raise TypeError("query(...): pack must be a Pack instance")
+    if not isinstance(q, str):
+        raise TypeError("query(...): q must be a str")
     resolved = _merge_query_options(
         options,
         top_k=top_k,
@@ -84,6 +88,8 @@ def query(
         source=source,
     )
     _validate_query_options(resolved)
+    namespace_filters = _normalize_filter_values(resolved.namespace)
+    source_filters = _normalize_filter_values(resolved.source)
 
     if not q.strip():
         return []
@@ -99,9 +105,6 @@ def query(
     candidates, dfs = _scan_postings(pack, term_ids)
     if not candidates:
         return []
-
-    namespace_filters = _normalize_filter_values(resolved.namespace)
-    source_filters = _normalize_filter_values(resolved.source)
     if namespace_filters:
         candidates = {
             block_id: tf_map
@@ -128,8 +131,8 @@ def query(
         block_len = _resolve_block_len(pack, block_id)
         score = 0.0
         for term_id, tf in tf_map.items():
-            df = dfs.get(term_id, 0)
-            idf = math.log(1.0 + (doc_count - df + 0.5) / (df + 0.5))
+            df = min(dfs.get(term_id, 0), doc_count)
+            idf = max(0.0, math.log(1.0 + (doc_count - df + 0.5) / (df + 0.5)))
             k1 = 1.5
             b = 0.75
             numerator = tf * (k1 + 1.0)
@@ -161,6 +164,8 @@ def _merge_query_options(
     namespace: FilterInput | object,
     source: FilterInput | object,
 ) -> QueryOptions:
+    if options is not None and not isinstance(options, QueryOptions):
+        raise TypeError("query(...): options must be a QueryOptions instance or None")
     resolved = replace(options) if options is not None else QueryOptions()
 
     if top_k is not _MISSING:
@@ -183,9 +188,10 @@ def _validate_query_options(options: QueryOptions) -> None:
 
 def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, int]], dict[int, int]]:
     candidates: dict[int, dict[int, int]] = {}
-    dfs: dict[int, int] = {}
+    seen_blocks_by_term: dict[int, set[int]] = {}
     uses_offset_block_ids = pack.meta.version >= 3
     postings = pack.postings
+    block_count = len(pack.blocks)
     cursor = 0
 
     while cursor < len(postings):
@@ -195,7 +201,6 @@ def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, 
             continue
 
         relevant = term_id in term_ids
-        term_df = 0
 
         while True:
             if cursor >= len(postings):
@@ -219,14 +224,12 @@ def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, 
                     break
                 tf += 1
 
-            term_df += 1
-            if relevant and 0 <= block_id < len(pack.blocks):
+            if relevant and 0 <= block_id < block_count:
+                seen_blocks_by_term.setdefault(term_id, set()).add(block_id)
                 tf_map = candidates.setdefault(block_id, {})
                 tf_map[term_id] = tf_map.get(term_id, 0) + tf
 
-        if relevant:
-            dfs[term_id] = term_df
-
+    dfs = {term_id: len(blocks) for term_id, blocks in seen_blocks_by_term.items()}
     return candidates, dfs
 
 
@@ -242,8 +245,13 @@ def _resolve_block_len(pack: Pack, block_id: int) -> int:
 
 def _resolve_avg_block_len(pack: Pack) -> float:
     avg = pack.meta.stats.avg_block_len
-    if isinstance(avg, (int, float)) and math.isfinite(avg) and avg > 0:
-        return float(avg)
+    if not isinstance(avg, bool) and isinstance(avg, (int, float)):
+        try:
+            avg_float = float(avg)
+        except OverflowError:
+            avg_float = math.nan
+        if math.isfinite(avg_float) and avg_float > 0:
+            return avg_float
 
     lengths = [
         _resolve_block_len(pack, index)
@@ -259,6 +267,8 @@ def _normalize_filter_values(value: FilterInput) -> set[str]:
         return set()
     if isinstance(value, str):
         values = [value]
+    elif isinstance(value, (bytes, bytearray, memoryview, range)):
+        raise ValueError("query(...): namespace/source filters must be strings or iterables of strings")
     else:
         try:
             values = list(value)
@@ -460,9 +470,14 @@ def _require_int(
 def _require_float(value: Any, field_name: str, *, minimum: float | None = None) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise InvalidPackError(f"{field_name} must be a number")
-    out = float(value)
+    try:
+        out = float(value)
+    except OverflowError as exc:
+        raise InvalidPackError(f"{field_name} must be finite") from exc
     if not math.isfinite(out):
         raise InvalidPackError(f"{field_name} must be finite")
+    if out == 0.0 and math.copysign(1.0, out) < 0.0:
+        raise InvalidPackError(f"{field_name} must not be -0.0")
     if minimum is not None and out < minimum:
         raise InvalidPackError(f"{field_name} must be >= {minimum}")
     return out
@@ -479,5 +494,10 @@ def _is_positive_int(value: Any) -> bool:
 def _is_non_negative_finite_number(value: Any) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
-    out = float(value)
+    try:
+        out = float(value)
+    except OverflowError:
+        return False
+    if out == 0.0 and math.copysign(1.0, out) < 0.0:
+        return False
     return math.isfinite(out) and out >= 0
