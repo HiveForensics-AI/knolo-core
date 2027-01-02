@@ -1,0 +1,15 @@
+{
+  "agentId": "stagehand",
+  "auditDir": "/absolute/knolo-audit",
+  "mounts": [
+    {
+      "id": "demo",
+      "path": "/absolute/demo.v5",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "stateRoot": "0000000000000000000000000000000000000000000000000000000000000000",
+      "policyPath": "/absolute/policy.json",
+      "agents": ["stagehand"],
+      "principal": "mcp:reader"
+    }
+  ]
+}
