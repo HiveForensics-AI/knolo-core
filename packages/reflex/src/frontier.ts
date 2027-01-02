@@ -53,20 +53,69 @@ export function buildReflexMRSFrontierV1(
   };
 }
 
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function hasOwn(value: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key);
+  } catch {
+    return false;
+  }
+}
+
+function ownValue(value: object, key: PropertyKey): unknown {
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key)
+      ? (value as Record<PropertyKey, unknown>)[key]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function ownKeysSafe(value: object): string[] | null {
+  try {
+    return Object.keys(value);
+  } catch {
+    return null;
+  }
+}
+
+function arrayLengthSafe(value: unknown[]): number | null {
+  try {
+    const length = value.length;
+    if (
+      typeof length !== 'number' ||
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      Object.is(length, -0)
+    ) {
+      return null;
+    }
+    return length;
+  } catch {
+    return null;
+  }
 }
 
 /** Verify the self-contained, content-addressed frontier envelope. */
 export function validateReflexMRSFrontierV1(
   value: unknown
 ): asserts value is ReflexMRSFrontierV1 {
-  if (
-    !isRecord(value) ||
-    !hasOwn(value, 'schema') ||
-    value.schema !== FRONTIER_SCHEMA
-  )
-    throw new Error('Invalid Reflex MRS frontier schema.');
+  if (!isRecord(value))
+    throw new Error(
+      'Invalid Reflex MRS frontier schema. frontier must be an object.'
+    );
+  if (!hasOwn(value, 'schema') || ownValue(value, 'schema') !== FRONTIER_SCHEMA)
+    throw new Error(
+      `Invalid Reflex MRS frontier schema. schema must be "${FRONTIER_SCHEMA}".`
+    );
   const allowed = new Set([
     'schema',
     'candidateAtomIds',
@@ -76,43 +125,59 @@ export function validateReflexMRSFrontierV1(
     'entries',
     'frontierDigest',
   ]);
-  for (const key of Object.keys(value))
+  const frontierKeys = ownKeysSafe(value);
+  if (!frontierKeys)
+    throw new Error(
+      'Invalid Reflex MRS frontier schema. frontier must be an object.'
+    );
+  for (const key of frontierKeys)
     if (!allowed.has(key))
       throw new Error(`Unknown Reflex frontier field: ${key}`);
   const candidateAtomIds = snapshotStringArray(
-    hasOwn(value, 'candidateAtomIds') ? value.candidateAtomIds : undefined,
+    ownValue(value, 'candidateAtomIds'),
     'candidateAtomIds'
   );
   const requiredAtomIds = snapshotStringArray(
-    hasOwn(value, 'requiredAtomIds') ? value.requiredAtomIds : undefined,
+    ownValue(value, 'requiredAtomIds'),
     'requiredAtomIds'
   );
   const candidates = new Set(candidateAtomIds);
-  if (requiredAtomIds.some((id) => !candidates.has(id)))
-    throw new Error('Reflex frontier required atom is not a candidate.');
-  const threshold = hasOwn(value, 'threshold') ? value.threshold : undefined;
+  for (let i = 0; i < requiredAtomIds.length; i += 1) {
+    if (!candidates.has(requiredAtomIds[i]))
+      throw new Error(
+        `Reflex frontier required atom is not a candidate. requiredAtomIds[${i}] (${shownId(requiredAtomIds[i])}) is not in candidateAtomIds.`
+      );
+  }
+  const threshold = ownValue(value, 'threshold');
   if (
     typeof threshold !== 'number' ||
     !Number.isFinite(threshold) ||
     !(threshold > 0 && threshold < 1)
   )
     throw new Error('Reflex frontier threshold must be between 0 and 1.');
-  const problemDigest = hasOwn(value, 'problemDigest')
-    ? value.problemDigest
-    : undefined;
+  const problemDigest = ownValue(value, 'problemDigest');
   if (typeof problemDigest !== 'string' || !DIGEST_PATTERN.test(problemDigest))
-    throw new Error('Invalid Reflex frontier problemDigest.');
-  const frontierDigest = hasOwn(value, 'frontierDigest')
-    ? value.frontierDigest
-    : undefined;
+    throw new Error(
+      'Invalid Reflex frontier problemDigest. problemDigest must be a sha256 digest.'
+    );
+  const frontierDigest = ownValue(value, 'frontierDigest');
   if (
     typeof frontierDigest !== 'string' ||
     !DIGEST_PATTERN.test(frontierDigest)
   )
-    throw new Error('Invalid Reflex frontier frontierDigest.');
-  const rawEntries = hasOwn(value, 'entries') ? value.entries : undefined;
-  if (!Array.isArray(rawEntries))
-    throw new Error('Reflex frontier entries are required.');
+    throw new Error(
+      'Invalid Reflex frontier frontierDigest. frontierDigest must be a sha256 digest.'
+    );
+  const rawEntries = ownValue(value, 'entries');
+  if (!isArraySafe(rawEntries))
+    throw new Error(
+      'Reflex frontier entries are required. entries must be an array.'
+    );
+  const rawEntriesLength = arrayLengthSafe(rawEntries);
+  if (rawEntriesLength === null)
+    throw new Error(
+      'Reflex frontier entries are required. entries must be an array.'
+    );
   const seen = new Set<string>();
   const entryAllowed = new Set([
     'selectedAtomIds',
@@ -120,38 +185,62 @@ export function validateReflexMRSFrontierV1(
     'predictedSuccess',
   ]);
   const entries: ReflexMRSFrontierEntryV1[] = [];
-  for (let index = 0; index < rawEntries.length; index += 1) {
-    const entry = hasOwn(rawEntries, index) ? rawEntries[index] : undefined;
+  for (let index = 0; index < rawEntriesLength; index += 1) {
+    const entry = ownValue(rawEntries, index);
     if (!isRecord(entry) || !hasOwn(entry, 'selectedAtomIds'))
-      throw new Error('Invalid Reflex frontier entry.');
-    for (const key of Object.keys(entry))
+      throw new Error(
+        `Invalid Reflex frontier entry. entries[${index}] must be an object with selectedAtomIds.`
+      );
+    const entryKeys = ownKeysSafe(entry);
+    if (!entryKeys)
+      throw new Error(
+        `Invalid Reflex frontier entry. entries[${index}] must be an object with selectedAtomIds.`
+      );
+    for (const key of entryKeys)
       if (!entryAllowed.has(key))
         throw new Error(`Unknown Reflex frontier entry field: ${key}`);
     const selectedAtomIds = snapshotEntryAtomIds(
-      entry.selectedAtomIds,
-      candidates
+      ownValue(entry, 'selectedAtomIds'),
+      candidates,
+      index
     );
-    const tokenCost = hasOwn(entry, 'tokenCost') ? entry.tokenCost : undefined;
-    const predictedSuccess = hasOwn(entry, 'predictedSuccess')
-      ? entry.predictedSuccess
-      : undefined;
+    const tokenCost = ownValue(entry, 'tokenCost');
+    const predictedSuccess = ownValue(entry, 'predictedSuccess');
     if (
       typeof tokenCost !== 'number' ||
       !Number.isFinite(tokenCost) ||
       tokenCost < 0 ||
-      Object.is(tokenCost, -0) ||
+      Object.is(tokenCost, -0)
+    )
+      throw new Error(
+        `Invalid Reflex frontier entry metrics. entries[${index}].tokenCost must be a non-negative finite number (not -0).`
+      );
+    if (
       typeof predictedSuccess !== 'number' ||
       !Number.isFinite(predictedSuccess) ||
       predictedSuccess < 0 ||
       predictedSuccess > 1 ||
-      Object.is(predictedSuccess, -0) ||
-      predictedSuccess + Number.EPSILON < threshold
+      Object.is(predictedSuccess, -0)
     )
-      throw new Error('Invalid Reflex frontier entry metrics.');
-    if (requiredAtomIds.some((id) => !selectedAtomIds.includes(id)))
-      throw new Error('Reflex frontier entry omits a required atom.');
+      throw new Error(
+        `Invalid Reflex frontier entry metrics. entries[${index}].predictedSuccess must be a number between 0 and 1 (not -0).`
+      );
+    if (predictedSuccess + Number.EPSILON < threshold)
+      throw new Error(
+        `Invalid Reflex frontier entry metrics. entries[${index}].predictedSuccess (${predictedSuccess}) is below threshold (${threshold}).`
+      );
+    const missingRequired = requiredAtomIds.find(
+      (id) => !selectedAtomIds.includes(id)
+    );
+    if (missingRequired !== undefined)
+      throw new Error(
+        `Reflex frontier entry omits a required atom. entries[${index}] is missing required atom ${shownId(missingRequired)}.`
+      );
     const key = idSetKey(selectedAtomIds.slice().sort(compareBytes));
-    if (seen.has(key)) throw new Error('Duplicate Reflex frontier entry.');
+    if (seen.has(key))
+      throw new Error(
+        `Duplicate Reflex frontier entry. entries[${index}] repeats an earlier atom set.`
+      );
     seen.add(key);
     entries.push({ selectedAtomIds, tokenCost, predictedSuccess });
   }
@@ -174,41 +263,56 @@ export function lookupReflexMRSFrontierV1(
   options: ReflexMRSFrontierLookupOptionsV1 = {}
 ): ReflexMRSFrontierEntryV1 | null {
   validateReflexMRSFrontierV1(frontier);
-  if (!Array.isArray(candidateAtomIds))
-    throw new Error('Reflex frontier lookup candidates must be unique.');
+  if (!isArraySafe(candidateAtomIds))
+    throw new Error(
+      'Reflex frontier lookup candidates must be unique. candidateAtomIds must be an array.'
+    );
+  const candidateLength = arrayLengthSafe(candidateAtomIds);
+  if (candidateLength === null)
+    throw new Error(
+      'Reflex frontier lookup candidates must be unique. candidateAtomIds must be an array.'
+    );
   const available = new Set<string>();
-  for (let index = 0; index < candidateAtomIds.length; index += 1) {
-    const id = hasOwn(candidateAtomIds, index)
-      ? candidateAtomIds[index]
-      : undefined;
-    if (typeof id !== 'string' || !id.trim() || available.has(id))
-      throw new Error('Reflex frontier lookup candidates must be unique.');
+  for (let index = 0; index < candidateLength; index += 1) {
+    const id = ownValue(candidateAtomIds, index);
+    if (typeof id !== 'string' || !id.trim())
+      throw new Error(
+        `Reflex frontier lookup candidates must be unique. candidateAtomIds[${index}] must be a non-empty string.`
+      );
+    if (available.has(id))
+      throw new Error(
+        `Reflex frontier lookup candidates must be unique. candidateAtomIds[${index}] (${shownId(id)}) is duplicated.`
+      );
     available.add(id);
   }
   if (!isRecord(options))
     throw new Error('Reflex frontier lookup options must be an object.');
   const allowedOptions = new Set(['maxContextAtoms', 'maxInputTokens']);
-  for (const key of Object.keys(options))
+  const optionKeys = ownKeysSafe(options);
+  if (!optionKeys)
+    throw new Error('Reflex frontier lookup options must be an object.');
+  for (const key of optionKeys)
     if (!allowedOptions.has(key))
       throw new Error(`Unknown Reflex frontier lookup option: ${key}`);
-  const maxContextAtoms = hasOwn(options, 'maxContextAtoms')
-    ? options.maxContextAtoms
-    : undefined;
-  const maxInputTokens = hasOwn(options, 'maxInputTokens')
-    ? options.maxInputTokens
-    : undefined;
+  const rawMaxContextAtoms = ownValue(options, 'maxContextAtoms');
+  const rawMaxInputTokens = ownValue(options, 'maxInputTokens');
   for (const [name, value] of [
-    ['maxContextAtoms', maxContextAtoms],
-    ['maxInputTokens', maxInputTokens],
+    ['maxContextAtoms', rawMaxContextAtoms],
+    ['maxInputTokens', rawMaxInputTokens],
   ] as const) {
     if (
       value !== undefined &&
-      (!Number.isSafeInteger(value) || value < 0 || Object.is(value, -0))
+      (typeof value !== 'number' ||
+        !Number.isSafeInteger(value) ||
+        value < 0 ||
+        Object.is(value, -0))
     )
       throw new Error(
         `Reflex frontier ${name} must be a non-negative safe integer.`
       );
   }
+  const maxContextAtoms = rawMaxContextAtoms as number | undefined;
+  const maxInputTokens = rawMaxInputTokens as number | undefined;
   const compatible = frontier.entries.filter(
     (entry) =>
       entry.selectedAtomIds.every((id) => available.has(id)) &&
@@ -348,16 +452,32 @@ function compareIds(left: string[], right: string[]): number {
   return left.length - right.length;
 }
 
+function shownId(value: string): string {
+  return /^[\w@.:/+-]{1,100}$/.test(value) ? value : '(unprintable)';
+}
+
 function snapshotStringArray(value: unknown, label: string): string[] {
-  if (!Array.isArray(value))
-    throw new Error(`Invalid Reflex frontier ${label}.`);
+  if (!isArraySafe(value))
+    throw new Error(
+      `Invalid Reflex frontier ${label}. ${label} must be an array.`
+    );
+  const length = arrayLengthSafe(value);
+  if (length === null)
+    throw new Error(
+      `Invalid Reflex frontier ${label}. ${label} must be an array.`
+    );
   const result: string[] = [];
   const seen = new Set<string>();
-  for (let index = 0; index < value.length; index += 1) {
-    const item = hasOwn(value, index) ? value[index] : undefined;
+  for (let index = 0; index < length; index += 1) {
+    const item = ownValue(value, index);
     if (typeof item !== 'string' || !item)
-      throw new Error(`Invalid Reflex frontier ${label}.`);
-    if (seen.has(item)) throw new Error(`Duplicate Reflex frontier ${label}.`);
+      throw new Error(
+        `Invalid Reflex frontier ${label}. ${label}[${index}] must be a non-empty string.`
+      );
+    if (seen.has(item))
+      throw new Error(
+        `Duplicate Reflex frontier ${label}. ${label}[${index}] (${shownId(item)}) is duplicated.`
+      );
     seen.add(item);
     result.push(item);
   }
@@ -366,15 +486,34 @@ function snapshotStringArray(value: unknown, label: string): string[] {
 
 function snapshotEntryAtomIds(
   value: unknown,
-  candidates: Set<string>
+  candidates: Set<string>,
+  entryIndex: number
 ): string[] {
-  if (!Array.isArray(value)) throw new Error('Invalid Reflex frontier entry.');
+  if (!isArraySafe(value))
+    throw new Error(
+      `Invalid Reflex frontier entry. entries[${entryIndex}].selectedAtomIds must be an array.`
+    );
+  const length = arrayLengthSafe(value);
+  if (length === null)
+    throw new Error(
+      `Invalid Reflex frontier entry. entries[${entryIndex}].selectedAtomIds must be an array.`
+    );
   const result: string[] = [];
   const seen = new Set<string>();
-  for (let index = 0; index < value.length; index += 1) {
-    const id = hasOwn(value, index) ? value[index] : undefined;
-    if (typeof id !== 'string' || !candidates.has(id) || seen.has(id))
-      throw new Error('Invalid Reflex frontier entry atom IDs.');
+  for (let index = 0; index < length; index += 1) {
+    const id = ownValue(value, index);
+    if (typeof id !== 'string')
+      throw new Error(
+        `Invalid Reflex frontier entry atom IDs. entries[${entryIndex}].selectedAtomIds[${index}] must be a string.`
+      );
+    if (!candidates.has(id))
+      throw new Error(
+        `Invalid Reflex frontier entry atom IDs. entries[${entryIndex}].selectedAtomIds[${index}] (${shownId(id)}) is not in candidateAtomIds.`
+      );
+    if (seen.has(id))
+      throw new Error(
+        `Invalid Reflex frontier entry atom IDs. entries[${entryIndex}].selectedAtomIds[${index}] (${shownId(id)}) is duplicated.`
+      );
     seen.add(id);
     result.push(id);
   }
@@ -388,7 +527,11 @@ function numberToken(value: number): string {
 }
 
 function isRecord(value: unknown): value is Record<string, any> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  try {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 function compareBytes(left: string, right: string): number {
