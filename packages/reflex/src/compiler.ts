@@ -462,8 +462,16 @@ function validateAtomReferences(
     const conflictSet = new Set<Digest>();
     for (const conflict of atom.conflicts) {
       const targetId = resolveRelation(conflict, atom);
+      if (targetId === id) {
+        throw new Error(`Reflex atom cannot conflict with itself: ${atom.key}`);
+      }
       if (conflictSet.has(targetId)) {
         throw new Error(`Duplicate Reflex atom conflict: ${atom.key}`);
+      }
+      if (requiredSet.has(targetId)) {
+        throw new Error(
+          `Reflex atom requires and conflicts with the same atom: ${atom.key}`
+        );
       }
       conflictSet.add(targetId);
     }
