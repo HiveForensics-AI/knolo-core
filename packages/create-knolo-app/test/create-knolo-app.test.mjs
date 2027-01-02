@@ -303,3 +303,148 @@ test('scaffolded chat route keeps surrogate pairs intact when truncating snippet
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test('create-knolo-app rejects Windows reserved device names and creates destination atomically without recursive mkdir', () => {
+  const binPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../bin/index.mjs'
+  );
+  const cwd = mkdtempSync(path.join(tmpdir(), 'create-knolo-reserved-'));
+  try {
+    const reservedNames = [
+      'CON',
+      'con',
+      'PRN',
+      'AUX',
+      'NUL',
+      'COM1',
+      'com9',
+      'LPT1',
+      'lpt9',
+    ];
+    for (const name of reservedNames) {
+      let failed = false;
+      try {
+        execFileSync(process.execPath, [binPath, name], {
+          cwd,
+          encoding: 'utf8',
+          stdio: 'pipe',
+        });
+      } catch (error) {
+        failed = true;
+        assert.equal(error.status, 1);
+        const stderr = String(error.stderr || '');
+        assert.match(stderr, /reserved/i);
+      }
+      assert.equal(
+        failed,
+        true,
+        `expected Windows reserved device name ${name} to be rejected`
+      );
+      assert.equal(
+        existsSync(path.join(cwd, name)),
+        false,
+        `expected no directory created for ${name}`
+      );
+    }
+
+    // Existing directory must be rejected atomically without overwriting its files.
+    const existingDir = path.join(cwd, 'existing-app');
+    mkdirSync(existingDir);
+    const sentinel = path.join(existingDir, 'keep.txt');
+    writeFileSync(sentinel, 'do-not-overwrite', 'utf8');
+    let dirFailed = false;
+    try {
+      execFileSync(process.execPath, [binPath, 'existing-app'], {
+        cwd,
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+    } catch (error) {
+      dirFailed = true;
+      assert.equal(error.status, 1);
+      assert.match(
+        String(error.stderr || ''),
+        /Target directory already exists/
+      );
+    }
+    assert.equal(dirFailed, true);
+    assert.equal(readFileSync(sentinel, 'utf8'), 'do-not-overwrite');
+
+    // Existing regular file at destination must also be rejected atomically.
+    const existingFile = path.join(cwd, 'existing-file');
+    writeFileSync(existingFile, 'preserve', 'utf8');
+    let fileFailed = false;
+    try {
+      execFileSync(process.execPath, [binPath, 'existing-file'], {
+        cwd,
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+    } catch (error) {
+      fileFailed = true;
+      assert.equal(error.status, 1);
+      assert.match(
+        String(error.stderr || ''),
+        /Target directory already exists/
+      );
+    }
+    assert.equal(fileFailed, true);
+    assert.equal(readFileSync(existingFile, 'utf8'), 'preserve');
+
+    // Ensure destination creation does not use recursive mkdirSync (which suppresses EEXIST).
+    const source = readFileSync(binPath, 'utf8');
+    assert.equal(
+      /mkdirSync\(\s*destination\s*,\s*\{\s*recursive\s*:\s*true/.test(source),
+      false,
+      'destination creation must use atomic mkdirSync(destination) without recursive: true'
+    );
+
+    // Valid non-reserved names containing reserved prefixes still succeed.
+    execFileSync(process.execPath, [binPath, 'com10-app'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+    assert.ok(existsSync(path.join(cwd, 'com10-app', 'package.json')));
+    assert.ok(existsSync(path.join(cwd, 'com10-app', '.gitignore')));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('create-knolo-app validateName and scaffold reject all COM1-9/LPT1-9 reserved names and EEXIST directly', async () => {
+  const binUrl = pathToFileURL(
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../bin/index.mjs'
+    )
+  ).href;
+  const { validateName, scaffold } = await import(binUrl);
+
+  for (let i = 1; i <= 9; i += 1) {
+    assert.equal(validateName(`COM${i}`), false);
+    assert.equal(validateName(`com${i}`), false);
+    assert.equal(validateName(`LPT${i}`), false);
+    assert.equal(validateName(`lpt${i}`), false);
+  }
+  for (const bad of ['CON', 'PRN', 'AUX', 'NUL', 'CON.txt', 'prn.json', '']) {
+    assert.equal(validateName(bad), false);
+  }
+  for (const ok of ['my-app', 'console-app', 'com10', 'lpt10', 'null-safe']) {
+    assert.equal(validateName(ok), true);
+  }
+
+  const cwd = mkdtempSync(path.join(tmpdir(), 'create-knolo-atomic-'));
+  try {
+    scaffold('atomic-app', cwd);
+    assert.ok(existsSync(path.join(cwd, 'atomic-app', 'package.json')));
+    assert.throws(
+      () => scaffold('atomic-app', cwd),
+      /Target directory already exists: atomic-app/
+    );
+    assert.throws(() => scaffold('CON', cwd), /Windows reserved device name/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
