@@ -18,6 +18,7 @@ import { decodeScaleF16, quantizeEmbeddingInt8L2Norm } from "./semantic.js";
 import { expandQueryWithGraph } from "./graph/query_expand.js";
 import type { RetrievalEvidence, SemanticSidecar } from "./semantic/types.js";
 import { rerankCandidates } from "./semantic/rerank.js";
+import { topicOfQuestion } from "./utils/question_topic.js";
 import { parseSidecar } from "./semantic/sidecar.js";
 import { createRetrievalPlan, type RetrievalPlan } from './retrieval_plan.js';
 import {
@@ -560,6 +561,9 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     weight: Math.max(0, opts.queryExpansion?.weight ?? 0.35),
     minTermLength: Math.max(2, opts.queryExpansion?.minTermLength ?? 3),
   };
+  // Search for the topic of a question, not for `how` and `do`. Without expansion
+  // every word counts as written, because Cortex replays stored traces like that.
+  if (expansionOpts.enabled && typeof q === "string") q = topicInPack(pack, q);
   const semanticOpts = {
     enabled: opts.semantic?.enabled ?? false,
     mode: opts.semantic?.mode ?? "rerank",
@@ -1000,6 +1004,12 @@ function deriveExpansionTerms(
     .slice(0, opts.terms);
 
   return new Map(selected.map(([tid, score]) => [tid, opts.weight * Math.max(0.5, Math.min(1.5, score))]));
+}
+
+/** The topic of a question, or the whole question when the pack has no word of the topic. */
+function topicInPack(pack: Pack, q: string): string {
+  const topic = topicOfQuestion(q);
+  return tokenize(topic).some(({ term }) => pack.lexicon.has(term)) ? topic : q;
 }
 
 /** Ordered phrase check using the SAME tokenizer/normalizer path as the index. */
