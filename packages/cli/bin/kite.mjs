@@ -26,6 +26,14 @@ A certificate is an integrity check. It does not mean the claim is true.
 BOUND_EXCEEDED means the search did not finish and is not a certificate.`;
 
 export async function runKiteCli(argv) {
+  if (!Array.isArray(argv)) {
+    throw new TypeError('Kite CLI arguments must be an array.');
+  }
+  for (let i = 0; i < argv.length; i += 1) {
+    if (!Object.hasOwn(argv, i) || typeof argv[i] !== 'string' || argv[i].includes('\0')) {
+      throw new TypeError('Kite CLI arguments must be dense NUL-free strings.');
+    }
+  }
   if (
     argv.length === 0 ||
     argv[0] === 'help' ||
