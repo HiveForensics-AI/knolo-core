@@ -16,6 +16,15 @@ const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const PROMISE_THEN = Promise.prototype.then;
 const ERROR_TO_STRING = Error.prototype.toString;
+const NOOP = (): void => {};
+const SENTINEL_TARGET = {};
+const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER = typeof FinalizationRegistry === 'function' ? FinalizationRegistry.prototype.unregister : undefined;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
 
 function hasExoticBrand(value: object): boolean {
   if (Array.isArray(value) || ArrayBuffer.isView(value)) return true;
@@ -27,7 +36,14 @@ function hasExoticBrand(value: object): boolean {
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) { try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {} }
   try { WEAK_MAP_HAS.call(value, value); return true; } catch {}
   try { WEAK_SET_HAS.call(value, value); return true; } catch {}
-  try { PROMISE_THEN.call(value); return true; } catch {}
+  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch {}
+  if (WEAK_REF_DEREF) { try { WEAK_REF_DEREF.call(value); return true; } catch {} }
+  if (FINALIZATION_REGISTRY_UNREGISTER) { try { FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET); return true; } catch {} }
+  try { NUMBER_VALUE_OF.call(value); return true; } catch {}
+  try { STRING_VALUE_OF.call(value); return true; } catch {}
+  try { BOOLEAN_VALUE_OF.call(value); return true; } catch {}
+  try { SYMBOL_VALUE_OF.call(value); return true; } catch {}
+  if (BIGINT_VALUE_OF) { try { BIGINT_VALUE_OF.call(value); return true; } catch {} }
   try {
     if (typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError === 'function' && (Error as unknown as { isError: (v: unknown) => boolean }).isError(value)) {
       return true;
@@ -44,9 +60,13 @@ function hasExoticBrand(value: object): boolean {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== OBJECT_PROTO && proto !== null) return false;
-  return !hasExoticBrand(value);
+  try {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== OBJECT_PROTO && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function ownField(record: Record<string, unknown>, key: string): unknown {
