@@ -134,6 +134,7 @@ def test_non_editable_wheel_uses_top_level_package_paths(tmp_path):
 
     assert f"Version: {__version__}\n" in metadata
     assert "knolo/__init__.py" in names
+    assert "knolo/__main__.py" in names
     assert "knolo/errors.py" in names
     assert "knolo/models.py" in names
     assert "knolo/runtime.py" in names
