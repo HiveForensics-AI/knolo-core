@@ -254,6 +254,10 @@ test('read tools search a fixture and fail closed', async () => {
   assert.deepEqual(Object.keys(tools).sort(), readToolNames);
   assert.equal(tools.knolo_search.description, KNOLO_SEARCH_DESCRIPTION);
   assert.equal(tools.knolo_search.description.includes('exact word'), false);
+  for (const name of ['knolo_status', 'knolo_verify']) {
+    assert.match(tools[name].description, /Box scope/i);
+    assert.match(tools[name].description, /freshness is unknown/i);
+  }
   for (const name of readToolNames) {
     assert.equal(schemaText(tools[name]).includes('agentId'), false);
     assert.equal(schemaText(tools[name]).includes('sessionId'), false);

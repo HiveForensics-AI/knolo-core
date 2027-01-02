@@ -157,7 +157,7 @@ function knoloToolSet(
     knolo_verify: createTool({
       id: 'knolo_verify',
       description:
-        'Verify the local bytes and V5 roots for approved Knolo Knowledge Images. A matching pin stays valid when sources are stale. builtAt and stale are set only when the mount records source roots.',
+        'Verify the local bytes and V5 roots for approved Knolo Knowledge Images. A matching pin stays valid when sources are stale. Only mounts with a recognized Box scope ID and source tracking report builtAt and stale. If stale is absent, source freshness is unknown.',
       inputSchema: z.object({
         imageId: z.string().min(1).optional(),
       }),
@@ -169,7 +169,7 @@ function knoloToolSet(
     knolo_status: createTool({
       id: 'knolo_status',
       description:
-        'Show the caller-visible, verified Knolo Knowledge Image mounts. When a mount records source roots, the result includes builtAt and whether those sources are stale.',
+        'Show the caller-visible, verified Knolo Knowledge Image mounts. Only mounts with a recognized Box scope ID and source tracking report builtAt and stale. If stale is absent, source freshness is unknown even when the mount is ready.',
       inputSchema: z.object({}),
       execute: async () =>
         run(async () => ({
