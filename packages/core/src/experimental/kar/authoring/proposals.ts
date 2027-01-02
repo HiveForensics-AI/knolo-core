@@ -343,8 +343,17 @@ export function renderProducerReview(runInput: unknown): string {
     `domain     ${run.provenance.domainPackId ?? '(none)'} ${run.provenance.domainPackRoot ?? ''}`,
     `proposals  ${run.proposals.length}`,
   ];
+  const observationById = new Map<string, CegObservation>();
+  for (const item of run.observations) {
+    if (!observationById.has(item.id)) {
+      observationById.set(item.id, item);
+    }
+  }
   for (const proposal of run.proposals) {
-    const observation = run.observations.find((item) => item.id === proposal.observationId);
+    const observation =
+      proposal.observationId !== undefined
+        ? observationById.get(proposal.observationId)
+        : undefined;
     const relation = proposal.fragment.relations?.[0];
     lines.push('');
     lines.push('PROPOSAL');
