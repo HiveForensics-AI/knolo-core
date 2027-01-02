@@ -182,3 +182,61 @@ test('buildClaimGraph ends an is/are subject at the first verb', () => {
     'paris -> a city that is in france',
   ]);
 });
+
+test('buildClaimGraph reads docs that are class instances or come from another realm', () => {
+  class Doc {
+    constructor(fields) {
+      Object.assign(this, fields);
+    }
+  }
+  class Page extends Doc {}
+
+  const fields = [
+    { id: 'd1', heading: 'Valve', text: 'A valve is part of the pump.' },
+    { id: 'd2', text: 'See [[Valve]] and [manual](https://example.com).' },
+  ];
+  const expected = buildClaimGraph(fields);
+  assert.ok(expected.edges.length > 0);
+
+  const sources = {
+    'class instances': fields.map((doc) => new Doc(doc)),
+    'instances of a derived class': fields.map((doc) => new Page(doc)),
+    'records of another realm': fields.map((doc) =>
+      vm.runInNewContext(`(${JSON.stringify(doc)})`)
+    ),
+  };
+  for (const [name, docs] of Object.entries(sources)) {
+    assert.deepEqual(buildClaimGraph(docs), expected, name);
+  }
+
+  class Inherited {
+    get text() {
+      return 'Knolo is verifiable.';
+    }
+  }
+  assert.throws(() => buildClaimGraph([new Inherited()]), /own string text/i);
+
+  const revoked = Proxy.revocable(new Doc(fields[0]), {});
+  revoked.revoke();
+  // Built-ins stay rejected without a prototype, or behind the one of a class.
+  class Tagged {
+    get [Symbol.toStringTag]() {
+      return 'Object';
+    }
+  }
+  const hidden = [null, Object.prototype, Doc.prototype].flatMap((prototype) =>
+    [
+      new WeakRef({}),
+      new FinalizationRegistry(() => {}),
+      new Map(),
+      new Date(0),
+    ].map((value) => Object.setPrototypeOf(value, prototype))
+  );
+  hidden.push(Object.setPrototypeOf(new Error('x'), Tagged.prototype));
+  for (const doc of [
+    revoked.proxy,
+    ...hidden.map((value) => Object.assign(value, fields[0])),
+  ]) {
+    assert.throws(() => buildClaimGraph([doc]), /must be a plain object/i);
+  }
+});
