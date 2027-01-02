@@ -200,6 +200,64 @@ test('recoverStaleWriterLeaseV5 can recover with acquire({ recoverStale }) over 
   });
 });
 
+test('stale recovery still removes a private record whose link count is invisible to path stats', () => {
+  // windows-latest reports the link count and file index of a hard link
+  // inconsistently through lstat (#815), so recovery there cannot tie the
+  // private record to the lease path by inode or nlink. Replacing the record
+  // name with a byte-identical copy (a distinct inode with a single name)
+  // reproduces that evidence gap on every platform: recovery must still
+  // remove the orphaned record instead of leaving the `.record` name behind.
+  const { directory, leasePath } = workspace();
+  const held = [];
+  withCleanup(directory, held, () => {
+    let now = 0;
+    const stale = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'stale',
+      token: 'ts',
+      ttlMs: 10,
+      now: () => now,
+      publication: 'hardlink',
+    });
+    held.push(stale);
+
+    const [recordName] = records(directory);
+    const recordPath = join(directory, recordName);
+    const recordBytes = readFileSync(recordPath);
+    rmSync(recordPath);
+    writeFileSync(recordPath, recordBytes);
+    assert.equal(
+      lstatSync(recordPath).nlink,
+      1,
+      'the rewritten record no longer shares an inode with the lease'
+    );
+
+    now = 11;
+    assert.equal(
+      recoverStaleWriterLeaseV5(leasePath, () => now),
+      true
+    );
+    assert.deepEqual(
+      records(directory),
+      [],
+      'recovery removes the orphaned record'
+    );
+
+    const successor = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'successor',
+      token: 'tsu',
+      ttlMs: 100,
+      now: () => now,
+      publication: 'hardlink',
+    });
+    held.push(successor);
+    assert.equal(
+      readdirSync(directory).filter((n) => n.endsWith('.record')).length,
+      1,
+      'only the successor record remains'
+    );
+  });
+});
+
 test('auto publication produces a working lease whichever link type the host allows', () => {
   const { directory, leasePath } = workspace();
   const held = [];
