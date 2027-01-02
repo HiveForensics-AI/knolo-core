@@ -1,0 +1,55 @@
+# Windmill
+
+Script and Flow integration for [Windmill](https://www.windmill.dev/) running read-only queries against pinned local Knolo Knowledge Images over `@knolo/mcp@0.2.6` stdio.
+
+## Files
+
+- [`mcp_config.json`](mcp_config.json) — pinned `@knolo/mcp@0.2.6` stdio server config
+- [`knolo_search_script.ts`](knolo_search_script.ts) — Windmill TypeScript runnable `main(...)` step returning structured search text and the `qr_` audit receipt ID
+- [`smoke.mjs`](smoke.mjs) — offline smoke test validating config, Windmill script contract, live `@knolo/mcp` stdio calls, pinned receipt match, and fail-closed startup on missing config
+
+## Configuration
+
+```json
+{
+  "mcpServers": {
+    "knolo": {
+      "command": "npx",
+      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
+    }
+  }
+}
+```
+
+## Offline smoke test
+
+From the repository root, after building `@knolo/core` and `@knolo/mcp`:
+
+```bash
+npm run build --workspace @knolo/core
+npm run build --workspace @knolo/mcp
+node examples/windmill-dev/smoke.mjs
+```
+
+Runs completely offline with no Windmill instance required.
+
+## Tools
+
+Without a `kar` block the server exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`. Adding a `kar` block also exposes `knolo_kar_evaluate`, `knolo_kar_verify`, and `knolo_cortex_verify`.
+
+A receipt is an integrity check. It does not mean a claim is proven.
+
+## Related
+
+- [`@knolo/mcp` README](../../packages/mcp/README.md)
+
+---
+
+## Related
+
+- [Windmill integration](../../docs/integrations/windmill-dev.md)
+- [`@knolo/mcp` README](../../packages/mcp/README.md) for server config details
+
+## License
+
+Apache-2.0
