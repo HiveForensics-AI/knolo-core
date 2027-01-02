@@ -133,6 +133,11 @@ async function handle(
 ): Promise<void> {
   const currentNow = now();
   await sweepRelay(config, currentNow, pending);
+  for (const [sha256, uploadedAt] of pending) {
+    if (currentNow - uploadedAt >= UPLOAD_GRACE_MS) {
+      pending.delete(sha256);
+    }
+  }
   const url = new URL(request.url ?? '/', 'https://relay.local');
   const offerMatch = /^\/v1\/offers\/(sha256-[0-9a-f]{64})$/.exec(url.pathname);
   const decisionMatch = /^\/v1\/offers\/(sha256-[0-9a-f]{64})\/decision$/.exec(
@@ -438,6 +443,23 @@ export async function sweepRelay(
       continue;
     }
     if (mtime <= now - config.retentionMs) await rm(file, { force: true });
+  }
+  const decisionsDir = path.join(config.storePath, 'decisions');
+  for (const name of await readNames(decisionsDir)) {
+    if (!name.endsWith('.cbor')) continue;
+    const file = path.join(decisionsDir, name);
+    let decision: KnowledgeExchangeDecisionV1;
+    try {
+      decision = decodeKnowledgeExchangeDecisionV1(
+        new Uint8Array(await readFile(file))
+      );
+    } catch {
+      await rm(file, { force: true });
+      continue;
+    }
+    if (now >= decision.expiresAt + config.retentionMs) {
+      await rm(file, { force: true });
+    }
   }
 }
 
