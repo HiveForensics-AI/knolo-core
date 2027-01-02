@@ -1409,6 +1409,33 @@ async function cmdMigrate(core, args) {
   );
 }
 
+// Reads a file a command needs before any pack or receipt is parsed, so a
+// missing file or a directory is reported by name instead of as a raw errno.
+function readCommandFile(file, label) {
+  let stats;
+  try {
+    stats = statSync(file);
+  } catch (error) {
+    if (error.code === 'ENOENT')
+      throw createError(`${label} not found: ${file}.`);
+    throw error;
+  }
+  if (stats.isDirectory())
+    throw createError(`${label} ${file} is a directory, not a file.`);
+  return readFileSync(file);
+}
+
+function readCommandJson(file, label) {
+  const bytes = readCommandFile(file, label);
+  let parsed;
+  try {
+    parsed = JSON.parse(bytes.toString('utf8'));
+  } catch (error) {
+    throw createError(`${label} ${file} is not JSON: ${error.message}.`);
+  }
+  return parsed;
+}
+
 async function cmdExplain(core, args) {
   const { positional, flags } = parsePackCommandArgs(args, 'explain');
   const receiptPath = positional[0];
@@ -1417,10 +1444,13 @@ async function cmdExplain(core, args) {
       'Usage: knolo explain <receipt.json> --pack <pack.knolo|image.v5>'
     );
   const packPath = path.resolve(process.cwd(), flags.pack);
-  const receipt = JSON.parse(
-    readFileSync(path.resolve(process.cwd(), receiptPath), 'utf8')
-  );
-  const bytes = Uint8Array.from(readFileSync(packPath));
+  const receiptFile = path.resolve(process.cwd(), receiptPath);
+  const receipt = readCommandJson(receiptFile, 'Receipt');
+  if (typeof receipt !== 'object' || receipt === null || Array.isArray(receipt))
+    throw createError(
+      `Receipt ${path.relative(process.cwd(), receiptFile)} is not a JSON object.`
+    );
+  const bytes = Uint8Array.from(readCommandFile(packPath, 'Pack file'));
   if (core.isKnowledgeImageV5?.(bytes)) {
     core.verifyKnowledgeQueryResultV5(bytes, receipt);
     const image = core.mountKnowledgeImageV5(bytes);

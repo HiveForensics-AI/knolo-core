@@ -2952,6 +2952,50 @@ test('query receipts can be explained and verified', () => {
   assert.match(explained, /"verified": true/);
 });
 
+test('explain names the receipt or pack file it cannot read', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-explain-'));
+  runCli(['init'], cwd);
+  runCli(['build'], cwd);
+  runCli(['query', 'hello', '--receipt', './receipt.json', '--json'], cwd);
+  const pack = path.join(cwd, 'dist', 'knowledge.knolo');
+
+  writeFileSync(path.join(cwd, 'broken.json'), '{not json', 'utf8');
+  assert.throws(
+    () => runCli(['explain', './broken.json', '--pack', './dist/knowledge.knolo'], cwd),
+    /Receipt .*broken\.json is not JSON/
+  );
+
+  writeFileSync(path.join(cwd, 'null.json'), 'null', 'utf8');
+  assert.throws(
+    () => runCli(['explain', './null.json', '--pack', './dist/knowledge.knolo'], cwd),
+    /Receipt null\.json is not a JSON object/
+  );
+  writeFileSync(path.join(cwd, 'list.json'), '[]', 'utf8');
+  assert.throws(
+    () => runCli(['explain', './list.json', '--pack', './dist/knowledge.knolo'], cwd),
+    /Receipt list\.json is not a JSON object/
+  );
+
+  assert.throws(
+    () => runCli(['explain', './missing.json', '--pack', './dist/knowledge.knolo'], cwd),
+    /Receipt not found: .*missing\.json/
+  );
+  assert.throws(
+    () => runCli(['explain', './dist', '--pack', './dist/knowledge.knolo'], cwd),
+    /Receipt .*dist is a directory, not a file/
+  );
+  assert.throws(
+    () => runCli(['explain', './receipt.json', '--pack', './missing.knolo'], cwd),
+    /Pack file not found: .*missing\.knolo/,
+  );
+  mkdirSync(path.join(cwd, 'packdir'));
+  assert.throws(
+    () => runCli(['explain', './receipt.json', '--pack', './packdir'], cwd),
+    /Pack file .*packdir is a directory, not a file/
+  );
+  assert.ok(existsSync(pack));
+});
+
 test('add updates existing source path', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-add-'));
   runCli(['init'], cwd);
