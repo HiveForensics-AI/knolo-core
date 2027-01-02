@@ -240,6 +240,65 @@ test('an empty skill checks and packs without an image', (t) => {
   );
 });
 
+test('check and pack read .mdx and .markdown files', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const skillDir = path.join(root, 'refund-policy');
+  const knowledge = path.join(skillDir, 'knowledge');
+  writeFileSync(path.join(knowledge, 'policy.mdx'), 'Annual refunds.\n');
+  writeFileSync(path.join(knowledge, 'terms.markdown'), 'Annual terms.\n');
+  const checked = run(
+    ['skill', 'check', skillDir, '--query', 'annual', '--json'],
+    root
+  );
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.equal(JSON.parse(checked.stdout).hits, 2);
+  assert.deepEqual(JSON.parse(checked.stdout).skipped, []);
+  const packed = run(['skill', 'pack', skillDir, '--out', 'pack'], root);
+  assert.equal(packed.status, 0, packed.stderr);
+  assert.ok(existsSync(path.join(root, 'pack', 'knowledge.v5')));
+  assert.doesNotMatch(packed.stdout, /skipped/);
+});
+
+test('check and pack name the knowledge files they skip', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const skillDir = path.join(root, 'refund-policy');
+  const knowledge = path.join(skillDir, 'knowledge');
+  mkdirSync(path.join(knowledge, 'scans'));
+  writeFileSync(path.join(knowledge, 'scans', 'policy.pdf'), '%PDF-1.7\n');
+  writeFileSync(path.join(knowledge, '.hidden.pdf'), '%PDF-1.7\n');
+
+  const checked = run(['skill', 'check', skillDir], root);
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.match(
+    checked.stdout,
+    /^skipped +scans\/policy\.pdf \(reads \.md, \.mdx, \.markdown, \.txt, \.json\)$/m
+  );
+  assert.doesNotMatch(checked.stdout, /hidden/);
+
+  writeFileSync(path.join(knowledge, 'policy.md'), 'Annual refunds.\n');
+  const packed = run(
+    ['skill', 'pack', skillDir, '--out', 'pack', '--json'],
+    root
+  );
+  assert.equal(packed.status, 0, packed.stderr);
+  assert.deepEqual(JSON.parse(packed.stdout).skipped, ['scans/policy.pdf']);
+  assert.doesNotMatch(
+    readFileSync(path.join(root, 'pack', 'manifest.json'), 'utf8'),
+    /skipped|pdf/
+  );
+
+  for (let index = 0; index < 12; index += 1) {
+    writeFileSync(path.join(knowledge, `page-${index}.png`), 'png\n');
+  }
+  const many = run(['skill', 'check', skillDir], root);
+  assert.equal(many.stdout.match(/^skipped/gm).length, 11);
+  assert.match(many.stdout, /^skipped +and 3 more$/m);
+});
+
 test('knowledge check, pack, publish, and install follow the pin', (t) => {
   const root = tempDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));
