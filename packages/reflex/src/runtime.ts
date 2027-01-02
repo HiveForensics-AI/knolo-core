@@ -432,6 +432,7 @@ export function selectReflexContextV1(
         } else {
           const optimized = optimizeMinimumReflexSetV1({
             ...problem,
+            maxAtoms: session.config.maxContextAtoms,
             maxTokenCost: session.config.maxInputTokens,
           });
           if (optimized.status === 'infeasible') continue;
