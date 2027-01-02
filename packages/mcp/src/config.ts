@@ -212,9 +212,27 @@ export function configPathFromArgs(
   argv: readonly string[],
   env: NodeJS.ProcessEnv
 ): string {
+  if (!Array.isArray(argv)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP argv must be an array of strings.'
+    );
+  }
   let fromFlag: string | undefined;
   for (let index = 0; index < argv.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(argv, index)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Knolo MCP argv must not contain sparse holes.'
+      );
+    }
     const arg = argv[index];
+    if (typeof arg !== 'string') {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Knolo MCP argv entries must be strings.'
+      );
+    }
     if (arg === '--config') {
       if (fromFlag !== undefined) {
         throw new KnoloPluginError(
@@ -222,8 +240,19 @@ export function configPathFromArgs(
           '--config may only be specified once.'
         );
       }
+      if (!Object.prototype.hasOwnProperty.call(argv, index + 1)) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          '--config requires an absolute path.'
+        );
+      }
       const value = argv[index + 1];
-      if (!value || value.startsWith('--')) {
+      if (
+        typeof value !== 'string' ||
+        !value ||
+        value.startsWith('--') ||
+        value.includes('\0')
+      ) {
         throw new KnoloPluginError(
           'QUERY_INVALID',
           '--config requires an absolute path.'
@@ -242,7 +271,11 @@ export function configPathFromArgs(
       ? env.KNOLO_MCP_CONFIG
       : undefined;
   const selected = fromFlag ?? envConfig;
-  if (typeof selected !== 'string' || !selected.trim()) {
+  if (
+    typeof selected !== 'string' ||
+    !selected.trim() ||
+    selected.includes('\0')
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Set --config or KNOLO_MCP_CONFIG to an absolute config path.'
@@ -260,7 +293,12 @@ export function configPathFromArgs(
 export async function loadKnoloMcpConfigFile(
   filePath: string
 ): Promise<KnoloMcpConfig> {
-  if (!path.isAbsolute(filePath)) {
+  if (
+    typeof filePath !== 'string' ||
+    !filePath.trim() ||
+    filePath.includes('\0') ||
+    !path.isAbsolute(filePath)
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo MCP config path must be absolute.'
