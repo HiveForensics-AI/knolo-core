@@ -3,9 +3,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import io
 import json
+import sys
+import tempfile
+import types
 import unittest
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
+from unittest import mock
 
 import extract_ulog
 
@@ -114,6 +122,59 @@ class ExtractTests(unittest.TestCase):
         loose["events"][0]["fields"]["extra"] = "nope"
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate(loose, schema)
+
+
+class ParserVersionTests(unittest.TestCase):
+    """pyulog 1.2.4 has no __version__, so the pin has to read the package metadata."""
+
+    def run_main(self, installed):
+        # A module as pyulog 1.2.4 ships it: no version attribute.
+        pyulog = types.ModuleType("pyulog")
+        pyulog.ULog = lambda path: Log([Dataset("vehicle_status", {"failsafe": [(10, 0), (20, 1)]})])
+
+        def version(name):
+            self.assertEqual(name, "pyulog")
+            if installed is None:
+                raise PackageNotFoundError(name)
+            return installed
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "flight.ulg"
+            out = Path(tmp) / "events.json"
+            log.write_bytes(b"ulog bytes")
+            stderr = io.StringIO()
+            with (
+                mock.patch.dict(sys.modules, {"pyulog": pyulog}),
+                mock.patch("importlib.metadata.version", version),
+                mock.patch.object(sys, "argv", ["extract_ulog.py", "--log", str(log), "--out", str(out)]),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(stderr),
+            ):
+                code = extract_ulog.main()
+            document = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
+        return code, stderr.getvalue(), document
+
+    def test_the_pinned_version_reads_a_log(self):
+        code, stderr, document = self.run_main("1.2.4")
+        self.assertEqual(code, 0, stderr)
+        self.assertNotIn("FLIGHT_", stderr)
+        self.assertEqual(kinds(document["events"]), ["failsafe-assert"])
+        self.assertEqual(document["parser"], {"id": "pyulog", "version": "1.2.4"})
+        self.assertEqual(
+            document["log"]["sha256"], "sha256-" + hashlib.sha256(b"ulog bytes").hexdigest()
+        )
+
+    def test_another_version_is_refused_by_name(self):
+        code, stderr, document = self.run_main("1.2.3")
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr, "FLIGHT_PARSER_PIN: pyulog 1.2.3 is not 1.2.4\n")
+        self.assertIsNone(document)
+
+    def test_a_module_without_package_metadata_is_missing(self):
+        code, stderr, document = self.run_main(None)
+        self.assertEqual(code, 1)
+        self.assertIn("FLIGHT_PARSER_MISSING", stderr)
+        self.assertIsNone(document)
 
 
 if __name__ == "__main__":

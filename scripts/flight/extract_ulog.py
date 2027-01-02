@@ -66,14 +66,17 @@ def main() -> int:
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     try:
-        import pyulog
+        from importlib.metadata import PackageNotFoundError, version
+
         from pyulog import ULog
-    except ImportError:
+
+        # pyulog 1.2.4 has no __version__ attribute.
+        found = version("pyulog")
+    except (ImportError, PackageNotFoundError):
         print("FLIGHT_PARSER_MISSING: install scripts/flight/requirements.txt", file=sys.stderr)
         return 1
-    version = getattr(pyulog, "__version__", "")
-    if version != PINNED_VERSION:
-        print(f"FLIGHT_PARSER_PIN: pyulog {version or 'unknown'} is not {PINNED_VERSION}", file=sys.stderr)
+    if found != PINNED_VERSION:
+        print(f"FLIGHT_PARSER_PIN: pyulog {found or 'unknown'} is not {PINNED_VERSION}", file=sys.stderr)
         return 1
     try:
         ulog = ULog(args.log)
