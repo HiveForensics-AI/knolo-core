@@ -1,10 +1,11 @@
+import path from 'node:path';
 import {
   knoloTools,
   loadKnoloAiSdkConfigFile,
 } from '../../packages/ai-sdk/dist/index.js';
 
-const configPath = process.env.KNOLO_MCP_CONFIG;
-if (!configPath) {
+const configPath = (process.env.KNOLO_MCP_CONFIG ?? '').trim();
+if (!configPath || configPath.includes('\0') || !path.isAbsolute(configPath)) {
   console.error('Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path.');
   process.exit(1);
 }
