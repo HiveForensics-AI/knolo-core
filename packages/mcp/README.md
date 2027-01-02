@@ -305,6 +305,14 @@ an error. Without `limit`, a search returns up to `maxHits` hits. The query
 is measured after NFKC normalization and whitespace collapsing. A longer
 query is `QUERY_INVALID`.
 
+The stdio server checks the entire `knolo_search` reply against the MCP SDK's
+10 MiB default buffer. The JSON-RPC envelope, escaped text, structured result
+and final newline all count toward that UTF-8 byte limit. If the reply is too
+large, the server returns a `QUERY_INVALID` tool error instead of truncating
+hits or closing the connection. Retry with a smaller `limit` or fewer
+`imageIds`. The search has already written its receipts. In-memory calls
+keep the full result.
+
 `knolo_get` returns at most `maxExcerptBytes` from `start`. The result `end`
 is where the excerpt stopped. It can be less than the requested `end`, and
 it never splits a UTF-8 character. Call `knolo_get` again with `start` set to

@@ -1,8 +1,17 @@
 import path from 'node:path';
 import { KnoloPluginError } from '@knolo/tools';
-import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import {
+  type JSONRPCMessage,
+  serializeMessage,
+  STDIO_DEFAULT_MAX_BUFFER_SIZE,
+} from '@modelcontextprotocol/server';
+import {
+  serveStdio,
+  StdioServerTransport,
+} from '@modelcontextprotocol/server/stdio';
 import { configPathFromArgs } from './config.js';
 import { openKnoloMcp } from './index.js';
+import { failure } from './tool-response.js';
 
 const USAGE = `knolo-mcp --config <absolute-path>
 
@@ -14,6 +23,53 @@ function formatArg(value: unknown): string {
     return String(value);
   } catch {
     return '[unprintable]';
+  }
+}
+
+export class KnoloStdioTransport extends StdioServerTransport {
+  override send(message: JSONRPCMessage): Promise<void> {
+    if (!('result' in message)) return super.send(message);
+    const { structuredContent, content, ...metadata } = message.result;
+    if (
+      !structuredContent ||
+      typeof structuredContent !== 'object' ||
+      !('hits' in structuredContent && 'receipts' in structuredContent) ||
+      !Array.isArray(content) ||
+      typeof content[0]?.text !== 'string'
+    ) {
+      return super.send(message);
+    }
+
+    const text = content[0].text;
+    const envelope = serializeMessage({
+      ...message,
+      result: {
+        ...metadata,
+        content: [{ ...content[0], text: '' }],
+        structuredContent: {},
+      },
+    });
+    // Both copies of the already-escaped JSON cost 1–3 UTF-8 bytes per code unit each.
+    const cap = STDIO_DEFAULT_MAX_BUFFER_SIZE;
+    if (
+      text.length * 6 + Buffer.byteLength(envelope) <= cap ||
+      (text.length * 2 < cap &&
+        Buffer.byteLength(serializeMessage(message)) <= cap)
+    ) {
+      return super.send(message);
+    }
+    return super.send({
+      ...message,
+      result: {
+        ...metadata,
+        ...failure(
+          new KnoloPluginError(
+            'QUERY_INVALID',
+            'knolo_search result exceeds the stdio buffer. Retry with a smaller limit.'
+          )
+        ),
+      },
+    });
   }
 }
 
@@ -93,6 +149,7 @@ export async function startKnoloMcpCli(
     );
   }
   serveStdio(() => opened.createServer(), {
+    transport: new KnoloStdioTransport(),
     onerror: (error) => {
       console.error(`knolo-mcp: ${formatStartupFailure(error)}`);
     },

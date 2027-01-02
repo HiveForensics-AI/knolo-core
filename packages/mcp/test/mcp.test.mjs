@@ -48,11 +48,12 @@ http.get = rejectNetwork;
 https.request = rejectNetwork;
 https.get = rejectNetwork;
 
-const [{ Client }, { InMemoryTransport }, mcp] = await Promise.all([
-  import('@modelcontextprotocol/client'),
-  import('@modelcontextprotocol/server'),
-  import('../dist/index.js'),
-]);
+const [{ Client }, { InMemoryTransport, STDIO_DEFAULT_MAX_BUFFER_SIZE }, mcp] =
+  await Promise.all([
+    import('@modelcontextprotocol/client'),
+    import('@modelcontextprotocol/server'),
+    import('../dist/index.js'),
+  ]);
 
 const { createKnoloMcp, openKnoloMcp } = mcp;
 const binPath = fileURLToPath(new URL('../bin/knolo-mcp.mjs', import.meta.url));
@@ -617,6 +618,108 @@ test('stdio stdout is only JSON-RPC and bad config exits first', async () => {
   assert.notEqual(karFailed.code, 0);
   assert.match(karFailed.stderr, /IMAGE_INVALID/);
   assert.match(karFailed.stderr, /SHA-256/);
+});
+
+test('stdio knolo_search counts the UTF-8 envelope and newline at the exact cap', async (t) => {
+  const { PassThrough } = await import('node:stream');
+  const { serializeMessage } = await import('@modelcontextprotocol/server');
+  const { KnoloStdioTransport } = await import('../dist/cli.js');
+  const { success } = await import('../dist/tool-response.js');
+  const output = new PassThrough();
+  const transport = new KnoloStdioTransport(new PassThrough(), output);
+  const lines = [];
+  output.on('data', (line) => lines.push(line));
+  await transport.start();
+  t.after(() => transport.close());
+
+  const reply = (excerpt) => ({
+    jsonrpc: '2.0',
+    id: 'search-"東京"',
+    result: {
+      resultType: 'complete',
+      ...success({ version: 1, hits: [{ excerpt }], receipts: [] }),
+    },
+  });
+  const room =
+    STDIO_DEFAULT_MAX_BUFFER_SIZE -
+    Buffer.byteLength(serializeMessage(reply('')));
+  const width = 2 * Buffer.byteLength('界');
+  const message = reply('界'.repeat(Math.floor(room / width)));
+  message.id += 'x'.repeat(room % width);
+  await transport.send(message);
+  assert.equal(lines[0].length, STDIO_DEFAULT_MAX_BUFFER_SIZE);
+  assert.ok(lines[0].equals(Buffer.from(serializeMessage(message))));
+
+  const id = message.id + 'x';
+  await transport.send({ ...message, id });
+  const error = JSON.parse(lines[1]);
+  assert.equal(error.id, id);
+  assert.equal(error.result.resultType, 'complete');
+  assert.equal(error.result.isError, true);
+  assert.equal(error.result.structuredContent, undefined);
+  assert.match(textOf(error.result), /^QUERY_INVALID: .*smaller limit/i);
+});
+
+test('stdio knolo_search keeps the SDK connection usable for large results', async (t) => {
+  const { StdioClientTransport } =
+    await import('@modelcontextprotocol/client/stdio');
+  const maxHits = 33;
+  const rows = '"","",""\n'.repeat(7200);
+  const { config, root } = await fixture({
+    maxExcerptBytes: 64 * 1024,
+    maxHits,
+    objects: Array.from({ length: maxHits }, (_, index) => ({
+      kind: 'chunk',
+      bytes: encoder.encode(`Handbook,chapter,${index}\n${rows}`),
+      meta: { namespace: 'support' },
+    })),
+  });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const query = 'handbook';
+  await t.test('only the combined reply exceeds the SDK cap', async (t) => {
+    const { client } = await connected(config);
+    try {
+      const result = await call(client, 'knolo_search', { query });
+      assert.equal(result.structuredContent.hits.length, maxHits);
+      const bytes = (value) => Buffer.byteLength(JSON.stringify(value));
+      const text = bytes(result.content);
+      const structured = bytes(result.structuredContent);
+      const total = bytes(result);
+      t.diagnostic(
+        `Bytes: text ${text}, structured ${structured}, total ${total}`
+      );
+      assert.ok(text < STDIO_DEFAULT_MAX_BUFFER_SIZE);
+      assert.ok(structured < STDIO_DEFAULT_MAX_BUFFER_SIZE);
+      assert.ok(total > STDIO_DEFAULT_MAX_BUFFER_SIZE);
+    } finally {
+      await client.close();
+    }
+  });
+
+  const configPath = path.join(root, 'mcp.json');
+  await writeFile(configPath, JSON.stringify(config));
+  const client = new Client({ name: 'knolo-mcp-test', version: '0.0.0' });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [binPath, '--config', configPath],
+    stderr: 'pipe',
+  });
+  t.after(() => client.close());
+  await client.connect(transport);
+  const smallSearch = async () => {
+    const result = await call(client, 'knolo_search', { query, limit: 1 });
+    assert.notEqual(result.isError, true);
+    assert.equal(result.structuredContent.hits.length, 1);
+    assert.deepEqual(JSON.parse(textOf(result)), result.structuredContent);
+  };
+  await t.test('one hit returns matching text and JSON', smallSearch);
+  await t.test('the client can retry with a smaller limit', async () => {
+    const result = await call(client, 'knolo_search', { query });
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent, undefined);
+    assert.match(textOf(result), /^QUERY_INVALID: .*smaller limit/i);
+    await smallSearch();
+  });
 });
 
 test('an unlisted agentId exits before stdio starts', async () => {
