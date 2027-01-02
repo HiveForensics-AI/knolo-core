@@ -1,0 +1,17 @@
+{
+  "$schema": "https://charm.land/crush.json",
+  "mcp": {
+    "knolo": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@knolo/mcp@0.2.7",
+        "--config",
+        "/absolute/knolo-mcp.json"
+      ],
+      "timeout": 60,
+      "disabled": false
+    }
+  }
+}
