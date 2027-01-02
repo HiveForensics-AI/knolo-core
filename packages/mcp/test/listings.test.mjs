@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -840,6 +840,49 @@ test('zed settings start the published stdio server', async () => {
   } finally {
     await rm(destination, { recursive: true, force: true });
   }
+});
+
+test('the Open WebUI smoke stops mcpo and its child processes', (t) => {
+  const python = ['python3', 'python'].find(
+    (name) =>
+      spawnSync(name, [
+        '-c',
+        'import sys; sys.version_info[0] == 3 or sys.exit(1)',
+      ]).status === 0
+  );
+  if (!python) return t.skip('Python 3 is not installed');
+  // The first process stands in for mcpo, the second for the Knolo server.
+  // Both hold the output pipe, so read() ends only when both are gone.
+  const script = `
+import subprocess, sys, threading
+import smoke
+
+bridge = """
+import subprocess, sys
+server = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+print("ready", flush=True)
+server.wait()
+"""
+proc = subprocess.Popen(
+    [sys.executable, "-c", bridge],
+    start_new_session=True,
+    stdout=subprocess.PIPE,
+    text=True,
+)
+proc.stdout.readline()
+smoke.stop(proc)
+reader = threading.Thread(target=proc.stdout.read, daemon=True)
+reader.start()
+reader.join(10)
+print(proc.poll() is not None, not reader.is_alive(), flush=True)
+`;
+  const stopped = spawnSync(python, ['-B', '-c', script], {
+    cwd: path.resolve(packageRoot, '../../examples/open-webui'),
+    encoding: 'utf8',
+    timeout: 30000,
+  });
+  assert.equal(stopped.status, 0, stopped.stderr);
+  assert.equal(stopped.stdout.trim(), 'True True');
 });
 
 test('documented pin commands search the fixture', async () => {

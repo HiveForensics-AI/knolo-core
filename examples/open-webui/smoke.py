@@ -69,6 +69,28 @@ def wait_ready(base: str, api_key: str, proc: subprocess.Popen[str]) -> None:
     raise SystemExit("mcpo did not become ready")
 
 
+def stop(proc: subprocess.Popen[str]) -> None:
+    """End mcpo and the Knolo server that it started."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        # Windows has no os.killpg. /T ends the child processes too.
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        proc.wait(timeout=10)
+        return
+    os.killpg(proc.pid, signal.SIGTERM)
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=5)
+
+
 def assert_bridge(config_path: Path) -> tuple[str, str]:
     mcpo = shutil.which("mcpo")
     if mcpo is None:
@@ -141,13 +163,7 @@ def assert_bridge(config_path: Path) -> tuple[str, str]:
             raise SystemExit(f"receipt version {receipt.get('version')!r}")
         return excerpt, receipt_id
     finally:
-        if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGTERM)
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait(timeout=5)
+        stop(proc)
 
 
 def main() -> None:
