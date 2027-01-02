@@ -437,14 +437,14 @@ function assertSameContract(
       'next.semanticRoot'
     );
   }
-  if (!sameList(next.obligationIds, certificate.obligationIds)) {
+  if (!sameSet(next.obligationIds, certificate.obligationIds)) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
       'Next result checks different obligations than the certificate.',
       'next.obligationIds'
     );
   }
-  if (!sameList(next.negativeCollections, certificate.negativeCollections)) {
+  if (!sameSet(next.negativeCollections, certificate.negativeCollections)) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
       'Next result uses different negative collections than the certificate.',
@@ -453,10 +453,15 @@ function assertSameContract(
   }
 }
 
-function sameList(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    if (left[i] !== right[i]) return false;
+function sameSet(left: readonly string[], right: readonly string[]): boolean {
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  if (leftSet.size !== left.length || rightSet.size !== right.length) {
+    return false;
+  }
+  if (leftSet.size !== rightSet.size) return false;
+  for (const item of leftSet) {
+    if (!rightSet.has(item)) return false;
   }
   return true;
 }
