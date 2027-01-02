@@ -122,6 +122,43 @@ test('metadataExists matches a present key even when its value is empty', () => 
   assert.equal(ran.run.observations.length, 1);
 });
 
+test('rules and selectors read integer and boolean metadata', () => {
+  const { pack } = domain('contracts');
+  const run = (authority) => {
+    const image = imageFrom('ceg-producers', [
+      { source: 'msa.md', text: 'The customer may terminate this agreement.', meta: { authority } },
+    ]);
+    const ran = runRuleProducer({ pack, image: image.bytes });
+    assert.equal(ran.ok, true, JSON.stringify(ran.diagnostics));
+    return ran.run.fragment.bindings;
+  };
+  const bindings = run(80);
+  assert.ok(bindings.length > 0);
+  assert.deepEqual(bindings.map((item) => item.authority), bindings.map(() => 80));
+  assert.deepEqual(
+    bindings.map((item) => item.authority),
+    run('80').map((item) => item.authority)
+  );
+  // A negative integer is not an authority.
+  assert.deepEqual(run(-1).map((item) => item.authority), bindings.map(() => undefined));
+
+  const image = imageFrom('ceg-producers', [
+    { source: 'policy.md', text: 'Version one.', meta: { version: 1, reviewed: false } },
+    { source: 'policy.md', text: 'Version two.', meta: { version: 2, reviewed: true } },
+  ]);
+  const compiled = compileCegSource({
+    image: image.bytes,
+    source: {
+      format: 'ceg-source-1',
+      concepts: { policy: {} },
+      evidence: { current: { meta: { source: 'policy.md', version: '2', reviewed: 'true' } } },
+      relations: [],
+      bindings: [{ concept: 'policy', evidence: 'current', requirements: ['policy'] }],
+    },
+  });
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
+});
+
 test('section match limits require the target heading', () => {
   const interpreted = interpretDomainPack({
     format: 'ceg-domain-1',
