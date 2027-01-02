@@ -39,7 +39,14 @@ const cortexBundle = await readFile(cortexIndexPath, 'utf8');
 const kiteBundle = await readFile(kiteIndexPath, 'utf8');
 const rootSource = await readFile(rootSourcePath, 'utf8');
 
-const forbidden = ['node:fs', 'fs/promises', 'node:path'];
+const forbidden = [
+  'node:fs',
+  'fs/promises',
+  'node:path',
+  'node:os',
+  'node:child_process',
+  'node:module',
+];
 for (const token of forbidden) {
   assert.equal(
     runtimeBundle.includes(token),
@@ -48,7 +55,15 @@ for (const token of forbidden) {
   );
 }
 
-const karForbidden = ['node:fs', 'fs/promises', 'node:path', 'node:crypto'];
+const karForbidden = [
+  'node:fs',
+  'fs/promises',
+  'node:path',
+  'node:crypto',
+  'node:os',
+  'node:child_process',
+  'node:module',
+];
 for (const token of karForbidden) {
   assert.equal(
     karBundle.includes(token),
