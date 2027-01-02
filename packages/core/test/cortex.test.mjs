@@ -272,6 +272,42 @@ test('planned subquestions continue after a round adds no evidence', async () =>
   assert.equal(answered.rounds[3].lexicalHitIds.length > 0, true);
 });
 
+test('refineQuery learns which subquestions found nothing and which queries ran', async () => {
+  const bytes = await buildPack([
+    { id: 'refund', text: 'Refunds are paid within 14 days.' },
+    { id: 'cover', text: 'The guarantee covers the café machine for two years.' },
+  ]);
+  const question = 'Refunds within 14 days?';
+  const inputs = [];
+  const session = await createCortexSession({
+    image: bytes,
+    model: {
+      planQuestion: () => ({ subquestions: ['Warranty length?', question] }),
+      refineQuery(input) {
+        inputs.push(input);
+        // Reword a subquestion that found nothing, as a host model would.
+        const missed = input.gaps.some((gap) => gap.subquestion === 'Warranty length?');
+        return { query: missed ? ' Café guarantee? ' : '', reason: 'reword' };
+      },
+    },
+  });
+  const trace = await askCortex(session, { question });
+  const gaps = [{ subquestion: 'Warranty length?', reason: 'no-evidence' }];
+  assert.deepEqual(inputs, [
+    { question, gaps, previousQueries: ['Warranty length?', question] },
+    { question, gaps, previousQueries: ['Warranty length?', question, 'Café guarantee?'] },
+  ]);
+  assert.deepEqual(
+    trace.rounds.map((round) => [round.query, round.lexicalHitIds.length]),
+    [
+      ['Warranty length?', 0],
+      [question, 1],
+      ['Café guarantee?', 1],
+    ]
+  );
+  assert.equal((await verifyCortexAnswer({ image: bytes, question, result: trace })).ok, true);
+});
+
 test('dossier roots fail closed when the body changes', async () => {
   const bytes = await packBytes();
   const session = await createCortexSession({ image: bytes });

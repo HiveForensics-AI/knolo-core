@@ -256,8 +256,12 @@ export async function askCortex(
     if (known.size === before) continue;
     if (mode === 'find_relevant' || mode === 'coverage_review' || !session.model?.refineQuery) continue;
     if (rounds.length >= session.policy.maxRounds) break;
-    const gaps = retrieved.hits.length === 0 ? [{ subquestion: query, reason: 'no-evidence' }] : [];
-    const refined = await session.model.refineQuery({ question, gaps, previousQueries: [...seen] });
+    // This round has hits, so the gaps come from earlier rounds.
+    const refined = await session.model.refineQuery({
+      question,
+      gaps: gapFromRounds(rounds),
+      previousQueries: rounds.map((round) => round.query),
+    });
     const refinedQuery = isNonExoticRecord(refined) ? ownField(refined, 'query') : undefined;
     if (typeof refinedQuery !== 'string') {
       throw new CortexError('CORTEX_MODEL_UNBOUND', 'refineQuery must return a query.', 'model.refineQuery');
