@@ -102,6 +102,43 @@ test('an exact rule over its match cap fails the run instead of truncating', () 
   assert.equal(overCap.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'), true);
 });
 
+test('a clause sentence keeps numbers, versions, and domain names whole', () => {
+  const run = (text) => {
+    const result = runRuleProducer({
+      pack: {
+        format: 'ceg-domain-1',
+        id: 'clause-dots',
+        version: 1,
+        conceptKinds: [{ id: 'record' }],
+        concepts: [{ name: 'record', kind: 'record' }],
+        relations: [],
+        rules: [{ id: 'record.v1', autoAccept: true, concept: 'record', kind: 'clause', pattern: 'party-modal-verb' }],
+        planTemplates: {},
+      },
+      image: imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes,
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    const spans = result.run.observations.map((item) => item.span).sort((a, b) => a.start - b.start);
+    return spans.map((span) => text.slice(span.start, span.end));
+  };
+  for (const sentence of [
+    'The Supplier must deliver the goods within 2.5 days.',
+    'The buyer shall pay .5 percent of the price.',
+    'The buyer shall pay the fee in Section 4.2.1 of this Agreement!',
+    'The client must use version v1.2.3 of the tool.',
+    'The client must write to sales@example.com every year.',
+    'The client must open https://example.com/a?b=1 first.',
+  ]) {
+    assert.deepEqual(run(sentence), [sentence]);
+    assert.deepEqual(run(`${sentence} The buyer shall pay fees.`), [sentence, 'The buyer shall pay fees.']);
+  }
+  // A real stop still ends the sentence, also after a number or with no space behind it.
+  assert.deepEqual(
+    run('The buyer shall pay in 2025. The buyer shall pay fees.The buyer shall pay taxes.2 The buyer shall wait here.'),
+    ['The buyer shall pay in 2025.', 'The buyer shall pay fees.', 'The buyer shall pay taxes.', '2 The buyer shall wait here.'],
+  );
+});
+
 test('metadataExists matches a present key even when its value is empty', () => {
   const image = imageFrom('ceg-producers', [
     { source: 'doc.md', text: 'plain text', meta: { flag: '' } },
