@@ -380,14 +380,14 @@ export function createKnowledgeImageV5(
       bytes,
       meta: input.meta as unknown as CborValue,
     } as CborValue;
-    const id = input.id ?? digestDomain('object', canonicalCbor(body));
-    if (id !== digestDomain('object', canonicalCbor(body)))
+    const computedId = digestDomain('object', canonicalCbor(body));
+    if (input.id !== undefined && input.id !== computedId)
       throw new Error('Object id does not match canonical payload.');
     return {
-      id,
+      id: computedId,
       kind: input.kind,
       bytes,
-      meta: input.meta,
+      meta: normalizeCborRecord(input.meta),
     } satisfies KnowledgeObjectV1;
   });
   const objectById = new Map<string, KnowledgeObjectV1>();
@@ -395,6 +395,7 @@ export function createKnowledgeImageV5(
     objectById.set(object.id, {
       ...object,
       bytes: new Uint8Array(object.bytes),
+      meta: normalizeCborRecord(object.meta),
     });
   for (const object of newObjects) {
     if (!objectById.has(object.id)) objectById.set(object.id, object);
@@ -434,11 +435,20 @@ export function createKnowledgeImageV5(
       transactionId,
       provenance: event.provenance as unknown as CborValue,
     } as CborValue;
-    return {
-      ...event,
+    const created = {
+      version: event.version,
       transactionId,
+      parents: [...event.parents],
+      actor: event.actor,
+      actorCounter: event.actorCounter,
+      kind: event.kind,
+      target: event.target,
+      payload: event.payload,
+      provenance: normalizeCborRecord(event.provenance),
       id: digestDomain('event', canonicalCbor(body)),
     } satisfies KnowledgeEventV1;
+    validateCreatedEvent(created);
+    return created;
   });
   const preservedEvents = options.preservedEvents ?? [];
   for (const event of preservedEvents) {
@@ -449,8 +459,21 @@ export function createKnowledgeImageV5(
       throw new Error('Preserved V5 event identity mismatch.');
   }
   const eventById = new Map<string, KnowledgeEventV1>();
-  for (const event of base?.events ?? []) eventById.set(event.id, event);
-  for (const event of preservedEvents) eventById.set(event.id, event);
+  for (const event of base?.events ?? [])
+    eventById.set(event.id, {
+      ...event,
+      parents: [...event.parents],
+      provenance: normalizeCborRecord(event.provenance),
+    });
+  for (const event of preservedEvents) {
+    const cloned = {
+      ...event,
+      parents: [...event.parents],
+      provenance: normalizeCborRecord(event.provenance),
+    };
+    validateCreatedEvent(cloned);
+    eventById.set(cloned.id, cloned);
+  }
   for (const event of newEvents) eventById.set(event.id, event);
   const events = [...eventById.values()].sort((a, b) =>
     a.id.localeCompare(b.id)
@@ -471,52 +494,75 @@ export function createKnowledgeImageV5(
   );
   const objectRoot = digestDomain('object-root', canonicalCbor(objectIds));
   const eventRoot = digestDomain('event-root', canonicalCbor(eventIds));
-  const views = options.commitOverrides?.views ??
+  const rawViews = options.commitOverrides?.views ??
     options.views ?? {
       lexical: digestDomain(
         'view',
         canonicalCbor({ kind: 'lexical', objectIds })
       ),
     };
+  const views = asDigestRecord(rawViews);
   const commit: KnowledgeCommitV1 = {
     version: 1,
-    parents,
-    transactionRoot,
-    objectRoot,
-    eventRoot,
+    parents: asDigestArray(parents),
+    transactionRoot: asDigest(transactionRoot),
+    objectRoot: asDigest(objectRoot),
+    eventRoot: asDigest(eventRoot),
     views,
-    schemaRoot:
+    schemaRoot: asDigest(
       options.commitOverrides?.schemaRoot ??
-      digestDomain('schema', canonicalCbor({ version: 1 })),
-    policyRoot:
+        digestDomain('schema', canonicalCbor({ version: 1 }))
+    ),
+    policyRoot: asDigest(
       options.commitOverrides?.policyRoot ??
-      base?.commit.policyRoot ??
-      (options.policy
-        ? knowledgePolicyRootV5(options.policy)
-        : digestDomain('policy', canonicalCbor({ default: 'deny' }))),
-    runtimeContract:
+        base?.commit.policyRoot ??
+        (options.policy
+          ? knowledgePolicyRootV5(options.policy)
+          : digestDomain('policy', canonicalCbor({ default: 'deny' })))
+    ),
+    runtimeContract: asDigest(
       options.commitOverrides?.runtimeContract ??
-      digestDomain('runtime', canonicalCbor({ format: 5, codec: 'cbor-v1' })),
+        digestDomain('runtime', canonicalCbor({ format: 5, codec: 'cbor-v1' }))
+    ),
     sequence: options.sequence ?? (base ? base.commit.sequence + 1 : 1),
     actor,
     objectSegmentDigest,
     eventSegmentDigest,
   };
+  if (
+    typeof commit.actor !== 'string' ||
+    commit.actor.length === 0 ||
+    typeof commit.sequence !== 'number' ||
+    !Number.isSafeInteger(commit.sequence) ||
+    commit.sequence < 1
+  ) {
+    throw new Error('Invalid V5 commit payload.');
+  }
   const commitPayload = canonicalCbor(commitToCbor(commit));
   const commitDigest = digestDomain('commit', commitPayload);
+  const commitSegmentDigest = digestDomain('segment', commitPayload);
   const stateRoot = digestDomain('state', digestBytes(commitDigest));
-  const objectSegment = encodeSegment(OBJECT_SEGMENT, objectPayload);
-  const eventSegment = encodeSegment(EVENT_SEGMENT, eventPayload);
-  const commitSegment = encodeSegment(COMMIT_SEGMENT, commitPayload);
+  if (
+    objectPayload.length > MAX_SEGMENT_SIZE ||
+    eventPayload.length > MAX_SEGMENT_SIZE ||
+    commitPayload.length > MAX_SEGMENT_SIZE
+  ) {
+    throw new Error('Invalid V5 segment length.');
+  }
+  const objectSegment = encodeSegment(OBJECT_SEGMENT, objectPayload, {
+    digest: objectSegmentDigest,
+  });
+  const eventSegment = encodeSegment(EVENT_SEGMENT, eventPayload, {
+    digest: eventSegmentDigest,
+  });
+  const commitSegment = encodeSegment(COMMIT_SEGMENT, commitPayload, {
+    digest: commitSegmentDigest,
+  });
   const dataStart =
     KNOWLEDGE_IMAGE_V5_HEADER_SIZE + KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE * 2;
-  const commitOffset = dataStart + objectSegment.length + eventSegment.length;
-  const bytes = new Uint8Array(
-    dataStart +
-      objectSegment.length +
-      eventSegment.length +
-      commitSegment.length
-  );
+  const eventOffset = dataStart + objectSegment.length;
+  const commitOffset = eventOffset + eventSegment.length;
+  const bytes = new Uint8Array(commitOffset + commitSegment.length);
   bytes.set(getTextEncoder().encode(KNOWLEDGE_IMAGE_V5_MAGIC), 0);
   const header = new DataView(bytes.buffer);
   header.setUint16(8, KNOWLEDGE_IMAGE_V5_VERSION, true);
@@ -524,7 +570,7 @@ export function createKnowledgeImageV5(
   header.setUint16(12, KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE, true);
   header.setUint16(14, 0, true);
   bytes.set(objectSegment, dataStart);
-  bytes.set(eventSegment, dataStart + objectSegment.length);
+  bytes.set(eventSegment, eventOffset);
   bytes.set(commitSegment, commitOffset);
   const superblock = encodeSuperblock(
     1n,
@@ -534,7 +580,45 @@ export function createKnowledgeImageV5(
     stateRoot
   );
   bytes.set(superblock, KNOWLEDGE_IMAGE_V5_HEADER_SIZE);
-  return mountKnowledgeImageV5(bytes);
+  const segments: KnowledgeImageSegment[] = [
+    {
+      kind: OBJECT_SEGMENT,
+      schema: 1,
+      flags: 0,
+      offset: dataStart,
+      length: objectSegment.length,
+      payloadLength: objectPayload.length,
+      digest: objectSegmentDigest,
+    },
+    {
+      kind: EVENT_SEGMENT,
+      schema: 1,
+      flags: 0,
+      offset: eventOffset,
+      length: eventSegment.length,
+      payloadLength: eventPayload.length,
+      digest: eventSegmentDigest,
+    },
+    {
+      kind: COMMIT_SEGMENT,
+      schema: 1,
+      flags: 0,
+      offset: commitOffset,
+      length: commitSegment.length,
+      payloadLength: commitPayload.length,
+      digest: commitSegmentDigest,
+    },
+  ];
+  return {
+    bytes,
+    stateRoot,
+    commitDigest,
+    activeSuperblock: 'A',
+    commit,
+    objects,
+    events,
+    segments,
+  };
 }
 
 export function mountKnowledgeImageV5(
@@ -1042,6 +1126,31 @@ function parseKnowledgeImage(
   };
 }
 
+function normalizeCborRecord(
+  record: Record<string, unknown>
+): Record<string, unknown> {
+  return decodeCanonicalCbor(
+    canonicalCbor(record as unknown as CborValue)
+  ) as Record<string, unknown>;
+}
+
+function validateCreatedEvent(event: KnowledgeEventV1): void {
+  asDigest(event.transactionId);
+  asDigestArray(event.parents);
+  asDigest(event.target);
+  asDigest(event.payload);
+  if (
+    event.version !== 1 ||
+    typeof event.actor !== 'string' ||
+    event.actor.length === 0 ||
+    typeof event.kind !== 'string' ||
+    !Number.isSafeInteger(event.actorCounter) ||
+    event.actorCounter < 1
+  ) {
+    throw new Error('V5 event identity mismatch.');
+  }
+}
+
 function encodeSegment(
   kind: number,
   payload: Uint8Array,
@@ -1049,6 +1158,7 @@ function encodeSegment(
     flags?: number;
     logicalPayload?: Uint8Array;
     schema?: number;
+    digest?: Digest;
   } = {}
 ): Uint8Array {
   const out = new Uint8Array(
@@ -1062,7 +1172,10 @@ function encodeSegment(
   view.setUint8(5, options.schema ?? 1);
   view.setUint16(6, flags, true);
   view.setBigUint64(8, BigInt(payload.length), true);
-  out.set(digestBytes(digestDomain('segment', logicalPayload)), 16);
+  out.set(
+    digestBytes(options.digest ?? digestDomain('segment', logicalPayload)),
+    16
+  );
   out.set(payload, KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE);
   return out;
 }
