@@ -202,6 +202,42 @@ test('verify fails while a withdrawn source is still in the image', (t) => {
   assert.equal(checked.status, 0, checked.stderr);
 });
 
+test('opting out needs only the deleted file and the withdrawn id', (t) => {
+  const parent = tempDir();
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const { dir, built } = prepare(parent);
+  const build = (name) =>
+    run(
+      ['persona', 'build', dir, '--out', path.join(dir, 'dist', name), '--json'],
+      parent
+    );
+  const consentPath = path.join(dir, 'consent.json');
+  const consent = readJson(consentPath);
+  const id = 'exemplars/greeting.md';
+  rmSync(path.join(dir, id));
+  const undeclared = build('undeclared.knolo');
+  assert.notEqual(undeclared.status, 0);
+  assert.match(undeclared.stderr, /consent lists missing source exemplars\/greeting\.md/);
+
+  consent.withdrawn = [id];
+  writeFileSync(consentPath, JSON.stringify(consent, null, 2));
+  const optedOut = build('opted-out.knolo');
+  assert.equal(optedOut.status, 0, optedOut.stderr);
+  const { stateRoot } = JSON.parse(optedOut.stdout);
+  assert.notEqual(stateRoot, built.stateRoot);
+  const checked = run(
+    ['persona', 'verify', path.join(dir, 'dist', 'opted-out.knolo')],
+    parent
+  );
+  assert.equal(checked.status, 0, checked.stderr);
+
+  consent.sources = consent.sources.filter((source) => source.id !== id);
+  writeFileSync(consentPath, JSON.stringify(consent, null, 2));
+  const byHand = build('by-hand.knolo');
+  assert.equal(byHand.status, 0, byHand.stderr);
+  assert.equal(JSON.parse(byHand.stdout).stateRoot, stateRoot);
+});
+
 test('eval prints a score and a receipt without a model', (t) => {
   const parent = tempDir();
   t.after(() => rmSync(parent, { recursive: true, force: true }));

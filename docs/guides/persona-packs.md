@@ -45,7 +45,8 @@ A receipt is an integrity check. It does not mean a claim is proven.
 `SATISFIED` means the evidence requirements were met.
 
 Opt out by deleting the withdrawn file, adding its source id to
-`consent.withdrawn`, and building again. The new image has a new pin. `verify`
+`consent.withdrawn`, and building again. The signed manifest then omits that
+source, so its `sources` entry may stay. The new image has a new pin. `verify`
 fails when a withdrawn source id is still present. `verify --withdrawn <id>`
 adds another id for that check. There is no hosted takedown service.
 

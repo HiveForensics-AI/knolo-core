@@ -420,8 +420,11 @@ async function evalCommand(imageArg, flags) {
 
 export async function buildPersonaPack(dir, { checkObligations = true } = {}) {
   const files = await listPackFiles(dir);
-  const consentFile = JSON.parse(
-    (await readUserFile(path.join(dir, 'consent.json'), MAX_FILE_BYTES)).toString('utf8')
+  const consentFile = dropWithdrawnSources(
+    JSON.parse(
+      (await readUserFile(path.join(dir, 'consent.json'), MAX_FILE_BYTES)).toString('utf8')
+    ),
+    files
   );
   const profile = JSON.parse(
     (await readFile(path.join(dir, 'persona.json'))).toString('utf8')
@@ -718,6 +721,20 @@ function personaPolicy(name) {
       { effect: 'allow', action: 'read', principal, kind: 'metadata' },
     ],
   };
+}
+
+// Opting out deletes a file and adds its id to `withdrawn`. The entry in
+// `sources` has no file to describe any more, so the signed manifest omits it.
+function dropWithdrawnSources(consent, files) {
+  if (!Array.isArray(consent?.withdrawn) || !Array.isArray(consent.sources)) {
+    return consent;
+  }
+  const withdrawn = new Set(consent.withdrawn);
+  const present = new Set(files.map((file) => file.source));
+  const sources = consent.sources.filter(
+    (source) => !withdrawn.has(source?.id) || present.has(source.id)
+  );
+  return { ...consent, sources };
 }
 
 function validateConsent(consent, files) {
