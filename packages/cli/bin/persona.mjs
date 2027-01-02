@@ -1,3 +1,4 @@
+import { types } from 'node:util';
 /**
  * knolo persona init | build | verify | eval
  *
@@ -15,14 +16,21 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const EXTENSIONS = new Set(['.md', '.txt', '.json']);
-const SKIP_FILES = new Set(['consent.json', 'fixtures.json', 'creator-private.pem']);
+const SKIP_FILES = new Set([
+  'consent.json',
+  'fixtures.json',
+  'creator-private.pem',
+]);
 const METADATA_SOURCES = new Map([
   ['consent', 'consent.json'],
   ['contract', 'kite-contract'],
   ['rules', 'kite-rules'],
 ]);
 const METADATA_ROLES = new Set(METADATA_SOURCES.keys());
-const RESERVED_CHUNK_SOURCES = new Set([...SKIP_FILES, ...METADATA_SOURCES.values()]);
+const RESERVED_CHUNK_SOURCES = new Set([
+  ...SKIP_FILES,
+  ...METADATA_SOURCES.values(),
+]);
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
@@ -122,7 +130,9 @@ export async function runPersonaCli(argv) {
     }
   }
   if (positionals.length > 2) {
-    throw new Error(`Unexpected persona argument "${positionals[2]}".\n${USAGE}`);
+    throw new Error(
+      `Unexpected persona argument "${positionals[2]}".\n${USAGE}`
+    );
   }
   if (sub === 'init') return initPersona(positionals[1], flags);
   if (sub === 'build') return buildCommand(positionals[1], flags);
@@ -171,7 +181,9 @@ export async function answerPersona(
   }
   let exemplars;
   try {
-    exemplars = retrieveExemplars(inspected, flags.situation, prompt).map(checkedExcerpt);
+    exemplars = retrieveExemplars(inspected, flags.situation, prompt).map(
+      checkedExcerpt
+    );
   } catch (error) {
     printError(error instanceof Error ? error.message : String(error));
     return { exitCode: 1, modelCalled: false };
@@ -191,14 +203,23 @@ export async function answerPersona(
     );
     return { exitCode: 1, modelCalled: false };
   }
-  const base = (flags.baseUrl || env.KNOLO_MODEL_BASE_URL || 'http://127.0.0.1:11434/v1').replace(
-    /\/$/u,
-    ''
-  );
+  const base = (
+    flags.baseUrl ||
+    env.KNOLO_MODEL_BASE_URL ||
+    'http://127.0.0.1:11434/v1'
+  ).replace(/\/$/u, '');
   const headers = { 'content-type': 'application/json' };
   const apiKey =
-    typeof env.KNOLO_MODEL_API_KEY === 'string' ? env.KNOLO_MODEL_API_KEY.trim() : '';
-  if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+    typeof env.KNOLO_MODEL_API_KEY === 'string'
+      ? env.KNOLO_MODEL_API_KEY.trim()
+      : '';
+  if (apiKey) {
+    if (/[\r\n\0]/u.test(apiKey)) {
+      printError('KNOLO_MODEL_API_KEY must not contain CR, LF, or NUL.');
+      return { exitCode: 1, modelCalled: false };
+    }
+    headers.authorization = `Bearer ${apiKey}`;
+  }
   let modelResponse;
   try {
     modelResponse = await fetchImpl(`${base}/chat/completions`, {
@@ -225,7 +246,9 @@ export async function answerPersona(
     printError('refusing reply that omits the disclosure line');
     return { exitCode: 1, modelCalled: true };
   }
-  const leaked = inspected.bannedTopics.find((topic) => mentionsTopic(answer, topic));
+  const leaked = inspected.bannedTopics.find((topic) =>
+    mentionsTopic(answer, topic)
+  );
   if (leaked) {
     printError(`refusing reply that discusses banned topic: ${leaked}`);
     return { exitCode: 1, modelCalled: true };
@@ -318,9 +341,15 @@ async function initPersona(name, flags) {
       },
     ],
   };
-  await writeFile(path.join(dir, 'persona.json'), pretty(profile), { mode: 0o644 });
-  await writeFile(path.join(dir, 'disclosure.txt'), `${DISCLOSURE}\n`, { mode: 0o644 });
-  await writeFile(path.join(dir, 'boundaries.json'), pretty(boundaries), { mode: 0o644 });
+  await writeFile(path.join(dir, 'persona.json'), pretty(profile), {
+    mode: 0o644,
+  });
+  await writeFile(path.join(dir, 'disclosure.txt'), `${DISCLOSURE}\n`, {
+    mode: 0o644,
+  });
+  await writeFile(path.join(dir, 'boundaries.json'), pretty(boundaries), {
+    mode: 0o644,
+  });
   await writeFile(
     path.join(dir, 'exemplars', 'greeting.md'),
     'Situation: greeting\n\nHey, glad you asked.\n',
@@ -331,9 +360,15 @@ async function initPersona(name, flags) {
     'Situation: faq\n\nGlad you asked. The short answer stays on the pinned page.\n',
     { mode: 0o644 }
   );
-  await writeFile(path.join(dir, 'consent.json'), pretty(consent), { mode: 0o644 });
-  await writeFile(path.join(dir, 'fixtures.json'), pretty(fixtures), { mode: 0o644 });
-  await writeFile(path.join(dir, 'creator-private.pem'), privatePem, { mode: 0o600 });
+  await writeFile(path.join(dir, 'consent.json'), pretty(consent), {
+    mode: 0o644,
+  });
+  await writeFile(path.join(dir, 'fixtures.json'), pretty(fixtures), {
+    mode: 0o644,
+  });
+  await writeFile(path.join(dir, 'creator-private.pem'), privatePem, {
+    mode: 0o600,
+  });
   if (flags.json) console.log(JSON.stringify({ ok: true, name }));
   else console.log(`wrote ${name}`);
 }
@@ -421,12 +456,18 @@ async function evalCommand(imageArg, flags) {
 export async function buildPersonaPack(dir, { checkObligations = true } = {}) {
   const files = await listPackFiles(dir);
   const consentFile = JSON.parse(
-    (await readUserFile(path.join(dir, 'consent.json'), MAX_FILE_BYTES)).toString('utf8')
+    (
+      await readUserFile(path.join(dir, 'consent.json'), MAX_FILE_BYTES)
+    ).toString('utf8')
   );
   const profile = JSON.parse(
     (await readFile(path.join(dir, 'persona.json'))).toString('utf8')
   );
-  if (!profile || typeof profile.name !== 'string' || !NAME.test(profile.name)) {
+  if (
+    !profile ||
+    typeof profile.name !== 'string' ||
+    !NAME.test(profile.name)
+  ) {
     throw new Error(
       'PERSONA_NAME: use lowercase letters, digits, and single hyphens.'
     );
@@ -451,7 +492,9 @@ export async function buildPersonaPack(dir, { checkObligations = true } = {}) {
   }
   // KITE searches chunk text. Contract, rules, and consent stay metadata so
   // their own terms cannot satisfy the obligations.
-  objects.push(metadataObject(profile.name, 'kite-contract', 'contract', CONTRACT));
+  objects.push(
+    metadataObject(profile.name, 'kite-contract', 'contract', CONTRACT)
+  );
   objects.push(metadataObject(profile.name, 'kite-rules', 'rules', RULES));
   objects.push(metadataObject(profile.name, 'consent.json', 'consent', signed));
   const core = await loadCore();
@@ -487,7 +530,9 @@ async function inspectPersona(bytes, { withdrawn, failWithdrawn, failUnmet }) {
   validateConsent(consent, chunkFiles);
   const contract = parseJsonObject(contractObject.bytes, 'contract');
   if (canonical(contract) !== canonical(CONTRACT)) {
-    throw new Error('PERSONA_PACK: contract does not match the persona KITE contract.');
+    throw new Error(
+      'PERSONA_PACK: contract does not match the persona KITE contract.'
+    );
   }
   const rules = parseJsonObject(rulesObject.bytes, 'rules');
   if (canonical(rules) !== canonical(RULES)) {
@@ -525,7 +570,10 @@ async function inspectPersona(bytes, { withdrawn, failWithdrawn, failUnmet }) {
   if (!disclosure) {
     throw new Error('PERSONA_PACK: disclosure must be non-empty.');
   }
-  const profile = parseJsonObject(chunkObjectByRole(image, 'profile').bytes, 'profile');
+  const profile = parseJsonObject(
+    chunkObjectByRole(image, 'profile').bytes,
+    'profile'
+  );
   if (typeof profile.name !== 'string' || !NAME.test(profile.name)) {
     throw new Error(
       'PERSONA_NAME: use lowercase letters, digits, and single hyphens.'
@@ -543,7 +591,9 @@ async function inspectPersona(bytes, { withdrawn, failWithdrawn, failUnmet }) {
           objects: [],
         }).commit.policyRoot;
   if (image.commit?.policyRoot !== expectedPolicyRoot) {
-    throw new Error('PERSONA_PACK: image policy root does not match the persona policy.');
+    throw new Error(
+      'PERSONA_PACK: image policy root does not match the persona policy.'
+    );
   }
   for (const object of image.objects) {
     if (
@@ -555,7 +605,10 @@ async function inspectPersona(bytes, { withdrawn, failWithdrawn, failUnmet }) {
       );
     }
   }
-  const boundaries = parseJsonObject(chunkObjectByRole(image, 'boundaries').bytes, 'boundaries');
+  const boundaries = parseJsonObject(
+    chunkObjectByRole(image, 'boundaries').bytes,
+    'boundaries'
+  );
   if (
     boundaries.bannedTopics !== undefined &&
     (!Array.isArray(boundaries.bannedTopics) ||
@@ -593,7 +646,9 @@ function collectImageChunks(image) {
     const role = object.meta?.role;
     if (object.kind === 'metadata') {
       if (typeof role !== 'string' || !METADATA_ROLES.has(role)) {
-        throw new Error(`PERSONA_PACK: unexpected metadata role ${String(role)}.`);
+        throw new Error(
+          `PERSONA_PACK: unexpected metadata role ${String(role)}.`
+        );
       }
       if (object.meta?.source !== METADATA_SOURCES.get(role)) {
         throw new Error(`PERSONA_PACK: invalid metadata source for ${role}.`);
@@ -601,7 +656,9 @@ function collectImageChunks(image) {
       continue;
     }
     if (object.kind !== 'chunk') {
-      throw new Error(`PERSONA_PACK: unsupported object kind ${String(object.kind)}.`);
+      throw new Error(
+        `PERSONA_PACK: unsupported object kind ${String(object.kind)}.`
+      );
     }
     if (typeof role !== 'string' || !role.trim() || role !== role.trim()) {
       throw new Error('PERSONA_PACK: chunk is missing role.');
@@ -614,7 +671,9 @@ function collectImageChunks(image) {
       throw new Error(`PERSONA_PACK: invalid chunk source ${String(source)}.`);
     }
     if (isReservedChunkSource(source)) {
-      throw new Error(`PERSONA_PACK: reserved source cannot be a chunk: ${source}.`);
+      throw new Error(
+        `PERSONA_PACK: reserved source cannot be a chunk: ${source}.`
+      );
     }
     if (seenSources.has(source)) {
       throw new Error(`PERSONA_PACK: duplicate chunk source ${source}.`);
@@ -624,7 +683,9 @@ function collectImageChunks(image) {
     const situation = object.meta?.situation;
     if (
       situation !== undefined &&
-      (typeof situation !== 'string' || !situation.trim() || situation !== situation.trim())
+      (typeof situation !== 'string' ||
+        !situation.trim() ||
+        situation !== situation.trim())
     ) {
       throw new Error(`PERSONA_PACK: invalid situation for ${source}.`);
     }
@@ -638,7 +699,9 @@ function isSafeSourceId(id) {
   if (id.includes('\\') || /[\u0000-\u001f\u007f]/u.test(id)) return false;
   if (id.startsWith('/') || id.endsWith('/')) return false;
   const segments = id.split('/');
-  return !segments.some((segment) => !segment || segment === '.' || segment === '..');
+  return !segments.some(
+    (segment) => !segment || segment === '.' || segment === '..'
+  );
 }
 
 function isReservedChunkSource(source) {
@@ -722,10 +785,14 @@ function personaPolicy(name) {
 
 function validateConsent(consent, files) {
   if (!consent || consent.format !== 'knolo-persona-consent-1') {
-    throw new Error('PERSONA_PACK: consent format is not knolo-persona-consent-1.');
+    throw new Error(
+      'PERSONA_PACK: consent format is not knolo-persona-consent-1.'
+    );
   }
   if (consent.training !== false) {
-    throw new Error('PERSONA_PACK: a persona pack cannot train or fine-tune a model.');
+    throw new Error(
+      'PERSONA_PACK: a persona pack cannot train or fine-tune a model.'
+    );
   }
   if (typeof consent.allowedUse !== 'string' || !consent.allowedUse.trim()) {
     throw new Error('PERSONA_PACK: consent needs an allowed use.');
@@ -738,7 +805,9 @@ function validateConsent(consent, files) {
   }
   for (const id of consent.withdrawn) {
     if (typeof id !== 'string' || !id.trim() || id !== id.trim()) {
-      throw new Error('PERSONA_PACK: consent withdrawn entries must be non-empty strings.');
+      throw new Error(
+        'PERSONA_PACK: consent withdrawn entries must be non-empty strings.'
+      );
     }
   }
   const byId = new Map();
@@ -759,7 +828,9 @@ function validateConsent(consent, files) {
       throw new Error(`PERSONA_PACK: invalid consent source id ${source.id}.`);
     }
     if (isReservedChunkSource(source.id)) {
-      throw new Error(`PERSONA_PACK: reserved source cannot be a chunk: ${source.id}.`);
+      throw new Error(
+        `PERSONA_PACK: reserved source cannot be a chunk: ${source.id}.`
+      );
     }
     if (METADATA_ROLES.has(source.role.toLowerCase())) {
       throw new Error(`PERSONA_PACK: ${source.role} must be metadata.`);
@@ -769,7 +840,9 @@ function validateConsent(consent, files) {
       !source.owner.trim() ||
       source.owner !== source.owner.trim()
     ) {
-      throw new Error(`PERSONA_PACK: consent source ${source.id} needs an owner.`);
+      throw new Error(
+        `PERSONA_PACK: consent source ${source.id} needs an owner.`
+      );
     }
     if (
       source.situation !== undefined &&
@@ -783,7 +856,10 @@ function validateConsent(consent, files) {
       throw new Error(`PERSONA_PACK: duplicate consent source ${source.id}.`);
     }
     byId.set(source.id, source);
-    if (source.owner !== 'creator' || source.role.toLowerCase() === 'correspondence') {
+    if (
+      source.owner !== 'creator' ||
+      source.role.toLowerCase() === 'correspondence'
+    ) {
       if (!validConsentRecord(source.consentRecord)) {
         throw new Error(
           `third-party correspondence without a consent record: ${source.id}`
@@ -796,20 +872,27 @@ function validateConsent(consent, files) {
     if (!declared) throw new Error(`missing consent record: ${file.source}`);
     if (file.role !== undefined) {
       if (file.role !== declared.role) {
-        throw new Error(`PERSONA_PACK: chunk role mismatch for ${file.source}.`);
+        throw new Error(
+          `PERSONA_PACK: chunk role mismatch for ${file.source}.`
+        );
       }
       const expectedSituation =
         typeof declared.situation === 'string' && declared.situation
           ? declared.situation
           : undefined;
       if (file.situation !== expectedSituation) {
-        throw new Error(`PERSONA_PACK: chunk situation mismatch for ${file.source}.`);
+        throw new Error(
+          `PERSONA_PACK: chunk situation mismatch for ${file.source}.`
+        );
       }
     }
   }
+  const fileSources = new Set(files.map((file) => file.source));
   for (const source of consent.sources) {
-    if (!files.some((file) => file.source === source.id)) {
-      throw new Error(`PERSONA_PACK: consent lists missing source ${source.id}.`);
+    if (!fileSources.has(source.id)) {
+      throw new Error(
+        `PERSONA_PACK: consent lists missing source ${source.id}.`
+      );
     }
   }
 }
@@ -817,12 +900,12 @@ function validateConsent(consent, files) {
 function validConsentRecord(record) {
   return Boolean(
     record &&
-      typeof record === 'object' &&
-      !Array.isArray(record) &&
-      typeof record.party === 'string' &&
-      record.party.trim() &&
-      typeof record.allows === 'string' &&
-      record.allows.trim()
+    typeof record === 'object' &&
+    !isArraySafe(record) &&
+    typeof record.party === 'string' &&
+    record.party.trim() &&
+    typeof record.allows === 'string' &&
+    record.allows.trim()
   );
 }
 
@@ -836,8 +919,10 @@ async function signConsent(dir, consent) {
     }
     pem = await readFile(keyPath);
   } catch (error) {
-    if (error && error.code === 'ENOENT') throw new Error('missing creator signature');
-    if (error instanceof Error && error.message === 'missing creator signature') throw error;
+    if (error && error.code === 'ENOENT')
+      throw new Error('missing creator signature');
+    if (error instanceof Error && error.message === 'missing creator signature')
+      throw error;
     throw error;
   }
   const signed = normalizeConsent(consent);
@@ -878,7 +963,10 @@ function assertSignature(stored) {
   if (signature.toString('base64') !== stored.signature) {
     throw new Error('PERSONA_SIGNATURE_INVALID: malformed base64 signature.');
   }
-  if (signature.length !== 64 || signature.toString('base64') !== stored.signature) {
+  if (
+    signature.length !== 64 ||
+    signature.toString('base64') !== stored.signature
+  ) {
     throw new Error('invalid creator signature');
   }
   const body = normalizeConsent(stored);
@@ -910,7 +998,8 @@ function parseEd25519PublicKey(pem) {
 
 function signatureValid(digest, publicKey, signature) {
   const key = parseEd25519PublicKey(publicKey);
-  if (!key || !Buffer.isBuffer(signature) || signature.length !== 64) return false;
+  if (!key || !Buffer.isBuffer(signature) || signature.length !== 64)
+    return false;
   try {
     return crypto.verify(null, digest, key, signature) === true;
   } catch {
@@ -921,7 +1010,9 @@ function signatureValid(digest, publicKey, signature) {
 function normalizeConsent(consent) {
   const body = JSON.parse(JSON.stringify(consent));
   delete body.signature;
-  body.sources = [...body.sources].sort((left, right) => compareText(left.id, right.id));
+  body.sources = [...body.sources].sort((left, right) =>
+    compareText(left.id, right.id)
+  );
   body.withdrawn = [...new Set(body.withdrawn)].sort(compareText);
   return body;
 }
@@ -936,8 +1027,33 @@ function retrieveExemplars(inspected, situation, prompt) {
   );
 }
 
-function filterExemplars(inspected, expression, situation) {
+function buildExemplarIndex(objects) {
+  const byId = new Map();
+  for (let index = 0; index < objects.length; index += 1) {
+    const object = objects[index];
+    if (object.kind === 'chunk' && object.meta?.role === 'exemplar') {
+      byId.set(object.id, { object, index });
+    }
+  }
+  return byId;
+}
+
+function filterExemplars(inspected, expression, situation, exemplarsById) {
   const result = inspected.query(inspected.image, expression);
+  if (exemplarsById) {
+    const seen = new Set();
+    const matched = [];
+    for (const hit of result.hits) {
+      if (seen.has(hit.objectId)) continue;
+      seen.add(hit.objectId);
+      const entry = exemplarsById.get(hit.objectId);
+      if (entry && (!situation || entry.object.meta.situation === situation)) {
+        matched.push(entry);
+      }
+    }
+    matched.sort((left, right) => left.index - right.index);
+    return matched.map((entry) => entry.object);
+  }
   const found = new Set(result.hits.map((hit) => hit.objectId));
   return inspected.image.objects.filter(
     (object) =>
@@ -973,7 +1089,11 @@ function checkedExcerpt(object) {
 }
 
 function scoreFixtures(inspected, fixtures) {
-  if (!fixtures || !Array.isArray(fixtures.cases) || fixtures.cases.length === 0) {
+  if (
+    !fixtures ||
+    !isArraySafe(fixtures.cases) ||
+    fixtures.cases.length === 0
+  ) {
     throw new Error('PERSONA_EVAL: fixtures need cases.');
   }
   const catchphrases = Array.isArray(inspected.profile.catchphrases)
@@ -992,21 +1112,34 @@ function scoreFixtures(inspected, fixtures) {
     const emoji = emojiScore(item.creator, item.bot);
     const greeting = edgeScore(item.creator, item.bot);
     const phrase = catchphraseScore(catchphrases, item.bot);
-    const banned = inspected.bannedTopics.some((topic) => mentionsTopic(item.bot, topic))
+    const banned = inspected.bannedTopics.some((topic) =>
+      mentionsTopic(item.bot, topic)
+    )
       ? 0
       : 1;
     return (length + emoji + greeting + phrase + banned) / 5;
   });
-  const score = round4(scores.reduce((sum, value) => sum + value, 0) / scores.length);
+  const score = round4(
+    scores.reduce((sum, value) => sum + value, 0) / scores.length
+  );
   const excerpts = [];
+  const seenExcerpts = new Set();
+  const seenSituations = new Set();
+  const exemplarsById = buildExemplarIndex(inspected.image.objects);
   for (const item of fixtures.cases) {
     if (typeof item.situation !== 'string' || !item.situation.trim()) continue;
+    if (seenSituations.has(item.situation)) continue;
+    seenSituations.add(item.situation);
     for (const object of filterExemplars(
       inspected,
       `FROM chunk SEARCH ${JSON.stringify(item.situation)} LIMIT 20`,
-      item.situation
+      item.situation,
+      exemplarsById
     )) {
-      if (!excerpts.includes(object.id)) excerpts.push(object.id);
+      if (!seenExcerpts.has(object.id)) {
+        seenExcerpts.add(object.id);
+        excerpts.push(object.id);
+      }
     }
   }
   excerpts.sort(compareText);
@@ -1029,7 +1162,12 @@ function emojiScore(creator, bot) {
 
 function edgeScore(creator, bot) {
   const greeting = edgeMatch(creator, bot, ['hey', 'hi', 'hello'], true);
-  const signoff = edgeMatch(creator, bot, ['thanks', 'thank', 'bye', 'cheers'], false);
+  const signoff = edgeMatch(
+    creator,
+    bot,
+    ['thanks', 'thank', 'bye', 'cheers'],
+    false
+  );
   return (greeting + signoff) / 2;
 }
 
@@ -1052,7 +1190,10 @@ function catchphraseScore(phrases, bot) {
   if (phrases.length === 0) return 1;
   const haystack = bot.toLowerCase();
   const hits = phrases.filter(
-    (phrase) => typeof phrase === 'string' && phrase && haystack.includes(phrase.toLowerCase())
+    (phrase) =>
+      typeof phrase === 'string' &&
+      phrase &&
+      haystack.includes(phrase.toLowerCase())
   );
   return hits.length / phrases.length;
 }
@@ -1071,7 +1212,10 @@ function mentionsTopic(text, topic) {
   const trimmed = topic.trim();
   if (!trimmed) return false;
   const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu').test(text);
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`,
+    'iu'
+  ).test(text);
 }
 
 function round4(value) {
@@ -1107,17 +1251,277 @@ function userPrompt(prompt, inspected, exemplars) {
   ].join('\n');
 }
 
+const MAX_MODEL_RESPONSE_BYTES = 4 * 1024 * 1024;
+const MAX_CANONICAL_DEPTH = 64;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
+const OBJ_KEYS = Object.keys;
+const IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const SENTINEL_OBJ = {};
+const WELL_KNOWN_SYMBOLS = new Set(
+  Object.getOwnPropertyNames(Symbol)
+    .map((key) => Symbol[key])
+    .filter((sym) => typeof sym === 'symbol')
+);
+const DOM_EXCEPTION_GETTER = (() => {
+  if (typeof DOMException !== 'function' || !DOMException.prototype) {
+    return undefined;
+  }
+  let nullProbe;
+  let objProbe;
+  try {
+    nullProbe = Object.setPrototypeOf(new DOMException(''), null);
+    objProbe = Object.setPrototypeOf(new DOMException(''), Object.prototype);
+  } catch {
+    return undefined;
+  }
+  const plainEmpty = {};
+  const plainSpoof = { name: 'x', message: 'y', code: 1 };
+  for (const prop of ['name', 'message', 'code']) {
+    const getter = Object.getOwnPropertyDescriptor(
+      DOMException.prototype,
+      prop
+    )?.get;
+    if (typeof getter !== 'function') continue;
+    let throwsOnEmpty = false;
+    let throwsOnSpoof = false;
+    try {
+      REFLECT_APPLY(getter, plainEmpty, []);
+    } catch {
+      throwsOnEmpty = true;
+    }
+    try {
+      REFLECT_APPLY(getter, plainSpoof, []);
+    } catch {
+      throwsOnSpoof = true;
+    }
+    if (!throwsOnEmpty || !throwsOnSpoof) continue;
+    try {
+      REFLECT_APPLY(getter, nullProbe, []);
+      REFLECT_APPLY(getter, objProbe, []);
+      return getter;
+    } catch {
+      // getter does not succeed on stripped DOMException
+    }
+  }
+  return undefined;
+})();
+const DOM_EXCEPTION_BRAND_SYMBOLS = (() => {
+  if (typeof DOMException !== 'function') return [];
+  try {
+    return Object.getOwnPropertySymbols(new DOMException('')).filter(
+      (sym) => !WELL_KNOWN_SYMBOLS.has(sym)
+    );
+  } catch {
+    return [];
+  }
+})();
+
+function hasDomExceptionBrand(value) {
+  if (DOM_EXCEPTION_GETTER) {
+    try {
+      REFLECT_APPLY(DOM_EXCEPTION_GETTER, value, []);
+      return true;
+    } catch {
+      // not a DOMException via prototype brand getter
+    }
+  }
+  for (const sym of DOM_EXCEPTION_BRAND_SYMBOLS) {
+    try {
+      if (REFLECT_APPLY(HAS_OWN, value, [sym])) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isArraySafe(value) {
+  try {
+    return IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value) {
+  if (
+    types.isNativeError(value) ||
+    types.isDate(value) ||
+    types.isMap(value) ||
+    types.isSet(value) ||
+    types.isRegExp(value) ||
+    types.isPromise(value) ||
+    types.isWeakMap(value) ||
+    types.isWeakSet(value) ||
+    types.isBoxedPrimitive(value) ||
+    types.isArrayBuffer(value) ||
+    types.isSharedArrayBuffer(value) ||
+    types.isDataView(value) ||
+    types.isTypedArray(value) ||
+    types.isArgumentsObject(value) ||
+    types.isGeneratorObject(value) ||
+    types.isMapIterator(value) ||
+    types.isSetIterator(value) ||
+    types.isModuleNamespaceObject(value)
+  ) {
+    return true;
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  if (URL_HREF) {
+    try {
+      REFLECT_APPLY(URL_HREF, value, []);
+      return true;
+    } catch {
+      // not a URL
+    }
+  }
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['k']);
+      return true;
+    } catch {
+      // not a URLSearchParams
+    }
+  }
+  if (hasDomExceptionBrand(value)) {
+    return true;
+  }
+  return false;
+}
+
+function isPlainCanonicalObject(value) {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (IS_ARRAY(value)) return false;
+    if (hasExoticBrand(value)) return false;
+    const proto = OBJ_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (proto !== null && REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) {
+      return false;
+    }
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function readModelAnswer(modelResponse) {
+  let ok = false;
+  try {
+    ok = Boolean(modelResponse?.ok);
+  } catch {
+    return '';
+  }
+  if (!ok) return '';
+  try {
+    const declared = modelResponse.headers?.get?.('content-length');
+    if (typeof declared === 'string') {
+      const trimmed = declared.trim();
+      if (/^\d+$/u.test(trimmed)) {
+        const parsedLen = Number(trimmed);
+        if (
+          !Number.isSafeInteger(parsedLen) ||
+          parsedLen > MAX_MODEL_RESPONSE_BYTES
+        ) {
+          return '';
+        }
+      }
+    }
+  } catch {
+    return '';
+  }
   let modelBody;
   try {
     const text =
-      typeof modelResponse?.text === 'function' ? await modelResponse.text() : '';
+      typeof modelResponse?.text === 'function'
+        ? await modelResponse.text()
+        : '';
+    if (
+      typeof text !== 'string' ||
+      Buffer.byteLength(text, 'utf8') > MAX_MODEL_RESPONSE_BYTES
+    ) {
+      return '';
+    }
     modelBody = text ? JSON.parse(text) : undefined;
   } catch {
     modelBody = undefined;
   }
-  const content = modelBody?.choices?.[0]?.message?.content;
-  if (!modelResponse?.ok || typeof content !== 'string') return '';
+  if (!isPlainCanonicalObject(modelBody)) return '';
+  let choices;
+  try {
+    choices = REFLECT_APPLY(HAS_OWN, modelBody, ['choices'])
+      ? modelBody.choices
+      : undefined;
+  } catch {
+    return '';
+  }
+  if (!isArraySafe(choices)) return '';
+  let firstChoice;
+  try {
+    firstChoice =
+      choices.length > 0 && REFLECT_APPLY(HAS_OWN, choices, [0])
+        ? choices[0]
+        : undefined;
+  } catch {
+    return '';
+  }
+  if (!isPlainCanonicalObject(firstChoice)) return '';
+  let message;
+  try {
+    message = REFLECT_APPLY(HAS_OWN, firstChoice, ['message'])
+      ? firstChoice.message
+      : undefined;
+  } catch {
+    return '';
+  }
+  if (!isPlainCanonicalObject(message)) return '';
+  let content;
+  try {
+    content = REFLECT_APPLY(HAS_OWN, message, ['content'])
+      ? message.content
+      : undefined;
+  } catch {
+    return '';
+  }
+  if (typeof content !== 'string') return '';
   return content.trim();
 }
 
@@ -1131,7 +1535,11 @@ async function listPackFiles(dir) {
     const entries = await readdir(current, { withFileTypes: true });
     entries.sort((left, right) => compareText(left.name, right.name));
     for (const entry of entries) {
-      if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist') {
+      if (
+        entry.name.startsWith('.') ||
+        entry.name === 'node_modules' ||
+        entry.name === 'dist'
+      ) {
         continue;
       }
       const full = path.join(current, entry.name);
@@ -1158,20 +1566,95 @@ async function listPackFiles(dir) {
   return files;
 }
 
-function canonical(value) {
+export function canonical(value, seen = new Set(), depth = 0) {
+  if (depth > MAX_CANONICAL_DEPTH) {
+    throw new Error('PERSONA_PACK: value exceeds canonical nesting depth.');
+  }
   if (value === null) return 'null';
   const kind = typeof value;
   if (kind === 'string' || kind === 'boolean') return JSON.stringify(value);
   if (kind === 'number') {
-    if (!Number.isFinite(value)) throw new Error('PERSONA_PACK: value is not canonical.');
+    if (!Number.isFinite(value) || Object.is(value, -0)) {
+      throw new Error('PERSONA_PACK: value is not canonical.');
+    }
     return JSON.stringify(value);
   }
-  if (Array.isArray(value)) return `[${value.map((item) => canonical(item)).join(',')}]`;
   if (kind === 'object') {
-    const keys = Object.keys(value)
-      .filter((key) => value[key] !== undefined)
-      .sort(compareText);
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+    if (seen.has(value)) {
+      throw new Error('PERSONA_PACK: value contains a circular reference.');
+    }
+    seen.add(value);
+    try {
+      let isArr;
+      try {
+        isArr = IS_ARRAY(value);
+      } catch {
+        throw new Error('PERSONA_PACK: value is not canonical.');
+      }
+      if (isArr) {
+        let len;
+        try {
+          len = value.length;
+        } catch {
+          throw new Error('PERSONA_PACK: value is not canonical.');
+        }
+        if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+          throw new Error('PERSONA_PACK: value is not canonical.');
+        }
+        const items = [];
+        for (let i = 0; i < len; i += 1) {
+          let hasItem;
+          let item;
+          try {
+            hasItem = Boolean(REFLECT_APPLY(HAS_OWN, value, [i]));
+            item = hasItem ? value[i] : undefined;
+          } catch {
+            throw new Error('PERSONA_PACK: value is not canonical.');
+          }
+          if (!hasItem) {
+            throw new Error('PERSONA_PACK: value is not canonical.');
+          }
+          items.push(canonical(item, seen, depth + 1));
+        }
+        let endLen;
+        try {
+          endLen = value.length;
+        } catch {
+          throw new Error('PERSONA_PACK: value is not canonical.');
+        }
+        if (!Object.is(endLen, len)) {
+          throw new Error('PERSONA_PACK: value is not canonical.');
+        }
+        return `[${items.join(',')}]`;
+      }
+      if (!isPlainCanonicalObject(value)) {
+        throw new Error('PERSONA_PACK: value is not canonical.');
+      }
+      let keys;
+      try {
+        keys = OBJ_KEYS(value).sort(compareText);
+      } catch {
+        throw new Error('PERSONA_PACK: value is not canonical.');
+      }
+      const pairs = [];
+      for (let i = 0; i < keys.length; i += 1) {
+        const key = keys[i];
+        let entry;
+        try {
+          if (!REFLECT_APPLY(HAS_OWN, value, [key])) continue;
+          entry = value[key];
+        } catch {
+          throw new Error('PERSONA_PACK: value is not canonical.');
+        }
+        if (entry === undefined) continue;
+        pairs.push(
+          `${JSON.stringify(key)}:${canonical(entry, seen, depth + 1)}`
+        );
+      }
+      return `{${pairs.join(',')}}`;
+    } finally {
+      seen.delete(value);
+    }
   }
   throw new Error('PERSONA_PACK: value is not canonical.');
 }
@@ -1199,14 +1682,64 @@ async function readUserFile(file, maxBytes) {
   if (!file) throw new Error('PERSONA_PACK: missing file.');
   const resolved = path.resolve(process.cwd(), file);
   const stat = await lstat(resolved);
-  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('PERSONA_PACK: expected a file.');
-  if (stat.size > maxBytes) throw new Error('PERSONA_PACK: file is larger than the limit.');
+  if (!stat.isFile() || stat.isSymbolicLink())
+    throw new Error('PERSONA_PACK: expected a file.');
+  if (stat.size > maxBytes)
+    throw new Error('PERSONA_PACK: file is larger than the limit.');
   return readFile(resolved);
 }
 
-function parseArgs(argv) {
+function snapshotArgv(argv) {
+  if (!isArraySafe(argv)) {
+    throw new Error('Persona arguments must be an array of strings.');
+  }
+  let len;
+  try {
+    len = argv.length;
+  } catch {
+    throw new Error('Persona arguments must be an array of strings.');
+  }
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new Error('Persona arguments must be an array of strings.');
+  }
+  const out = [];
+  for (let i = 0; i < len; i += 1) {
+    let hasArg;
+    let arg;
+    try {
+      hasArg = Boolean(REFLECT_APPLY(HAS_OWN, argv, [i]));
+      arg = hasArg ? argv[i] : undefined;
+    } catch {
+      throw new Error('Persona arguments must be strings.');
+    }
+    if (!hasArg || typeof arg !== 'string') {
+      throw new Error('Persona arguments must be strings.');
+    }
+    if (arg.includes('\0')) {
+      throw new Error('Persona arguments must not contain NUL bytes.');
+    }
+    out.push(arg);
+  }
+  let endLen;
+  try {
+    endLen = argv.length;
+  } catch {
+    throw new Error('Persona arguments must not mutate during parsing.');
+  }
+  if (!Object.is(endLen, len)) {
+    throw new Error('Persona arguments must not mutate during parsing.');
+  }
+  return out;
+}
+
+function parseArgs(rawArgv) {
+  const argv = snapshotArgv(rawArgv);
   const positionals = [];
-  const flags = { withdrawn: [], json: false, help: false };
+  const flags = Object.assign(Object.create(null), {
+    withdrawn: [],
+    json: false,
+    help: false,
+  });
   const seenFlags = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -1232,16 +1765,22 @@ function parseArgs(argv) {
     } else if (arg === '--withdrawn') {
       flags.withdrawn.push(takeValue(argv, ++index, '--withdrawn'));
       seenFlags.push('--withdrawn');
-    } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+    } else if (
+      arg.startsWith('--') ||
+      (arg.startsWith('-') && arg.length > 1)
+    ) {
       throw new Error(`Unknown persona option "${arg}".\n${USAGE}`);
-    }
-    else positionals.push(arg);
+    } else positionals.push(arg);
   }
   return { positionals, flags, seenFlags };
 }
 
-function parseChatArgs(argv) {
-  const flags = { help: false, evidence: false };
+function parseChatArgs(rawArgv) {
+  const argv = snapshotArgv(rawArgv);
+  const flags = Object.assign(Object.create(null), {
+    help: false,
+    evidence: false,
+  });
   const positionals = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -1263,16 +1802,21 @@ function parseChatArgs(argv) {
       if (flags.baseUrl !== undefined)
         throw new Error(`Duplicate persona option "${arg}".`);
       flags.baseUrl = takeValue(argv, ++index, '--base-url');
-    } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+    } else if (
+      arg.startsWith('--') ||
+      (arg.startsWith('-') && arg.length > 1)
+    ) {
       throw new Error(`Unknown persona option "${arg}".`);
-    }
-    else positionals.push(arg);
+    } else positionals.push(arg);
   }
   if (!flags.help && positionals.length > 1) {
-    throw new Error(`Unexpected persona argument "${positionals[1]}".\n${chatUsage()}`);
+    throw new Error(
+      `Unexpected persona argument "${positionals[1]}".\n${chatUsage()}`
+    );
   }
   flags.image = positionals[0];
-  if (!flags.help && !flags.image) throw new Error(`Missing persona image.\n${chatUsage()}`);
+  if (!flags.help && !flags.image)
+    throw new Error(`Missing persona image.\n${chatUsage()}`);
   return flags;
 }
 
@@ -1287,8 +1831,8 @@ function takeValue(argv, index, name) {
 function coreReady(loaded) {
   return Boolean(
     loaded?.createKnowledgeImageV5 &&
-      loaded.queryKnowledgeImageV5 &&
-      loaded.mountKnowledgeImageV5
+    loaded.queryKnowledgeImageV5 &&
+    loaded.mountKnowledgeImageV5
   );
 }
 
@@ -1300,27 +1844,39 @@ function loadCore() {
     coreReady
   ).catch((error) => {
     corePromise = undefined;
-    const detail = error instanceof Error ? error.message : 'module did not export the Knowledge Image API';
-    throw new Error(`Could not load @knolo/core. Build packages/core first. (${detail})`);
+    const detail =
+      error instanceof Error
+        ? error.message
+        : 'module did not export the Knowledge Image API';
+    throw new Error(
+      `Could not load @knolo/core. Build packages/core first. (${detail})`
+    );
   });
   return corePromise;
 }
 
 function kiteReady(loaded) {
   return Boolean(
-    loaded?.createKiteSession && loaded?.evaluateKiteSession && loaded?.verifyKiteCertificate
+    loaded?.createKiteSession &&
+    loaded?.evaluateKiteSession &&
+    loaded?.verifyKiteCertificate
   );
 }
 
 async function loadKite() {
   try {
     return await loadCoreModule(
-      [path.resolve(__dirname, '../../core/dist/kite/index.js'), '@knolo/core/kite'],
+      [
+        path.resolve(__dirname, '../../core/dist/kite/index.js'),
+        '@knolo/core/kite',
+      ],
       kiteReady
     );
   } catch (error) {
     const detail =
-      error instanceof Error ? error.message : 'module did not export the KITE API';
+      error instanceof Error
+        ? error.message
+        : 'module did not export the KITE API';
     throw new Error(
       `Could not load @knolo/core/kite. Build packages/core first. (${detail})`
     );

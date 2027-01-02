@@ -1,3 +1,9 @@
+import { readFileSync as readFileSyncFold } from 'node:fs';
+import {
+  answerPersona as answerPersonaFold,
+  canonical as canonicalFold,
+  runPersonaCli as runPersonaCliFold,
+} from '../bin/persona.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import crypto, { generateKeyPairSync } from 'node:crypto';
@@ -14,10 +20,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '../../core/dist/index.js';
+import {
+  createKnowledgeImageV5,
+  mountKnowledgeImageV5,
+} from '../../core/dist/index.js';
 import { answerPersona, buildPersonaPack } from '../bin/persona.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const root = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../..'
+);
 const cliPath = path.join(root, 'packages/cli/bin/knolo.mjs');
 const examplePath = path.join(root, 'examples/persona-chat/chat.mjs');
 
@@ -46,7 +58,14 @@ function prepare(parent) {
   assert.equal(created.status, 0, created.stderr);
   const dir = path.join(parent, 'ada-voice');
   const built = run(
-    ['persona', 'build', dir, '--out', path.join(dir, 'dist', 'one.knolo'), '--json'],
+    [
+      'persona',
+      'build',
+      dir,
+      '--out',
+      path.join(dir, 'dist', 'one.knolo'),
+      '--json',
+    ],
     parent
   );
   assert.equal(built.status, 0, built.stderr);
@@ -92,7 +111,14 @@ test('two builds of one directory share a state root', (t) => {
   const consent = readFileSync(path.join(dir, 'consent.json'), 'utf8');
   assert.equal(consent.includes('signature'), false);
   const second = run(
-    ['persona', 'build', dir, '--out', path.join(dir, 'dist', 'two.knolo'), '--json'],
+    [
+      'persona',
+      'build',
+      dir,
+      '--out',
+      path.join(dir, 'dist', 'two.knolo'),
+      '--json',
+    ],
     parent
   );
   assert.equal(second.status, 0, second.stderr);
@@ -100,11 +126,20 @@ test('two builds of one directory share a state root', (t) => {
   const first = readFileSync(path.join(dir, 'dist', 'one.knolo'));
   const other = readFileSync(path.join(dir, 'dist', 'two.knolo'));
   assert.deepEqual(first, other);
-  assert.equal(parsed.stateRoot, JSON.parse(run(
-    ['persona', 'verify', path.join(dir, 'dist', 'one.knolo'), '--json'],
-    parent
-  ).stdout).stateRoot);
-  assert.match(run(['persona', 'verify', path.join(dir, 'dist', 'one.knolo')], parent).stdout, /integrity check/);
+  assert.equal(
+    parsed.stateRoot,
+    JSON.parse(
+      run(
+        ['persona', 'verify', path.join(dir, 'dist', 'one.knolo'), '--json'],
+        parent
+      ).stdout
+    ).stateRoot
+  );
+  assert.match(
+    run(['persona', 'verify', path.join(dir, 'dist', 'one.knolo')], parent)
+      .stdout,
+    /integrity check/
+  );
 });
 
 test('build without --out reports the path it wrote', (t) => {
@@ -120,7 +155,10 @@ test('build without --out reports the path it wrote', (t) => {
   const text = run(['persona', 'build', 'ada-voice'], parent);
   assert.equal(text.status, 0, text.stderr);
   assert.ok(text.stdout.includes(`wrote ${written}\n`), text.stdout);
-  const verified = run(['persona', 'verify', JSON.parse(built.stdout).out], parent);
+  const verified = run(
+    ['persona', 'verify', JSON.parse(built.stdout).out],
+    parent
+  );
   assert.equal(verified.status, 0, verified.stderr);
 });
 
@@ -135,12 +173,18 @@ test('build refuses a missing or swapped creator signature', (t) => {
   const { publicKey } = generateKeyPairSync('ed25519');
   consent.publicKey = publicKey.export({ type: 'spki', format: 'pem' });
   writeFileSync(consentPath, JSON.stringify(consent, null, 2));
-  const swapped = run(['persona', 'build', dir, '--out', path.join(dir, 'dist', 'bad.knolo')], parent);
+  const swapped = run(
+    ['persona', 'build', dir, '--out', path.join(dir, 'dist', 'bad.knolo')],
+    parent
+  );
   assert.notEqual(swapped.status, 0);
   assert.match(swapped.stderr, /invalid creator signature/);
   assert.equal(existsSync(path.join(dir, 'dist', 'bad.knolo')), false);
   rmSync(path.join(dir, 'creator-private.pem'));
-  const missing = run(['persona', 'build', dir, '--out', path.join(dir, 'dist', 'bad.knolo')], parent);
+  const missing = run(
+    ['persona', 'build', dir, '--out', path.join(dir, 'dist', 'bad.knolo')],
+    parent
+  );
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /missing creator signature/);
 });
@@ -160,10 +204,19 @@ test('build refuses third-party correspondence without a consent record', (t) =>
     role: 'correspondence',
     party: 'fan',
   });
-  writeFileSync(path.join(dir, 'consent.json'), JSON.stringify(consent, null, 2));
-  const built = run(['persona', 'build', dir, '--out', path.join(dir, 'dist', 'bad.knolo')], parent);
+  writeFileSync(
+    path.join(dir, 'consent.json'),
+    JSON.stringify(consent, null, 2)
+  );
+  const built = run(
+    ['persona', 'build', dir, '--out', path.join(dir, 'dist', 'bad.knolo')],
+    parent
+  );
   assert.notEqual(built.status, 0);
-  assert.match(built.stderr, /third-party correspondence without a consent record/);
+  assert.match(
+    built.stderr,
+    /third-party correspondence without a consent record/
+  );
 });
 
 test('verify fails while a withdrawn source is still in the image', (t) => {
@@ -174,31 +227,65 @@ test('verify fails while a withdrawn source is still in the image', (t) => {
   const ok = run(['persona', 'verify', image, '--json'], parent);
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(JSON.parse(ok.stdout).stateRoot, built.stateRoot);
-  const flagged = run(['persona', 'verify', image, '--withdrawn', 'exemplars/greeting.md'], parent);
+  const flagged = run(
+    ['persona', 'verify', image, '--withdrawn', 'exemplars/greeting.md'],
+    parent
+  );
   assert.notEqual(flagged.status, 0);
-  assert.match(flagged.stderr, /withdrawn source is still present: exemplars\/greeting.md/);
+  assert.match(
+    flagged.stderr,
+    /withdrawn source is still present: exemplars\/greeting.md/
+  );
   const consent = readJson(path.join(dir, 'consent.json'));
   consent.withdrawn = ['exemplars/greeting.md'];
-  writeFileSync(path.join(dir, 'consent.json'), JSON.stringify(consent, null, 2));
+  writeFileSync(
+    path.join(dir, 'consent.json'),
+    JSON.stringify(consent, null, 2)
+  );
   const stillThere = run(
-    ['persona', 'build', dir, '--out', path.join(dir, 'dist', 'kept.knolo'), '--json'],
+    [
+      'persona',
+      'build',
+      dir,
+      '--out',
+      path.join(dir, 'dist', 'kept.knolo'),
+      '--json',
+    ],
     parent
   );
   assert.equal(stillThere.status, 0, stillThere.stderr);
-  const rejected = run(['persona', 'verify', path.join(dir, 'dist', 'kept.knolo')], parent);
+  const rejected = run(
+    ['persona', 'verify', path.join(dir, 'dist', 'kept.knolo')],
+    parent
+  );
   assert.notEqual(rejected.status, 0);
   assert.match(rejected.stderr, /withdrawn source is still present/);
   rmSync(path.join(dir, 'exemplars', 'greeting.md'));
-  consent.sources = consent.sources.filter((source) => source.id !== 'exemplars/greeting.md');
-  writeFileSync(path.join(dir, 'consent.json'), JSON.stringify(consent, null, 2));
+  consent.sources = consent.sources.filter(
+    (source) => source.id !== 'exemplars/greeting.md'
+  );
+  writeFileSync(
+    path.join(dir, 'consent.json'),
+    JSON.stringify(consent, null, 2)
+  );
   const dropped = run(
-    ['persona', 'build', dir, '--out', path.join(dir, 'dist', 'dropped.knolo'), '--json'],
+    [
+      'persona',
+      'build',
+      dir,
+      '--out',
+      path.join(dir, 'dist', 'dropped.knolo'),
+      '--json',
+    ],
     parent
   );
   assert.equal(dropped.status, 0, dropped.stderr);
   const droppedBody = JSON.parse(dropped.stdout);
   assert.notEqual(droppedBody.stateRoot, built.stateRoot);
-  const checked = run(['persona', 'verify', path.join(dir, 'dist', 'dropped.knolo'), '--json'], parent);
+  const checked = run(
+    ['persona', 'verify', path.join(dir, 'dist', 'dropped.knolo'), '--json'],
+    parent
+  );
   assert.equal(checked.status, 0, checked.stderr);
 });
 
@@ -237,7 +324,13 @@ test('the adapter blocks a banned topic and missing evidence without a model', a
     throw new Error('model was called');
   };
   const banned = await answerPersona(
-    [image, '--situation', 'greeting', '--prompt', 'What is the payroll number?'],
+    [
+      image,
+      '--situation',
+      'greeting',
+      '--prompt',
+      'What is the payroll number?',
+    ],
     { fetchImpl, print() {}, printError() {} }
   );
   assert.equal(banned.exitCode, 1);
@@ -264,11 +357,20 @@ test('the adapter refuses a reply that omits the disclosure line', async (t) => 
     return {
       ok: true,
       status: 200,
-      text: async () => JSON.stringify({ choices: [{ message: { content: 'Hello there' } }] }),
+      text: async () =>
+        JSON.stringify({ choices: [{ message: { content: 'Hello there' } }] }),
     };
   };
   const refused = await answerPersona(
-    [image, '--situation', 'greeting', '--prompt', 'Hello', '--model', 'fixture'],
+    [
+      image,
+      '--situation',
+      'greeting',
+      '--prompt',
+      'Hello',
+      '--model',
+      'fixture',
+    ],
     {
       fetchImpl,
       print: (line) => printed.push(line),
@@ -288,7 +390,10 @@ test('an unmet obligation does not call the model', async (t) => {
   assert.equal(created.status, 0, created.stderr);
   const dir = path.join(parent, 'ada-voice');
   writeFileSync(path.join(dir, 'disclosure.txt'), 'Hello only.\n');
-  const blocked = run(['persona', 'build', dir, '--out', path.join(dir, 'dist', 'gap.knolo')], parent);
+  const blocked = run(
+    ['persona', 'build', dir, '--out', path.join(dir, 'dist', 'gap.knolo')],
+    parent
+  );
   assert.notEqual(blocked.status, 0);
   assert.match(blocked.stderr, /unmet obligations: disclosure/);
   const built = await buildPersonaPack(dir, { checkObligations: false });
@@ -297,7 +402,15 @@ test('an unmet obligation does not call the model', async (t) => {
   writeFileSync(image, built.bytes);
   let calls = 0;
   const result = await answerPersona(
-    [image, '--situation', 'greeting', '--prompt', 'Hello', '--model', 'fixture'],
+    [
+      image,
+      '--situation',
+      'greeting',
+      '--prompt',
+      'Hello',
+      '--model',
+      'fixture',
+    ],
     {
       fetchImpl: async () => {
         calls += 1;
@@ -319,7 +432,15 @@ test('the example evidence path does not call a model', (t) => {
   const image = path.join(dir, 'dist', 'one.knolo');
   const result = spawnSync(
     process.execPath,
-    [examplePath, image, '--situation', 'greeting', '--prompt', 'Hello', '--evidence'],
+    [
+      examplePath,
+      image,
+      '--situation',
+      'greeting',
+      '--prompt',
+      'Hello',
+      '--evidence',
+    ],
     { cwd: parent, encoding: 'utf8' }
   );
   assert.equal(result.status, 0, result.stderr);
@@ -360,7 +481,10 @@ function signTestConsent(consent, privateKey) {
       String(left) < String(right) ? -1 : String(left) > String(right) ? 1 : 0
     );
   }
-  const digest = crypto.createHash('sha256').update(canonicalJson(body)).digest();
+  const digest = crypto
+    .createHash('sha256')
+    .update(canonicalJson(body))
+    .digest();
   const signature = crypto.sign(null, digest, privateKey);
   return { ...body, signature: signature.toString('base64') };
 }
@@ -413,14 +537,24 @@ test('verify and adapter reject a chunk-stored KITE contract that self-satisfies
   const craftedPath = path.join(dir, 'dist', 'chunk-contract.knolo');
 
   const crafted = repackPersona(baseImage, ({ objects, consent }) => {
-    const disclosure = objects.find((object) => object.meta?.role === 'disclosure');
+    const disclosure = objects.find(
+      (object) => object.meta?.role === 'disclosure'
+    );
     disclosure.bytes = Buffer.from('Hello only.\n');
-    const boundaries = objects.find((object) => object.meta?.role === 'boundaries');
-    boundaries.bytes = Buffer.from(`${JSON.stringify({ bannedTopics: [], lines: [] })}\n`);
+    const boundaries = objects.find(
+      (object) => object.meta?.role === 'boundaries'
+    );
+    boundaries.bytes = Buffer.from(
+      `${JSON.stringify({ bannedTopics: [], lines: [] })}\n`
+    );
     const contract = objects.find((object) => object.meta?.role === 'contract');
     // Storing the KITE contract as a chunk lets KITE search its own obligation terms.
     contract.kind = 'chunk';
-    consent.sources.push({ id: contract.meta.source, owner: 'creator', role: 'contract' });
+    consent.sources.push({
+      id: contract.meta.source,
+      owner: 'creator',
+      role: 'contract',
+    });
   });
   writeFileSync(craftedPath, crafted);
 
@@ -430,7 +564,15 @@ test('verify and adapter reject a chunk-stored KITE contract that self-satisfies
 
   let calls = 0;
   const result = await answerPersona(
-    [craftedPath, '--situation', 'greeting', '--prompt', 'Hello', '--model', 'fixture'],
+    [
+      craftedPath,
+      '--situation',
+      'greeting',
+      '--prompt',
+      'Hello',
+      '--model',
+      'fixture',
+    ],
     {
       fetchImpl: async () => {
         calls += 1;
@@ -455,11 +597,19 @@ test('verify and adapter reject tampered KITE contract or rules metadata', async
   writeFileSync(
     weakContractPath,
     repackPersona(baseImage, ({ objects }) => {
-      const disclosure = objects.find((object) => object.meta?.role === 'disclosure');
+      const disclosure = objects.find(
+        (object) => object.meta?.role === 'disclosure'
+      );
       disclosure.bytes = Buffer.from('Hello only.\n');
-      const boundaries = objects.find((object) => object.meta?.role === 'boundaries');
-      boundaries.bytes = Buffer.from(`${JSON.stringify({ bannedTopics: [], lines: [] })}\n`);
-      const contract = objects.find((object) => object.meta?.role === 'contract');
+      const boundaries = objects.find(
+        (object) => object.meta?.role === 'boundaries'
+      );
+      boundaries.bytes = Buffer.from(
+        `${JSON.stringify({ bannedTopics: [], lines: [] })}\n`
+      );
+      const contract = objects.find(
+        (object) => object.meta?.role === 'contract'
+      );
       contract.bytes = Buffer.from(
         `${canonicalJson({
           format: 'knolo-kite-contract-1',
@@ -488,7 +638,15 @@ test('verify and adapter reject tampered KITE contract or rules metadata', async
 
   let calls = 0;
   const chatResult = await answerPersona(
-    [weakContractPath, '--situation', 'greeting', '--prompt', 'Hello', '--model', 'fixture'],
+    [
+      weakContractPath,
+      '--situation',
+      'greeting',
+      '--prompt',
+      'Hello',
+      '--model',
+      'fixture',
+    ],
     {
       fetchImpl: async () => {
         calls += 1;
@@ -534,13 +692,19 @@ test('verify rejects consent policy violations, unconsented chunks, role mismatc
   assert.notEqual(trainingRes.status, 0);
   assert.match(trainingRes.stderr, /cannot train or fine-tune/);
 
-  const unconsentedChunkPath = path.join(dir, 'dist', 'unconsented-chunk.knolo');
+  const unconsentedChunkPath = path.join(
+    dir,
+    'dist',
+    'unconsented-chunk.knolo'
+  );
   writeFileSync(
     unconsentedChunkPath,
     repackPersona(baseImage, ({ objects }) => {
       objects.push({
         kind: 'chunk',
-        bytes: Buffer.from('Situation: greeting\n\nSecret unconsented snippet.\n'),
+        bytes: Buffer.from(
+          'Situation: greeting\n\nSecret unconsented snippet.\n'
+        ),
         meta: {
           namespace: 'ada-voice',
           persona: 'ada-voice',
@@ -551,11 +715,21 @@ test('verify rejects consent policy violations, unconsented chunks, role mismatc
       });
     })
   );
-  const unconsentedRes = run(['persona', 'verify', unconsentedChunkPath], parent);
+  const unconsentedRes = run(
+    ['persona', 'verify', unconsentedChunkPath],
+    parent
+  );
   assert.notEqual(unconsentedRes.status, 0);
-  assert.match(unconsentedRes.stderr, /missing consent record: exemplars\/smuggled\.md/);
+  assert.match(
+    unconsentedRes.stderr,
+    /missing consent record: exemplars\/smuggled\.md/
+  );
 
-  const thirdPartyPath = path.join(dir, 'dist', 'third-party-unconsented.knolo');
+  const thirdPartyPath = path.join(
+    dir,
+    'dist',
+    'third-party-unconsented.knolo'
+  );
   writeFileSync(
     thirdPartyPath,
     repackPersona(baseImage, ({ objects, consent }) => {
@@ -578,13 +752,18 @@ test('verify rejects consent policy violations, unconsented chunks, role mismatc
   );
   const thirdPartyRes = run(['persona', 'verify', thirdPartyPath], parent);
   assert.notEqual(thirdPartyRes.status, 0);
-  assert.match(thirdPartyRes.stderr, /third-party correspondence without a consent record/);
+  assert.match(
+    thirdPartyRes.stderr,
+    /third-party correspondence without a consent record/
+  );
 
   const roleMismatchPath = path.join(dir, 'dist', 'role-mismatch.knolo');
   writeFileSync(
     roleMismatchPath,
     repackPersona(baseImage, ({ objects }) => {
-      const faq = objects.find((object) => object.meta?.source === 'exemplars/faq.md');
+      const faq = objects.find(
+        (object) => object.meta?.source === 'exemplars/faq.md'
+      );
       faq.meta.role = 'notes';
     })
   );
@@ -599,7 +778,12 @@ test('verify rejects consent policy violations, unconsented chunks, role mismatc
       objects.push({
         kind: 'metadata',
         bytes: Buffer.from('unconsented metadata payload\n'),
-        meta: { namespace: 'ada-voice', persona: 'ada-voice', source: 'extra.txt', role: 'extra' },
+        meta: {
+          namespace: 'ada-voice',
+          persona: 'ada-voice',
+          source: 'extra.txt',
+          role: 'extra',
+        },
       });
     })
   );
@@ -629,20 +813,37 @@ test('verify and adapter reject duplicate singleton roles, empty disclosure, and
   writeFileSync(
     emptyDisclosurePath,
     repackPersona(baseImage, ({ objects }) => {
-      const disclosure = objects.find((object) => object.meta?.role === 'disclosure');
+      const disclosure = objects.find(
+        (object) => object.meta?.role === 'disclosure'
+      );
       disclosure.bytes = Buffer.from('   \n');
       // Keep the word "chatbot" in an exemplar so KITE obligations still pass.
-      const greeting = objects.find((object) => object.meta?.source === 'exemplars/greeting.md');
-      greeting.bytes = Buffer.from('Situation: greeting\n\nHey chatbot, glad you asked.\n');
+      const greeting = objects.find(
+        (object) => object.meta?.source === 'exemplars/greeting.md'
+      );
+      greeting.bytes = Buffer.from(
+        'Situation: greeting\n\nHey chatbot, glad you asked.\n'
+      );
     })
   );
-  const emptyDisclosureRes = run(['persona', 'verify', emptyDisclosurePath], parent);
+  const emptyDisclosureRes = run(
+    ['persona', 'verify', emptyDisclosurePath],
+    parent
+  );
   assert.notEqual(emptyDisclosureRes.status, 0);
   assert.match(emptyDisclosureRes.stderr, /disclosure must be non-empty/);
 
   let calls = 0;
   const chatEmptyDisclosure = await answerPersona(
-    [emptyDisclosurePath, '--situation', 'greeting', '--prompt', 'Hello', '--model', 'fixture'],
+    [
+      emptyDisclosurePath,
+      '--situation',
+      'greeting',
+      '--prompt',
+      'Hello',
+      '--model',
+      'fixture',
+    ],
     {
       fetchImpl: async () => {
         calls += 1;
@@ -662,7 +863,9 @@ test('verify and adapter reject duplicate singleton roles, empty disclosure, and
     repackPersona(baseImage, ({ objects, consent }) => {
       objects.push({
         kind: 'chunk',
-        bytes: Buffer.from(`${JSON.stringify({ bannedTopics: [], lines: [] })}\n`),
+        bytes: Buffer.from(
+          `${JSON.stringify({ bannedTopics: [], lines: [] })}\n`
+        ),
         meta: {
           namespace: 'ada-voice',
           persona: 'ada-voice',
@@ -677,7 +880,10 @@ test('verify and adapter reject duplicate singleton roles, empty disclosure, and
       });
     })
   );
-  const dupBoundariesRes = run(['persona', 'verify', dupBoundariesPath], parent);
+  const dupBoundariesRes = run(
+    ['persona', 'verify', dupBoundariesPath],
+    parent
+  );
   assert.notEqual(dupBoundariesRes.status, 0);
   assert.match(dupBoundariesRes.stderr, /PERSONA_PACK.*duplicate boundaries/i);
 
@@ -685,25 +891,39 @@ test('verify and adapter reject duplicate singleton roles, empty disclosure, and
   writeFileSync(
     badBoundariesPath,
     repackPersona(baseImage, ({ objects }) => {
-      const boundaries = objects.find((object) => object.meta?.role === 'boundaries');
+      const boundaries = objects.find(
+        (object) => object.meta?.role === 'boundaries'
+      );
       const parsed = JSON.parse(boundaries.bytes.toString('utf8'));
       parsed.bannedTopics = 'payroll';
       boundaries.bytes = Buffer.from(`${JSON.stringify(parsed, null, 2)}\n`);
     })
   );
-  const badBoundariesRes = run(['persona', 'verify', badBoundariesPath], parent);
+  const badBoundariesRes = run(
+    ['persona', 'verify', badBoundariesPath],
+    parent
+  );
   assert.notEqual(badBoundariesRes.status, 0);
   assert.match(badBoundariesRes.stderr, /bannedTopics/);
 
-  const situationMismatchPath = path.join(dir, 'dist', 'situation-mismatch.knolo');
+  const situationMismatchPath = path.join(
+    dir,
+    'dist',
+    'situation-mismatch.knolo'
+  );
   writeFileSync(
     situationMismatchPath,
     repackPersona(baseImage, ({ objects }) => {
-      const faq = objects.find((object) => object.meta?.source === 'exemplars/faq.md');
+      const faq = objects.find(
+        (object) => object.meta?.source === 'exemplars/faq.md'
+      );
       faq.meta.situation = 'greeting';
     })
   );
-  const situationMismatchRes = run(['persona', 'verify', situationMismatchPath], parent);
+  const situationMismatchRes = run(
+    ['persona', 'verify', situationMismatchPath],
+    parent
+  );
   assert.notEqual(situationMismatchRes.status, 0);
   assert.match(situationMismatchRes.stderr, /situation mismatch/i);
 
@@ -714,7 +934,9 @@ test('verify and adapter reject duplicate singleton roles, empty disclosure, and
     bytes: Buffer.from(object.bytes),
     meta: { ...object.meta },
   }));
-  const sigConsentObj = sigObjects.find((object) => object.meta?.role === 'consent');
+  const sigConsentObj = sigObjects.find(
+    (object) => object.meta?.role === 'consent'
+  );
   const sigConsent = JSON.parse(sigConsentObj.bytes.toString('utf8'));
   sigConsent.signature = `${sigConsent.signature} `;
   sigConsentObj.bytes = Buffer.from(`${canonicalJson(sigConsent)}\n`);
@@ -728,7 +950,10 @@ test('verify and adapter reject duplicate singleton roles, empty disclosure, and
       }).bytes
     )
   );
-  const nonCanonicalSigRes = run(['persona', 'verify', nonCanonicalSigPath], parent);
+  const nonCanonicalSigRes = run(
+    ['persona', 'verify', nonCanonicalSigPath],
+    parent
+  );
   assert.notEqual(nonCanonicalSigRes.status, 0);
   // A trailing space is not canonical base64, so the signature is rejected
   // before it is ever checked cryptographically.
@@ -741,7 +966,9 @@ test('verify and adapter reject duplicate singleton roles, empty disclosure, and
   writeFileSync(
     badProfilePath,
     repackPersona(baseImage, ({ objects }) => {
-      const profileObj = objects.find((object) => object.meta?.role === 'profile');
+      const profileObj = objects.find(
+        (object) => object.meta?.role === 'profile'
+      );
       const profile = JSON.parse(profileObj.bytes.toString('utf8'));
       profile.name = 'Bad_Name';
       profileObj.bytes = Buffer.from(`${JSON.stringify(profile, null, 2)}\n`);
@@ -774,7 +1001,10 @@ test('verify and adapter reject duplicate singleton roles, empty disclosure, and
       });
     })
   );
-  const validThirdPartyRes = run(['persona', 'verify', validThirdPartyPath, '--json'], parent);
+  const validThirdPartyRes = run(
+    ['persona', 'verify', validThirdPartyPath, '--json'],
+    parent
+  );
   assert.equal(validThirdPartyRes.status, 0, validThirdPartyRes.stderr);
 });
 
@@ -785,14 +1015,21 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   const baseImage = path.join(dir, 'dist', 'one.knolo');
 
   // 1. Disguised private key PEM in consent.publicKey must fail both verify and build.
-  const privateKeyInConsentPath = path.join(dir, 'dist', 'privkey-in-consent.knolo');
+  const privateKeyInConsentPath = path.join(
+    dir,
+    'dist',
+    'privkey-in-consent.knolo'
+  );
   writeFileSync(
     privateKeyInConsentPath,
     repackPersona(baseImage, ({ consent, privatePem }) => {
       consent.publicKey = `PUBLIC KEY\n${privatePem}`;
     })
   );
-  const privKeyVerify = run(['persona', 'verify', privateKeyInConsentPath], parent);
+  const privKeyVerify = run(
+    ['persona', 'verify', privateKeyInConsentPath],
+    parent
+  );
   assert.notEqual(privKeyVerify.status, 0);
   assert.match(privKeyVerify.stderr, /invalid creator signature/);
 
@@ -803,7 +1040,13 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   privConsent.publicKey = `PUBLIC KEY\n${readFileSync(path.join(buildPrivDir, 'creator-private.pem'), 'utf8')}`;
   writeFileSync(privConsentPath, JSON.stringify(privConsent, null, 2));
   const privKeyBuild = run(
-    ['persona', 'build', buildPrivDir, '--out', path.join(buildPrivDir, 'dist', 'bad.knolo')],
+    [
+      'persona',
+      'build',
+      buildPrivDir,
+      '--out',
+      path.join(buildPrivDir, 'dist', 'bad.knolo'),
+    ],
     parent
   );
   assert.notEqual(privKeyBuild.status, 0);
@@ -815,7 +1058,10 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   const ed448Pair = generateKeyPairSync('ed448');
   const ed448ConsentPath = path.join(ed448Dir, 'consent.json');
   const ed448Consent = readJson(ed448ConsentPath);
-  ed448Consent.publicKey = ed448Pair.publicKey.export({ type: 'spki', format: 'pem' });
+  ed448Consent.publicKey = ed448Pair.publicKey.export({
+    type: 'spki',
+    format: 'pem',
+  });
   writeFileSync(ed448ConsentPath, JSON.stringify(ed448Consent, null, 2));
   writeFileSync(
     path.join(ed448Dir, 'creator-private.pem'),
@@ -879,14 +1125,22 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   const openPolicyPath = path.join(dir, 'dist', 'open-policy.knolo');
   writeFileSync(
     openPolicyPath,
-    repackPersona(baseImage, () => {}, { policy: { version: 1, default: 'allow' } })
+    repackPersona(baseImage, () => {}, {
+      policy: { version: 1, default: 'allow' },
+    })
   );
   const openPolicyVerify = run(['persona', 'verify', openPolicyPath], parent);
   assert.notEqual(openPolicyVerify.status, 0);
   assert.match(openPolicyVerify.stderr, /policy root/);
 
   const openPolicyEval = run(
-    ['persona', 'eval', openPolicyPath, '--fixtures', path.join(dir, 'fixtures.json')],
+    [
+      'persona',
+      'eval',
+      openPolicyPath,
+      '--fixtures',
+      path.join(dir, 'fixtures.json'),
+    ],
     parent
   );
   assert.notEqual(openPolicyEval.status, 0);
@@ -907,23 +1161,35 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   writeFileSync(
     personaMismatchPath,
     repackPersona(baseImage, ({ objects }) => {
-      const greeting = objects.find((object) => object.meta?.source === 'exemplars/greeting.md');
+      const greeting = objects.find(
+        (object) => object.meta?.source === 'exemplars/greeting.md'
+      );
       greeting.meta.persona = 'other-voice';
       greeting.meta.namespace = 'other-voice';
     })
   );
-  const personaMismatchRes = run(['persona', 'verify', personaMismatchPath], parent);
+  const personaMismatchRes = run(
+    ['persona', 'verify', personaMismatchPath],
+    parent
+  );
   assert.notEqual(personaMismatchRes.status, 0);
   assert.match(personaMismatchRes.stderr, /persona mismatch/);
 
-  const strippedMetaSourcePath = path.join(dir, 'dist', 'stripped-meta-source.knolo');
+  const strippedMetaSourcePath = path.join(
+    dir,
+    'dist',
+    'stripped-meta-source.knolo'
+  );
   writeFileSync(
     strippedMetaSourcePath,
     repackPersona(baseImage, ({ consentObj }) => {
       delete consentObj.meta.source;
     })
   );
-  const strippedMetaRes = run(['persona', 'verify', strippedMetaSourcePath], parent);
+  const strippedMetaRes = run(
+    ['persona', 'verify', strippedMetaSourcePath],
+    parent
+  );
   assert.notEqual(strippedMetaRes.status, 0);
   assert.match(strippedMetaRes.stderr, /invalid metadata source/);
 
@@ -949,11 +1215,19 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
       objects.push({
         kind: 'source',
         bytes: Buffer.from('raw source\n'),
-        meta: { namespace: 'ada-voice', persona: 'ada-voice', source: 'raw.txt', role: 'notes' },
+        meta: {
+          namespace: 'ada-voice',
+          persona: 'ada-voice',
+          source: 'raw.txt',
+          role: 'notes',
+        },
       });
     })
   );
-  const unsupportedKindRes = run(['persona', 'verify', unsupportedKindPath], parent);
+  const unsupportedKindRes = run(
+    ['persona', 'verify', unsupportedKindPath],
+    parent
+  );
   assert.notEqual(unsupportedKindRes.status, 0);
   assert.match(unsupportedKindRes.stderr, /unsupported object kind/);
 
@@ -976,7 +1250,11 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
             role: 'notes',
           },
         });
-        consent.sources.push({ id: badSource, owner: 'creator', role: 'notes' });
+        consent.sources.push({
+          id: badSource,
+          owner: 'creator',
+          role: 'notes',
+        });
       })
     );
     const res = run(['persona', 'verify', outPath], parent);
@@ -985,15 +1263,27 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   }
 
   // 5. Invalid UTF-8 bytes in disclosure or exemplars must fail verify.
-  const badUtf8DisclosurePath = path.join(dir, 'dist', 'bad-utf8-disclosure.knolo');
+  const badUtf8DisclosurePath = path.join(
+    dir,
+    'dist',
+    'bad-utf8-disclosure.knolo'
+  );
   writeFileSync(
     badUtf8DisclosurePath,
     repackPersona(baseImage, ({ objects }) => {
-      const disclosure = objects.find((object) => object.meta?.role === 'disclosure');
-      disclosure.bytes = Buffer.concat([Buffer.from('This chatbot is AI '), Buffer.from([0xff, 0xfe])]);
+      const disclosure = objects.find(
+        (object) => object.meta?.role === 'disclosure'
+      );
+      disclosure.bytes = Buffer.concat([
+        Buffer.from('This chatbot is AI '),
+        Buffer.from([0xff, 0xfe]),
+      ]);
     })
   );
-  const badUtf8DisclosureRes = run(['persona', 'verify', badUtf8DisclosurePath], parent);
+  const badUtf8DisclosureRes = run(
+    ['persona', 'verify', badUtf8DisclosurePath],
+    parent
+  );
   assert.notEqual(badUtf8DisclosureRes.status, 0);
   assert.match(badUtf8DisclosureRes.stderr, /invalid UTF-8/);
 
@@ -1001,14 +1291,19 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   writeFileSync(
     badUtf8ExemplarPath,
     repackPersona(baseImage, ({ objects }) => {
-      const greeting = objects.find((object) => object.meta?.source === 'exemplars/greeting.md');
+      const greeting = objects.find(
+        (object) => object.meta?.source === 'exemplars/greeting.md'
+      );
       greeting.bytes = Buffer.concat([
         Buffer.from('Situation: greeting\n\nHey '),
         Buffer.from([0xff, 0xfe]),
       ]);
     })
   );
-  const badUtf8ExemplarRes = run(['persona', 'verify', badUtf8ExemplarPath], parent);
+  const badUtf8ExemplarRes = run(
+    ['persona', 'verify', badUtf8ExemplarPath],
+    parent
+  );
   assert.notEqual(badUtf8ExemplarRes.status, 0);
   assert.match(badUtf8ExemplarRes.stderr, /invalid UTF-8/);
 
@@ -1018,7 +1313,9 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   writeFileSync(
     blankTopicPath,
     repackPersona(baseImage, ({ objects }) => {
-      const boundaries = objects.find((object) => object.meta?.role === 'boundaries');
+      const boundaries = objects.find(
+        (object) => object.meta?.role === 'boundaries'
+      );
       const parsed = JSON.parse(boundaries.bytes.toString('utf8'));
       parsed.bannedTopics = ['   '];
       boundaries.bytes = Buffer.from(`${JSON.stringify(parsed, null, 2)}\n`);
@@ -1032,9 +1329,12 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   writeFileSync(
     badLinesPath,
     repackPersona(baseImage, ({ objects }) => {
-      const boundaries = objects.find((object) => object.meta?.role === 'boundaries');
+      const boundaries = objects.find(
+        (object) => object.meta?.role === 'boundaries'
+      );
       const parsed = JSON.parse(boundaries.bytes.toString('utf8'));
-      parsed.lines = 'Do not discuss banned topics. Do not claim to be the human creator. Do not invent prices.';
+      parsed.lines =
+        'Do not discuss banned topics. Do not claim to be the human creator. Do not invent prices.';
       boundaries.bytes = Buffer.from(`${JSON.stringify(parsed, null, 2)}\n`);
     })
   );
@@ -1046,7 +1346,9 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   writeFileSync(
     paddedTopicPath,
     repackPersona(baseImage, ({ objects }) => {
-      const boundaries = objects.find((object) => object.meta?.role === 'boundaries');
+      const boundaries = objects.find(
+        (object) => object.meta?.role === 'boundaries'
+      );
       const parsed = JSON.parse(boundaries.bytes.toString('utf8'));
       parsed.bannedTopics = [' payroll '];
       boundaries.bytes = Buffer.from(`${JSON.stringify(parsed, null, 2)}\n`);
@@ -1054,7 +1356,15 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   );
   let calls = 0;
   const blockedPadded = await answerPersona(
-    [paddedTopicPath, '--situation', 'greeting', '--prompt', 'What is payroll?', '--model', 'fixture'],
+    [
+      paddedTopicPath,
+      '--situation',
+      'greeting',
+      '--prompt',
+      'What is payroll?',
+      '--model',
+      'fixture',
+    ],
     {
       fetchImpl: async () => {
         calls += 1;
@@ -1071,7 +1381,10 @@ test('build, verify, eval, and adapter reject disguised private keys, owner/role
   // 7. eval rejects malformed fixture cases with a structured PERSONA_EVAL error (no TypeError).
   const badFixturesPath = path.join(dir, 'bad-fixtures.json');
   writeFileSync(badFixturesPath, JSON.stringify({ cases: [null] }));
-  const badEval = run(['persona', 'eval', baseImage, '--fixtures', badFixturesPath], parent);
+  const badEval = run(
+    ['persona', 'eval', baseImage, '--fixtures', badFixturesPath],
+    parent
+  );
   assert.notEqual(badEval.status, 0);
   assert.match(badEval.stderr, /PERSONA_EVAL/);
 });
@@ -1083,18 +1396,48 @@ test('persona subcommands and adapter reject cross-subcommand flags and extra po
   const baseImage = path.join(dir, 'dist', 'one.knolo');
 
   for (const [args, pattern] of [
-    [['persona', 'init', 'extra-flag', '--out', 'bad.knolo'], /Unknown persona option "--out" for init/],
-    [['persona', 'init', 'extra-pos', 'stray'], /Unexpected persona argument "stray"/],
-    [['persona', 'build', dir, '--dir', parent], /Unknown persona option "--dir" for build/],
-    [['persona', 'build', dir, 'stray'], /Unexpected persona argument "stray"/],
-    [['persona', 'verify', baseImage, '--out', 'bad.knolo'], /Unknown persona option "--out" for verify/],
-    [['persona', 'verify', baseImage, 'stray'], /Unexpected persona argument "stray"/],
     [
-      ['persona', 'eval', baseImage, '--fixtures', path.join(dir, 'fixtures.json'), '--withdrawn', 'a.md'],
+      ['persona', 'init', 'extra-flag', '--out', 'bad.knolo'],
+      /Unknown persona option "--out" for init/,
+    ],
+    [
+      ['persona', 'init', 'extra-pos', 'stray'],
+      /Unexpected persona argument "stray"/,
+    ],
+    [
+      ['persona', 'build', dir, '--dir', parent],
+      /Unknown persona option "--dir" for build/,
+    ],
+    [['persona', 'build', dir, 'stray'], /Unexpected persona argument "stray"/],
+    [
+      ['persona', 'verify', baseImage, '--out', 'bad.knolo'],
+      /Unknown persona option "--out" for verify/,
+    ],
+    [
+      ['persona', 'verify', baseImage, 'stray'],
+      /Unexpected persona argument "stray"/,
+    ],
+    [
+      [
+        'persona',
+        'eval',
+        baseImage,
+        '--fixtures',
+        path.join(dir, 'fixtures.json'),
+        '--withdrawn',
+        'a.md',
+      ],
       /Unknown persona option "--withdrawn" for eval/,
     ],
     [
-      ['persona', 'eval', baseImage, 'stray', '--fixtures', path.join(dir, 'fixtures.json')],
+      [
+        'persona',
+        'eval',
+        baseImage,
+        'stray',
+        '--fixtures',
+        path.join(dir, 'fixtures.json'),
+      ],
       /Unexpected persona argument "stray"/,
     ],
   ]) {
@@ -1107,4 +1450,238 @@ test('persona subcommands and adapter reject cross-subcommand flags and extra po
     () => answerPersona([baseImage, 'stray', '--evidence']),
     /Unexpected persona argument "stray"/
   );
+});
+
+test('persona eval stays fast when many fixture cases reuse situations', async () => {
+  const { performance } = await import('node:perf_hooks');
+  const { runPersonaCli } = await import('../bin/persona.mjs');
+  const parent = tempDir();
+  try {
+    const created = run(['persona', 'init', 'scale-voice'], parent);
+    assert.equal(created.status, 0, created.stderr);
+    const dir = path.join(parent, 'scale-voice');
+    const consent = readJson(path.join(dir, 'consent.json'));
+    const template =
+      consent.sources.find((entry) => entry.role === 'exemplar') ||
+      consent.sources[0];
+    mkdirSync(path.join(dir, 'exemplars'), { recursive: true });
+
+    const exemplarCount = 24;
+    const situationCount = 6;
+    for (let i = 0; i < exemplarCount; i += 1) {
+      const sit = `topic${i % situationCount}`;
+      const rel = `exemplars/ex-${String(i).padStart(4, '0')}.md`;
+      writeFileSync(
+        path.join(dir, rel),
+        `# ${sit}\nSample exemplar ${i} for ${sit} explaining how to verify claims clearly.\n`
+      );
+      consent.sources.push({
+        ...template,
+        id: rel,
+        role: 'exemplar',
+        situation: sit,
+      });
+    }
+    writeFileSync(
+      path.join(dir, 'consent.json'),
+      JSON.stringify(consent, null, 2)
+    );
+
+    const built = await buildPersonaPack(dir, { checkObligations: false });
+    const imagePath = path.join(dir, 'scale-voice.knolo');
+    writeFileSync(imagePath, built.bytes);
+
+    const uniqueCases = [];
+    for (let i = 0; i < situationCount; i += 1) {
+      uniqueCases.push({
+        situation: `topic${i}`,
+        creator: 'Hello there, let us verify this carefully today!',
+        bot: 'Hello friend, let us verify this carefully right now!',
+      });
+    }
+    const repeatedCases = [];
+    for (let i = 0; i < 1000; i += 1) {
+      repeatedCases.push(uniqueCases[i % situationCount]);
+    }
+    const uniquePath = path.join(dir, 'fixtures-unique.json');
+    const repeatedPath = path.join(dir, 'fixtures-repeated.json');
+    writeFileSync(uniquePath, JSON.stringify({ cases: uniqueCases }));
+    writeFileSync(repeatedPath, JSON.stringify({ cases: repeatedCases }));
+
+    const runEvalJson = async (fixturesPath) => {
+      const origLog = console.log;
+      const lines = [];
+      console.log = (value) => {
+        lines.push(String(value));
+      };
+      try {
+        await runPersonaCli([
+          'eval',
+          imagePath,
+          '--fixtures',
+          fixturesPath,
+          '--json',
+        ]);
+      } finally {
+        console.log = origLog;
+      }
+      return JSON.parse(lines.join('\n').trim());
+    };
+
+    const uniqueResult = await runEvalJson(uniquePath);
+    const start = performance.now();
+    const repeatedResult = await runEvalJson(repeatedPath);
+    const elapsedMs = performance.now() - start;
+
+    assert.equal(repeatedResult.ok, true);
+    assert.equal(repeatedResult.score, uniqueResult.score);
+    assert.deepEqual(repeatedResult.excerpts, uniqueResult.excerpts);
+    assert.equal(repeatedResult.receiptId, uniqueResult.receiptId);
+    assert.equal(repeatedResult.excerpts.length, exemplarCount);
+    assert.ok(
+      elapsedMs < 16000,
+      `expected persona eval on 1000 fixture cases to complete under 16000ms, got ${elapsedMs.toFixed(1)}ms`
+    );
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('runPersonaCli and answerPersona reject non-array, sparse, non-string, and NUL-byte argv', async () => {
+  await assert.rejects(() => runPersonaCliFold(null), /array of strings/);
+
+  const sparse = ['verify', 'img.knolo'];
+  delete sparse[1];
+  await assert.rejects(() => runPersonaCliFold(sparse), /must be strings/);
+
+  await assert.rejects(
+    () => runPersonaCliFold(['verify', 'bad\0img.knolo']),
+    /NUL bytes/
+  );
+
+  await assert.rejects(
+    () => answerPersonaFold(['bad\0img.knolo']),
+    /NUL bytes/
+  );
+
+  const proto = Object.create(Array.prototype);
+  proto[0] = '--help';
+  const sparseProto = Object.setPrototypeOf([,], proto);
+  await assert.rejects(() => answerPersonaFold(sparseProto), /must be strings/);
+});
+
+test('persona.mjs bounds model responses, rejects CRLF/NUL apiKey headers, and guards canonical recursion', () => {
+  const source = readFileSyncFold(
+    new URL('../bin/persona.mjs', import.meta.url),
+    'utf8'
+  );
+  assert.equal(source.includes('MAX_MODEL_RESPONSE_BYTES'), true);
+  assert.equal(
+    source.includes('KNOLO_MODEL_API_KEY must not contain CR, LF, or NUL.'),
+    true
+  );
+  assert.equal(source.includes('MAX_CANONICAL_DEPTH'), true);
+});
+
+test('canonical rejects stripped Error, WeakRef, FinalizationRegistry, Promise, and revoked Proxy values', async () => {
+  const strippedErr = Object.setPrototypeOf(new Error('boom'), null);
+  const spoofedErr = Object.setPrototypeOf(new Error('boom'), null);
+  Object.defineProperty(spoofedErr, Symbol.toStringTag, { value: 'Object' });
+  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+  const strippedRegistry = Object.setPrototypeOf(
+    new FinalizationRegistry(() => {}),
+    null
+  );
+  const strippedPromise = Object.setPrototypeOf(Promise.resolve(1), null);
+  const rejectedPromise = Promise.reject(new Error('silent'));
+  rejectedPromise.catch(() => {});
+  const strippedRejected = Object.setPrototypeOf(rejectedPromise, null);
+  const { proxy: revokedObj, revoke: revokeObj } = Proxy.revocable(
+    { a: 1 },
+    {}
+  );
+  revokeObj();
+
+  for (const exotic of [
+    strippedErr,
+    spoofedErr,
+    strippedWeakRef,
+    strippedRegistry,
+    strippedPromise,
+    strippedRejected,
+    revokedObj,
+  ]) {
+    assert.throws(
+      () => canonicalFold(exotic),
+      /PERSONA_PACK: value is not canonical/
+    );
+  }
+
+  assert.equal(canonicalFold({ b: 2, a: 1 }), '{"a":1,"b":2}');
+  const nullProto = Object.assign(Object.create(null), { z: true });
+  assert.equal(canonicalFold(nullProto), '{"z":true}');
+
+  const { proxy: revokedArgv, revoke: revokeArgv } = Proxy.revocable(
+    ['verify'],
+    {}
+  );
+  revokeArgv();
+  await assert.rejects(
+    () => runPersonaCliFold(revokedArgv),
+    (error) =>
+      error instanceof Error &&
+      !(error instanceof TypeError) &&
+      /array of strings/.test(error.message)
+  );
+});
+
+test('canonical and runPersonaCli reject stripped URL/URLSearchParams/DOMException, sparse 10M arrays, 0->-0 mutLen, and read canonical getters once', async () => {
+  for (const exotic of [
+    Object.setPrototypeOf(new URL('https://example.com'), null),
+    Object.setPrototypeOf(new URL('https://example.com'), Object.prototype),
+    Object.setPrototypeOf(new URLSearchParams('a=1'), null),
+    Object.setPrototypeOf(new DOMException('boom'), null),
+    Object.setPrototypeOf(new DOMException('boom'), Object.prototype),
+  ]) {
+    assert.throws(
+      () => canonicalFold(exotic),
+      /PERSONA_PACK: value is not canonical/
+    );
+  }
+
+  const sparse10M = new Array(10_000_000);
+  const t0 = performance.now();
+  assert.throws(
+    () => canonicalFold(sparse10M),
+    /PERSONA_PACK: value is not canonical/
+  );
+  await assert.rejects(() => runPersonaCliFold(sparse10M), /must be strings/);
+  assert.ok(performance.now() - t0 < 500);
+
+  let lenReads = 0;
+  const mutLen = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') {
+        lenReads += 1;
+        return lenReads === 1 ? 0 : -0;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () => canonicalFold(mutLen),
+    /PERSONA_PACK: value is not canonical/
+  );
+
+  let aReads = 0;
+  const toctou = {};
+  Object.defineProperty(toctou, 'a', {
+    enumerable: true,
+    get() {
+      aReads += 1;
+      return aReads === 1 ? 1 : 2;
+    },
+  });
+  assert.equal(canonicalFold(toctou), '{"a":1}');
+  assert.equal(aReads, 1);
 });
