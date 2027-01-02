@@ -214,6 +214,8 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
   `~/.kimi-code/mcp.json` or `.kimi-code/mcp.json` for Kimi Code CLI. The
   server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
+- [Nanocoder](integrations/nanocoder.md) — connect a local stdio server in
+  `.mcp.json` and reopen the same pinned passage in a later session.
 - [OpenHands](integrations/openhands.md) — a local stdio server for OpenHands.
   The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. The config and the pinned image must be readable inside the sandbox.
