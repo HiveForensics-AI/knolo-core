@@ -9,6 +9,8 @@ use std::cell::RefCell;
 /// Soft ceiling for a single `set_pack` payload.
 /// Local/mainnet update messages are limited; keep well under the practical ingress cap.
 pub const MAX_PACK_BYTES: usize = 2 * 1024 * 1024;
+/// Upper bound in UTF-8 bytes for a pack label stored in canister memory and stable snapshots.
+pub const MAX_LABEL_BYTES: usize = 256;
 
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq)]
 pub struct HitDto {
@@ -288,9 +290,10 @@ fn prepare_pack(bytes: &[u8], label: String) -> Result<PreparedPack, HealthDto> 
         });
     }
 
+    let label = normalize_label(label).map_err(|message| HealthDto { ok: false, message })?;
+
     match mount_pack_from_bytes(bytes) {
         Ok(pack) => {
-            let label = normalize_label(label);
             let success_message = match label.as_deref() {
                 Some(label) => format!("Pack loaded successfully: {label}"),
                 None => "Pack loaded successfully.".to_string(),
@@ -327,13 +330,21 @@ fn snapshot_from_state(state: &CanisterState) -> StableSnapshot {
 }
 
 fn restore_state_from_snapshot(snapshot: StableSnapshot) -> Result<CanisterState, String> {
-    let persisted_pack = snapshot.pack;
-    let loaded_pack = match persisted_pack.as_ref() {
-        Some(persisted) => Some(LoadedPack {
-            label: persisted.label.clone(),
-            pack: mount_pack_from_bytes(&persisted.bytes)
-                .map_err(|err| format!("Failed to mount persisted pack: {err}"))?,
-        }),
+    let mut persisted_pack = snapshot.pack;
+    let loaded_pack = match persisted_pack.as_mut() {
+        Some(persisted) => {
+            let normalized_label = match persisted.label.take() {
+                Some(raw_label) => normalize_label(raw_label)
+                    .map_err(|err| format!("Invalid persisted pack label: {err}"))?,
+                None => None,
+            };
+            persisted.label = normalized_label.clone();
+            Some(LoadedPack {
+                label: normalized_label,
+                pack: mount_pack_from_bytes(&persisted.bytes)
+                    .map_err(|err| format!("Failed to mount persisted pack: {err}"))?,
+            })
+        }
         None => None,
     };
 
@@ -358,12 +369,22 @@ fn load_snapshot() -> Result<StableSnapshot, String> {
     Ok(snapshot)
 }
 
-fn normalize_label(label: String) -> Option<String> {
+fn normalize_label(label: String) -> Result<Option<String>, String> {
+    if label.len() > MAX_LABEL_BYTES {
+        return Err(format!(
+            "Pack label is too large: {} bytes exceeds the {} byte limit.",
+            label.len(),
+            MAX_LABEL_BYTES
+        ));
+    }
+    if label.chars().any(char::is_control) {
+        return Err("Pack label must not contain control characters.".to_string());
+    }
     let trimmed = label.trim();
     if trimmed.is_empty() {
-        None
+        Ok(None)
     } else {
-        Some(trimmed.to_string())
+        Ok(Some(trimmed.to_string()))
     }
 }
 
@@ -601,5 +622,81 @@ mod tests {
         .expect("invalid persisted bytes should fail restore");
 
         assert!(err.contains("Failed to mount persisted pack"));
+    }
+
+    #[test]
+    fn prepare_pack_rejects_oversize_label_and_accepts_boundary() {
+        let pack_bytes = build_test_pack_bytes();
+
+        let at_limit = "a".repeat(MAX_LABEL_BYTES);
+        let ok = prepare_pack(&pack_bytes, at_limit.clone())
+            .expect("label at MAX_LABEL_BYTES should succeed");
+        assert_eq!(ok.loaded.label.as_deref(), Some(at_limit.as_str()));
+
+        let too_long = "a".repeat(MAX_LABEL_BYTES + 1);
+        let err = prepare_pack(&pack_bytes, too_long)
+            .err()
+            .expect("oversize label must fail");
+        assert!(!err.ok);
+        assert!(err.message.contains("label is too large"));
+
+        let oversized_spaces = " ".repeat(MAX_LABEL_BYTES + 1);
+        let err_ws = prepare_pack(&pack_bytes, oversized_spaces)
+            .err()
+            .expect("oversize whitespace label must fail");
+        assert!(!err_ws.ok);
+        assert!(err_ws.message.contains("label is too large"));
+    }
+
+    #[test]
+    fn prepare_pack_rejects_control_characters_in_label() {
+        let pack_bytes = build_test_pack_bytes();
+        for bad in [
+            "docs\0pack",
+            "docs\npack",
+            "docs\rpack",
+            "docs\tpack",
+            "\x1b[31mdocs",
+            "docs\x7fpack",
+        ] {
+            let err = prepare_pack(&pack_bytes, bad.to_string())
+                .err()
+                .unwrap_or_else(|| panic!("label with control char {bad:?} must fail"));
+            assert!(!err.ok);
+            assert!(err.message.contains("control characters"));
+        }
+
+        let trimmed = prepare_pack(&pack_bytes, "  docs-pack  ".to_string())
+            .expect("outer ASCII spaces should trim cleanly");
+        assert_eq!(trimmed.loaded.label.as_deref(), Some("docs-pack"));
+
+        let blank = prepare_pack(&pack_bytes, "   ".to_string())
+            .expect("blank ASCII spaces should normalize to None");
+        assert_eq!(blank.loaded.label, None);
+    }
+
+    #[test]
+    fn restore_state_from_snapshot_rejects_oversize_or_control_label() {
+        let pack_bytes = build_test_pack_bytes();
+
+        let err_big = restore_state_from_snapshot(StableSnapshot {
+            pack: Some(PersistedPack {
+                bytes: pack_bytes.clone(),
+                label: Some("x".repeat(MAX_LABEL_BYTES + 1)),
+            }),
+        })
+        .err()
+        .expect("oversize persisted label must fail restore");
+        assert!(err_big.contains("Invalid persisted pack label"));
+
+        let err_ctrl = restore_state_from_snapshot(StableSnapshot {
+            pack: Some(PersistedPack {
+                bytes: pack_bytes,
+                label: Some("docs\ninjected".to_string()),
+            }),
+        })
+        .err()
+        .expect("control-char persisted label must fail restore");
+        assert!(err_ctrl.contains("Invalid persisted pack label"));
     }
 }
