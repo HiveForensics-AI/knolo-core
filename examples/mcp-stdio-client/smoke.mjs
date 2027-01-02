@@ -4,9 +4,16 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-const configPath = process.env.KNOLO_MCP_CONFIG;
-if (!configPath) {
-  console.error('Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path.');
+const configPath = (process.env.KNOLO_MCP_CONFIG ?? '').trim();
+if (
+  !configPath ||
+  configPath.includes('\0') ||
+  !path.isAbsolute(configPath) ||
+  !existsSync(configPath)
+) {
+  console.error(
+    'Set KNOLO_MCP_CONFIG to an existing absolute knolo-mcp.json path.'
+  );
   process.exit(1);
 }
 
@@ -30,6 +37,18 @@ child.stderr.on('data', (chunk) => {
 const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
 const pending = new Map();
 let nextId = 1;
+const failPending = (reason) => {
+  for (const [id, entry] of pending.entries()) {
+    pending.delete(id);
+    entry.reject(new Error(reason));
+  }
+};
+child.on('error', (err) => failPending(err.message));
+child.on('exit', (code, signal) => {
+  if (pending.size > 0) {
+    failPending(`MCP server exited early (code=${code}, signal=${signal})`);
+  }
+});
 
 rl.on('line', (line) => {
   const trimmed = line.trim();
