@@ -9,19 +9,109 @@ import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 import { watchBox } from './watch.js';
 
+const USAGE =
+  'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]';
+
+// Flags each command accepts. Anything else is an error, never ignored:
+// a misspelled --strict must not downgrade verify to a relaxed pass, and
+// a misspelled --scope must not widen an export to every scope.
+const COMMAND_FLAGS: Record<
+  string,
+  { values: ReadonlySet<string>; booleans: ReadonlySet<string> }
+> = {
+  init: {
+    values: new Set([
+      '--config',
+      '--root',
+      '--skills',
+      '--managed-skills',
+      '--memory',
+      '--transcripts',
+      '--files',
+      '--agent',
+      '--hub-skills',
+    ]),
+    booleans: new Set(['--tolerant', '--auto-rebuild', '--force', '--merge']),
+  },
+  build: { values: new Set(['--config']), booleans: new Set() },
+  status: { values: new Set(['--config']), booleans: new Set() },
+  verify: {
+    values: new Set(['--config']),
+    booleans: new Set(['--strict']),
+  },
+  'ensure-fresh': { values: new Set(['--config']), booleans: new Set() },
+  export: {
+    values: new Set(['--config', '--out', '--license', '--scope']),
+    booleans: new Set(['--allow-private', '--allow-findings']),
+  },
+  watch: {
+    values: new Set(['--config', '--debounce', '--interval']),
+    booleans: new Set(),
+  },
+  mcp: { values: new Set(['--config']), booleans: new Set() },
+};
+
+function validateArgs(command: string, argv: readonly string[]): void {
+  const spec = COMMAND_FLAGS[command];
+  if (!spec) {
+    throw new BoxError('BOX_CONFIG', `Unknown command ${command}.`);
+  }
+  const seenBooleans = new Set<string>();
+  for (let index = 1; index < argv.length; index += 1) {
+    const token = argv[index] ?? '';
+    if (spec.booleans.has(token)) {
+      // A repeated boolean is almost always a copy-paste mistake; reject
+      // it like any other malformed flag instead of silently accepting.
+      if (seenBooleans.has(token)) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Duplicate flag ${token} for ${command}.`
+        );
+      }
+      seenBooleans.add(token);
+      continue;
+    }
+    if (spec.values.has(token)) {
+      const value = argv[index + 1];
+      if (!value || value.startsWith('--')) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          token === '--debounce' || token === '--interval'
+            ? `${token} needs a whole number of milliseconds.`
+            : `${token} needs a path.`
+        );
+      }
+      index += 1;
+      continue;
+    }
+    if (token.startsWith('-')) {
+      throw new BoxError('BOX_CONFIG', `Unknown flag ${token} for ${command}.`);
+    }
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Unexpected argument ${token} for ${command}.`
+    );
+  }
+}
+
 export async function main(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir()
 ): Promise<number> {
   const command = argv[0];
-  if (!command || command === '--help' || command === '-h') {
-    console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
-    );
+  if (
+    !command ||
+    command === '--help' ||
+    command === '-h' ||
+    argv.includes('--help') ||
+    argv.includes('-h')
+  ) {
+    console.error(USAGE);
     return command ? 0 : 1;
   }
   try {
+    validateArgs(command, argv);
     if (command === 'init') {
       const configPath = flag(argv, '--config');
       if (!configPath) {
@@ -197,7 +287,7 @@ function msFlag(argv: readonly string[], name: string): number | undefined {
     throw new BoxError('BOX_CONFIG', `${name} accepts one value.`);
   }
   const value = argv[index + 1];
-  if (!value || !/^\d+$/u.test(value)) {
+  if (!value || !/^\d+$/u.test(value) || !Number.isSafeInteger(Number(value))) {
     throw new BoxError(
       'BOX_CONFIG',
       `${name} needs a whole number of milliseconds.`
