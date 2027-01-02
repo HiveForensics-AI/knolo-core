@@ -311,3 +311,230 @@ test('manifest requires auditDir to match the runtime schema', async () => {
   );
   assert.equal(manifest.configSchema.required.includes('auditDir'), true);
 });
+
+test('tool context helpers fail closed on missing, malformed, throwing, exotic, or async contexts', async () => {
+  let unhandled = 0;
+  const onUnhandled = () => {
+    unhandled += 1;
+  };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const ok = () => {};
+    const NOOP = () => {};
+    const stale = async () => Promise.reject(new Error('stale'));
+    const strippedRejectedReturn = () => {
+      const p = Promise.reject(new Error('stripped-stale'));
+      p.catch(NOOP);
+      return Object.setPrototypeOf(p, null);
+    };
+    const revokedReturn = () => {
+      const r = Proxy.revocable({}, {});
+      r.revoke();
+      return r.proxy;
+    };
+    const throwingThenReturn = () => ({
+      get then() {
+        throw new Error('then-boom');
+      },
+    });
+    const arrayCtx = Object.assign([], {
+      memoryAudience: { agentId: 'support-agent' },
+      assertInvocationCurrent: ok,
+    });
+    for (const bad of [
+      undefined,
+      null,
+      'bad',
+      arrayCtx,
+      { memoryAudience: null },
+      { memoryAudience: ['support-agent'] },
+      { memoryAudience: { agentId: '' } },
+      { memoryAudience: { agentId: '   ' } },
+      {
+        get memoryAudience() {
+          throw new Error('aud-boom');
+        },
+      },
+      {
+        memoryAudience: {
+          get agentId() {
+            throw new Error('agent-boom');
+          },
+        },
+      },
+      {
+        memoryAudience: {
+          agentId: 'support-agent',
+          get sessionId() {
+            throw new Error('session-boom');
+          },
+        },
+      },
+    ]) {
+      assert.equal(callerFromToolContext(bad), undefined);
+    }
+
+    let agentReads = 0;
+    let sessionReads = 0;
+    const toctouAudience = {
+      get agentId() {
+        agentReads += 1;
+        return agentReads === 1 ? 'support-agent' : 'mutated-agent';
+      },
+      get sessionId() {
+        sessionReads += 1;
+        return sessionReads === 1 ? 'sess-1' : 'mutated-sess';
+      },
+    };
+    assert.deepEqual(
+      callerFromToolContext({ memoryAudience: toctouAudience }),
+      { agentId: 'support-agent', sessionId: 'sess-1' }
+    );
+    assert.equal(agentReads, 1);
+    assert.equal(sessionReads, 1);
+
+    for (const sessionId of ['', '   ']) {
+      assert.deepEqual(
+        callerFromToolContext({ memoryAudience: { agentId: 'a', sessionId } }),
+        { agentId: 'a' }
+      );
+    }
+
+    let ran = false;
+    for (const bad of [
+      undefined,
+      null,
+      'bad',
+      arrayCtx,
+      { assertInvocationCurrent: ok, assertMemoryAudienceCurrent: 'bad' },
+      { assertInvocationCurrent: ok, assertMemoryAudienceCurrent: null },
+      {
+        get assertInvocationCurrent() {
+          throw new Error('inv-getter-boom');
+        },
+      },
+      {
+        assertInvocationCurrent: ok,
+        get assertMemoryAudienceCurrent() {
+          throw new Error('aud-getter-boom');
+        },
+      },
+      { assertInvocationCurrent: stale },
+      { assertInvocationCurrent: ok, assertMemoryAudienceCurrent: stale },
+      { assertInvocationCurrent: strippedRejectedReturn },
+      { assertInvocationCurrent: revokedReturn },
+      { assertInvocationCurrent: throwingThenReturn },
+    ]) {
+      await assert.rejects(
+        executeWithCurrentToolContext(bad, async () => ((ran = true), 'nope')),
+        (e) => e instanceof KnoloPluginError && e.code === 'ACCESS_DENIED'
+      );
+    }
+    assert.equal(ran, false);
+
+    let reads = 0;
+    let boundThis;
+    const getterCtx = {
+      get assertInvocationCurrent() {
+        return ++reads <= 2
+          ? function () {
+              boundThis = this;
+            }
+          : 'bad';
+      },
+    };
+    assert.equal(
+      await executeWithCurrentToolContext(getterCtx, async () => 'ok'),
+      'ok'
+    );
+    assert.equal(reads, 2);
+    assert.equal(boundThis, getterCtx);
+
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    const customProtoCtx = Object.assign(
+      Object.create({
+        memoryAudience: { agentId: 'support-agent' },
+        assertInvocationCurrent: ok,
+      }),
+      {
+        memoryAudience: { agentId: 'support-agent' },
+        assertInvocationCurrent: ok,
+      }
+    );
+    const strip = (obj) =>
+      Object.assign(Object.setPrototypeOf(obj, null), {
+        memoryAudience: { agentId: 'support-agent' },
+        assertInvocationCurrent: ok,
+      });
+    const rejPromise = Promise.reject(new Error('probe'));
+    rejPromise.catch(NOOP);
+    const tagSpoofedErr = Object.assign(
+      Object.defineProperty(
+        Object.setPrototypeOf(new Error('tag'), null),
+        Symbol.toStringTag,
+        { value: 'Object', configurable: true }
+      ),
+      {
+        memoryAudience: { agentId: 'support-agent' },
+        assertInvocationCurrent: ok,
+      }
+    );
+    const exoticCtxs = [
+      revoked.proxy,
+      customProtoCtx,
+      new Date(),
+      strip(new Date()),
+      new Error('x'),
+      Object.setPrototypeOf(new Error('stripped'), Object.prototype),
+      strip(new Error('stripped-null')),
+      tagSpoofedErr,
+      strip(/re/),
+      strip(new Map()),
+      strip(new Set()),
+      strip(new WeakMap()),
+      strip(new WeakSet()),
+      strip(new ArrayBuffer(4)),
+      strip(new Uint8Array(4)),
+      strip(new DataView(new ArrayBuffer(4))),
+      new WeakRef({}),
+      strip(new WeakRef({})),
+      new FinalizationRegistry(NOOP),
+      strip(new FinalizationRegistry(NOOP)),
+      strip(Promise.resolve(1)),
+      strip(rejPromise),
+      strip(new URL('https://example.com')),
+      strip(new URLSearchParams('a=1')),
+      strip(new AbortController().signal),
+      strip(new String('x')),
+      strip(new Number(1)),
+      strip(new Boolean(true)),
+    ];
+    for (const exotic of exoticCtxs) {
+      assert.equal(callerFromToolContext(exotic), undefined);
+      await assert.rejects(
+        executeWithCurrentToolContext(exotic, async () => 'nope'),
+        (e) => e instanceof KnoloPluginError && e.code === 'ACCESS_DENIED'
+      );
+    }
+
+    const nullProtoCtx = Object.assign(Object.create(null), {
+      memoryAudience: Object.assign(Object.create(null), {
+        agentId: 'support-agent',
+      }),
+      assertInvocationCurrent: ok,
+    });
+    assert.deepEqual(callerFromToolContext(nullProtoCtx), {
+      agentId: 'support-agent',
+    });
+    assert.equal(
+      await executeWithCurrentToolContext(nullProtoCtx, async () => 'ok-null'),
+      'ok-null'
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(unhandled, 0);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
