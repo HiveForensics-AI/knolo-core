@@ -229,10 +229,20 @@ async function composeVerify(flags) {
   }
 }
 
+function readCompositionJson(file) {
+  try {
+    return readBoundedJson(file);
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'))
+      throw new Error(`Composition file not found at ${file}.`);
+    throw error;
+  }
+}
+
 async function verifyDirectory(flags, directory) {
   const api = await loadComposition();
   const dir = resolve(directory);
-  const record = readBoundedJson(path.join(dir, 'composition.json'));
+  const record = readCompositionJson(path.join(dir, 'composition.json'));
   const bundle = existsSync(path.join(dir, 'bundle.json')) ? readBoundedJson(path.join(dir, 'bundle.json')) : null;
   const overrides = new Map();
   for (const pair of flags.member ?? []) {
@@ -286,7 +296,7 @@ async function composeQuery(flags) {
   const api = await loadComposition();
   const directory = required(flags, 'composition');
   const dir = resolve(directory);
-  const record = readBoundedJson(path.join(dir, 'composition.json'));
+  const record = readCompositionJson(path.join(dir, 'composition.json'));
   const bundle = existsSync(path.join(dir, 'bundle.json')) ? readBoundedJson(path.join(dir, 'bundle.json')) : null;
   const parsed = api.parseCompositionRecord(record);
   const hostBytes = bundle?.host ? readBundleFile(dir, bundle, bundle.host.path) : undefined;
