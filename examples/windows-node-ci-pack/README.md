@@ -85,11 +85,18 @@ Only the committed files are needed. Point a mount config at
 ```
 
 ```bash
-KNOLO_MCP_CONFIG=/absolute/knolo-mcp.json \
-  node examples/windows-node-ci-pack/query.mjs "PATHEXT shim"
+node examples/windows-node-ci-pack/verify.mjs
 ```
 
-The query returns the receipt id. Export, verify, and cite it:
+`verify.mjs` checks the committed image against `verification/pins.json` and
+the pin table above, runs the recorded `CRLF fixtures` query against the
+mounted image under the committed policy, exports a redacted receipt with
+`knolo receipt export --audit-dir`, verifies and cites it, and confirms that a
+tampered replay is rejected. It writes only to an OS temporary directory. The
+root `npm test` runs it.
+
+To query as a second agent, export the receipt id the MCP server returns, then
+verify and cite it:
 
 ```bash
 knolo receipt export <qr_...> --config knolo-mcp.json --redact --out search.receipt.json
