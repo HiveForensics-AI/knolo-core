@@ -7,8 +7,8 @@ use crate::kar::evaluate::{certificate_json, evaluate_bound, status_code, BoundI
 use crate::kar::json::{canonicalize, digest_json, parse_json, stringify, Json};
 use crate::kar::model::{
     build_indexes, graph_json, is_root, only_keys, plan_json, prepare_graph, prepare_image,
-    semantic_root_of, validate_plan, Graph, Indexes, Plan, PreparedImage, FRONTIERS, KAR_API,
-    KAR_VERSION,
+    semantic_root_of, unresolved_evidence, validate_plan, Graph, Indexes, Plan, PreparedImage,
+    FRONTIERS, KAR_API, KAR_VERSION,
 };
 use crate::{mount_knowledge_image, CborValue};
 
@@ -310,6 +310,13 @@ fn open_session(
     );
     if let Some(error) = binding {
         return Err(error);
+    }
+    if unresolved_evidence(&sidecar_value.graph, &prepared.texts) {
+        return Err(KarRunError {
+            code: "KAR_GRAPH_NOT_BOUND".into(),
+            message: "The committed evidence graph names evidence that is not in this image."
+                .into(),
+        });
     }
     let indexes = build_indexes(&sidecar_value.graph);
     let semantic_root = semantic_root_of(&sidecar_value.graph);
