@@ -24,7 +24,8 @@ export function parseYamlSubset(text: string, limits: CegLimits): YamlParse {
     return fail('CEG_LIMIT_EXCEEDED', '', `Source exceeds ${safeLimits.maxSourceBytes} bytes.`);
   }
   if (text.includes('\0')) return fail('CEG_PARSE', '', 'Source contains a NUL byte.');
-  const raw = text.split(/\r\n|\n|\r/);
+  // A byte order mark is not part of the first line.
+  const raw = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r\n|\n|\r/);
   if (raw.length > safeLimits.maxLines) {
     return fail('CEG_LIMIT_EXCEEDED', '', `Source exceeds ${safeLimits.maxLines} lines.`);
   }
@@ -236,22 +237,8 @@ function splitKey(text: string, line: number): { key: string; rest: string | und
   if (text.startsWith('-') || text.startsWith('{') || text.startsWith('[')) {
     throw new YamlError('CEG_YAML_UNSUPPORTED', String(line), 'Flow YAML and nested dashes in keys are not accepted.');
   }
-  let quote: '"' | "'" | null = null;
-  for (let index = 0; index < text.length; index += 1) {
-    const ch = text[index];
-    if (quote) {
-      if (ch === '\\' && quote === '"') {
-        index += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      continue;
-    }
-    if (ch === ':') {
+  for (let index = isQuote(text[0]) ? quotedEnd(text, 0) : 0; index < text.length; index += 1) {
+    if (text[index] === ':') {
       const key = text.slice(0, index).trim();
       const after = text.slice(index + 1);
       if (key.length === 0) throw new YamlError('CEG_PARSE', String(line), 'YAML key is empty.');
@@ -363,25 +350,42 @@ function parseSingle(text: string, line: number): string {
   throw new YamlError('CEG_PARSE', String(line), 'Unclosed single quote.');
 }
 
+/**
+ * A `#` starts a comment only at the start of a line or after a space, and a
+ * quote opens a quoted scalar only where a key, value, or list item starts.
+ * Anywhere else both are plain text: `leave.md#notice`, `don't`.
+ */
 function stripComment(line: string): string {
-  let quote: '"' | "'" | null = null;
+  let atStart = true;
   for (let index = 0; index < line.length; index += 1) {
     const ch = line[index];
-    if (quote) {
-      if (ch === '\\' && quote === '"') {
-        index += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
+    if (ch === ' ') {
+      if (line[index - 1] === ':') atStart = true;
       continue;
     }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      continue;
-    }
-    if (ch === '#') return line.slice(0, index);
+    if (ch === '#' && (index === 0 || line[index - 1] === ' ')) return line.slice(0, index);
+    if (atStart && isQuote(ch)) index = quotedEnd(line, index) - 1;
+    atStart = atStart && ch === '-' && line[index + 1] === ' ';
   }
   return line;
+}
+
+function isQuote(ch: string | undefined): boolean {
+  return ch === '"' || ch === "'";
+}
+
+/** Index just past the quoted scalar that opens at `start`. */
+function quotedEnd(text: string, start: number): number {
+  const quote = text[start];
+  for (let index = start + 1; index < text.length; index += 1) {
+    const ch = text[index];
+    if (ch === '\\' && quote === '"') index += 1;
+    else if (ch === quote) {
+      if (quote === "'" && text[index + 1] === "'") index += 1;
+      else return index + 1;
+    }
+  }
+  return text.length;
 }
 
 function leadingSpaces(line: string): number {
