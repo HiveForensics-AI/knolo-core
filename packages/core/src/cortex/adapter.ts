@@ -260,6 +260,7 @@ export function validateSelection(
     if (hit) selected.push(hit);
   }
   const rejected: Array<{ id: string; reason: string }> = [];
+  const rejectedIds = new Set<string>();
   const rejectedEntries =
     rawRejected === undefined
       ? []
@@ -290,11 +291,13 @@ export function validateSelection(
       );
     }
     rejected.push({ id: itemId, reason: boundReason(itemReason) });
+    rejectedIds.add(itemId);
   }
   const chosen = new Set(selected.map((hit) => hit.id));
   for (const hit of hits) {
-    if (!chosen.has(hit.id) && !rejected.some((item) => item.id === hit.id)) {
+    if (!chosen.has(hit.id) && !rejectedIds.has(hit.id)) {
       rejected.push({ id: hit.id, reason: 'not-selected' });
+      rejectedIds.add(hit.id);
     }
   }
   return {
