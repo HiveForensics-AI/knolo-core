@@ -41,9 +41,10 @@ function snapshotStringArray(
   return result;
 }
 
-export function createPackFingerprint(
-  pack: Pick<Pack, 'blocks' | 'docIds' | 'meta'>
-): string {
+type FingerprintedPack = Pick<Pack, 'blocks' | 'docIds' | 'meta'>;
+
+/** Checks the fields that a fingerprint covers and reads each of them once. */
+function snapshotFingerprintedFields(pack: FingerprintedPack) {
   if (!isPlainObject(pack)) {
     throw new Error('Invalid pack: expected a plain object.');
   }
@@ -72,7 +73,23 @@ export function createPackFingerprint(
       : [];
   const rawBlocks = hasOwn(pack, 'blocks') ? pack.blocks : undefined;
   const blocks = snapshotStringArray(rawBlocks, 'blocks', false);
+  return { version, docIds, blocks };
+}
 
+export function createPackFingerprint(pack: FingerprintedPack): string {
+  return createPackFingerprints(pack).current;
+}
+
+/**
+ * The fingerprint of a pack, and the one that core 6.2.7 and earlier wrote: the
+ * same fields without their lengths. The old one is only for reading: a stored
+ * sidecar or patch pack must still open with its pack.
+ */
+export function createPackFingerprints(pack: FingerprintedPack): {
+  current: string;
+  upTo627: string;
+} {
+  const { version, docIds, blocks } = snapshotFingerprintedFields(pack);
   let hash = 2166136261;
   hash = hashFnv1aText(hash, String(version));
   hash = hashFnv1aText(hash, `:${docIds.length}:`);
@@ -85,7 +102,13 @@ export function createPackFingerprint(
     const block = blocks[i];
     hash = hashFnv1aText(hash, `${block.length}:${block}:`);
   }
-  return `fnv1a-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  const text = (value: number) =>
+    `fnv1a-${(value >>> 0).toString(16).padStart(8, '0')}`;
+  const old = [String(version), ...docIds, ...blocks].reduce(
+    hashFnv1aText,
+    2166136261
+  );
+  return { current: text(hash), upTo627: text(old) };
 }
 
 export function serializeSidecar(sidecar: SemanticSidecar): string {
@@ -370,10 +393,13 @@ export function validateSidecarForPack(input: {
     );
   }
   const sidecar = validateSidecarObject(rawSidecar);
-  const expectedFingerprint = createPackFingerprint(pack);
-  if (sidecar.packFingerprint !== expectedFingerprint) {
+  const expected = createPackFingerprints(pack);
+  if (
+    sidecar.packFingerprint !== expected.current &&
+    sidecar.packFingerprint !== expected.upTo627
+  ) {
     throw new Error(
-      `Semantic sidecar pack fingerprint mismatch: expected ${expectedFingerprint}, got ${sidecar.packFingerprint}. Regenerate the sidecar for this pack.`
+      `Semantic sidecar pack fingerprint mismatch: expected ${expected.current}, got ${sidecar.packFingerprint}. Regenerate the sidecar for this pack.`
     );
   }
   if (sidecar.modelId !== modelId) {
