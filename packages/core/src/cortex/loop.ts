@@ -1,6 +1,7 @@
 import {
   automaticSelection,
   citationsFor,
+  rankHits,
   statusForHits,
   toEvidence,
   validateSelection,
@@ -272,7 +273,7 @@ export async function askCortex(
     throw new CortexError('CORTEX_POLICY_INVALID', 'The question produced no retrieval round.', 'question');
   }
 
-  const selectedHits = capChosen(chosen, session.policy.maxEvidenceInAnswer);
+  const selectedHits = capChosen(chosen, rounds, session.policy.maxEvidenceInAnswer);
   const selectedEvidence = toEvidence(selectedHits);
   const kar = mode === 'prove_or_abstain' || (mode === 'coverage_review' && session.kar && session.plan !== undefined)
     ? evaluateCortexKar(session, question)
@@ -348,10 +349,21 @@ async function selectRound(
   return validateSelection(output, hits, session.policy);
 }
 
-function capChosen(chosen: Map<string, RetrievedHit>, cap: number): RetrievedHit[] {
-  return [...chosen.values()]
-    .sort((left, right) => right.score - left.score || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
-    .slice(0, cap);
+/**
+ * A score ranks only the hits of its own round: a V5 score counts down from the
+ * number of hits. When the cap cannot hold all of them, the rounds take turns,
+ * so that a broad subquestion does not push out the evidence of the others.
+ */
+function capChosen(chosen: Map<string, RetrievedHit>, rounds: CortexRoundV1[], cap: number): RetrievedHit[] {
+  const size = Math.min(cap, chosen.size);
+  const kept = new Map<string, RetrievedHit>();
+  for (let rank = 0; kept.size < size; rank += 1) {
+    for (const round of rounds) {
+      const hit = chosen.get(round.selectedIds[rank] ?? '');
+      if (hit && kept.size < size) kept.set(hit.id, hit);
+    }
+  }
+  return rankHits([...kept.values()]);
 }
 
 async function buildAnswer(
