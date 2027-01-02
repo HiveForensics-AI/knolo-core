@@ -173,7 +173,8 @@ export function deserializePatchPack(data: Uint8Array): PatchPack {
   const bytes = snapshotUint8Array(data);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(getTextDecoder().decode(bytes));
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    parsed = JSON.parse(text);
   } catch {
     throw new Error('Invalid patch pack payload.');
   }
