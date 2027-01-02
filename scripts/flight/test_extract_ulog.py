@@ -89,6 +89,27 @@ class ExtractTests(unittest.TestCase):
             ["gcs_connection_lost", "high_latency_data_link_lost"],
         )
 
+    def battery_times(self, *samples) -> list[int]:
+        data = {
+            "timestamp": [stamp for stamp, _remaining in samples],
+            "remaining": [remaining for _stamp, remaining in samples],
+        }
+        events = extract_ulog.collect(Log([Dataset("battery_status", {}, data)]))
+        self.assertEqual({event["kind"] for event in events} - {"battery-threshold"}, set())
+        return [event["timestampUs"] for event in events]
+
+    def test_unknown_charge_is_not_a_low_battery(self):
+        # PX4 BatteryStatus.remaining: "From 1 to 0, -1 if unknown".
+        self.assertEqual(self.battery_times((10, -1.0), (20, -1.0)), [])
+        self.assertEqual(self.battery_times((10, -1.0), (20, 0.9), (30, 0.15)), [30])
+
+    def test_a_gap_in_the_charge_does_not_repeat_the_crossing(self):
+        self.assertEqual(self.battery_times((10, 0.15), (20, -1.0), (30, 0.14)), [10])
+        self.assertEqual(self.battery_times((10, 0.15), (20, float("nan")), (30, 0.14)), [10])
+
+    def test_an_empty_battery_is_low(self):
+        self.assertEqual(self.battery_times((10, 0.5), (20, 0.0)), [20])
+
     def test_duplicate_suffix_survives_a_64_character_base(self):
         base = "a" * 64
         events = [{"id": base}, {"id": base}]

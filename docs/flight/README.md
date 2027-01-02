@@ -39,13 +39,15 @@ A failsafe event is recorded only from `vehicle_status.failsafe`. `failsafe_defe
 
 `python3 scripts/flight/test_extract_ulog.py` checks that selection without installing pyulog.
 
+PX4 writes a `remaining` of `-1` when it does not know the charge. Those samples are skipped, in a ULog and in a rosbag2 file.
+
 ### DataFlash fields
 
 `ARM.ArmState` emits `armed` when non-zero and `disarmed` when zero, including the first sample. `MODE` emits `mode-<Mode>`, or `mode-<ModeNum>` when `Mode` is absent. The number is not translated into a copter or plane name.
 
 `ERR` failsafe events use only these subsystems: 6 battery, 9 fence, 17 ekfinav, 20 adsb, 23 terrain, 26 sensors, 27 leak, 29 vibe, 31 deadreckon. A non-zero `ECode` asserts. Zero clears. An opening zero emits nothing. The name token is the lowercase enum name, such as `failsafe-fence`. Subsystems 5 (radio) and 8 (gcs) are link-loss and link-restored only, not a second failsafe. Compass, flight-mode, crash-check, GPS, and every other `ERR` are ignored. `MSG` text is ignored, including the word failsafe.
 
-`BAT` instance 0 emits `battery-threshold` level `low` when `RemPct` crosses below 20. Instance 1 is ignored. That threshold is producer policy, not an airworthiness limit.
+`BAT` instance 0 emits `battery-threshold` level `low` when `RemPct` crosses below 20. A value above 100 means that the charge is unknown, and that sample is skipped. Instance 1 is ignored. That threshold is producer policy, not an airworthiness limit.
 
 The reader keeps `ARM`, `MODE`, `ERR`, and `BAT` only. Other DataFlash messages, including IMU and actuator samples, are discarded while the file is scanned.
 

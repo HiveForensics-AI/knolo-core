@@ -234,9 +234,11 @@ def remaining_pct(fields):
     try:
         if int(raw) != 0 or "RemPct" not in fields:
             return None
-        return float(fields["RemPct"])
+        level = float(fields["RemPct"])
     except (TypeError, ValueError):
         return None
+    # ArduPilot writes 255 when the charge is unknown.
+    return level if 0 <= level <= 100 else None
 
 
 def write_document(log_path: str, out_path: str, events: list[dict]) -> int:

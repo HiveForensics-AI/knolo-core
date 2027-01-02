@@ -100,6 +100,15 @@ class DataFlashTests(unittest.TestCase):
         ])
         self.assertEqual(events[0]["text"], "battery threshold crossed at 4000 us. level low.")
 
+    def test_unknown_charge_does_not_repeat_the_crossing(self):
+        # ArduPilot logs an unknown percentage as 255, the uint8 value of -1.
+        events = extract_dataflash.collect([
+            msg("BAT", TimeUS=1000, Inst=0, RemPct=15),
+            msg("BAT", TimeUS=2000, Inst=0, RemPct=255),
+            msg("BAT", TimeUS=3000, Inst=0, RemPct=14),
+        ])
+        self.assertEqual([event["timestampUs"] for event in events], [1000])
+
     def test_arm_and_mode_emit_on_change(self):
         events = extract_dataflash.collect([
             msg("ARM", TimeUS=1000, ArmState=0),
