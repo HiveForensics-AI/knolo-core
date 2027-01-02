@@ -11,6 +11,7 @@ export type JsonParse =
 type ValidatedJsonLimits = {
   maxSourceBytes: number;
   maxDepth: number;
+  maxLines: number | null;
 };
 
 const HAS_OWN = Object.prototype.hasOwnProperty;
@@ -241,7 +242,37 @@ function readJsonLimits(limits: unknown): ValidatedJsonLimits | null {
   const maxSourceBytes = readOwnPositiveSafeInt(limits, 'maxSourceBytes');
   const maxDepth = readOwnPositiveSafeInt(limits, 'maxDepth');
   if (maxSourceBytes === null || maxDepth === null) return null;
-  return { maxSourceBytes, maxDepth };
+  let maxLinesDesc: PropertyDescriptor | undefined;
+  try {
+    maxLinesDesc = Object.getOwnPropertyDescriptor(limits, 'maxLines');
+  } catch {
+    return null;
+  }
+  let maxLines: number | null = null;
+  if (maxLinesDesc !== undefined) {
+    maxLines = readOwnPositiveSafeInt(limits, 'maxLines');
+    if (maxLines === null) return null;
+  }
+  return { maxSourceBytes, maxDepth, maxLines };
+}
+
+function exceedsLineLimit(text: string, maxLines: number): boolean {
+  let lines = 1;
+  if (lines > maxLines) return true;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 0x0d) {
+      lines += 1;
+      if (lines > maxLines) return true;
+      if (i + 1 < text.length && text.charCodeAt(i + 1) === 0x0a) {
+        i += 1;
+      }
+    } else if (code === 0x0a) {
+      lines += 1;
+      if (lines > maxLines) return true;
+    }
+  }
+  return false;
 }
 
 function exceedsUtf8ByteLimit(text: string, maxSourceBytes: number): boolean {
@@ -287,6 +318,16 @@ export function parseJsonText(text: string, limits: CegLimits): JsonParse {
       'CEG_LIMIT_EXCEEDED',
       '',
       `Source exceeds ${validated.maxSourceBytes} bytes.`
+    );
+  }
+  if (
+    validated.maxLines !== null &&
+    exceedsLineLimit(text, validated.maxLines)
+  ) {
+    return fail(
+      'CEG_LIMIT_EXCEEDED',
+      '',
+      `Source exceeds ${validated.maxLines} lines.`
     );
   }
   const duplicate = findDuplicateKey(text, validated.maxDepth);
