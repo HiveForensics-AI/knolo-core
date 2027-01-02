@@ -19,19 +19,61 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 const STATE_ROOT = /^sha256-[a-f0-9]{64}$/;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/u;
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  TYPED_ARRAY_PROTO,
   Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
 )?.get;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const WEAKMAP_HAS = WeakMap.prototype.has;
+const WEAKSET_HAS = WeakSet.prototype.has;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = (): void => {};
+const WEAK_REF_DEREF = (
+  globalThis as unknown as { WeakRef?: { prototype: { deref: () => unknown } } }
+).WeakRef?.prototype.deref;
+const FINALIZATION_UNREGISTER = (
+  globalThis as unknown as {
+    FinalizationRegistry?: {
+      prototype: { unregister: (token: object) => boolean };
+    };
+  }
+).FinalizationRegistry?.prototype.unregister;
 
 export type KnowledgeFreshnessStatusV1 =
   'fresh' | 'expiring' | 'expired' | 'invalid-review-by' | 'missing-review-by';
@@ -182,12 +224,16 @@ export function checkKnowledgeFreshnessEntriesV1(
   const normalizedEntries: KnowledgeFreshnessEntryReportV1[] = [];
   const findings: KnowledgeFreshnessFindingV1[] = [];
 
+  const entryCount = entries.length;
   const snapshots: NormalizedEntryInput[] = [];
-  for (let i = 0; i < entries.length; i += 1) {
+  for (let i = 0; i < entryCount; i += 1) {
     if (!hasOwn(entries, i)) {
       throw new Error('Freshness entries must not be a sparse array.');
     }
     snapshots.push(snapshotEntryInput(entries[i], i));
+  }
+  if (entries.length !== entryCount) {
+    throw new Error('Freshness entries array mutated during validation.');
   }
   snapshots.sort(compareEntryInputs);
 
@@ -264,6 +310,8 @@ export function verifyKnowledgeFreshnessReceiptV1(
     throw new Error('Freshness receipt digest mismatch.');
   }
 
+  verifyEntriesAndFindingsConsistency(parsed);
+
   const expectedSummary = computeSummary(parsed.entries, parsed.findings);
   if (
     canonicalJsonString(expectedSummary) !== canonicalJsonString(parsed.summary)
@@ -314,6 +362,156 @@ export function verifyKnowledgeFreshnessReceiptV1(
     replayedImage,
     ...(parsed.pack ? { pack: { ...parsed.pack } } : {}),
   };
+}
+
+function verifyEntriesAndFindingsConsistency(
+  parsed: KnowledgeFreshnessReceiptV1
+): void {
+  const asOfDay = parseIsoCalendarDate(parsed.asOf);
+  if (asOfDay === null) {
+    throw new Error('Freshness receipt asOf is invalid.');
+  }
+  const { policy, entries, findings } = parsed;
+  let findingIdx = 0;
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (i > 0 && compareEntryInputs(entries[i - 1], entry) > 0) {
+      throw new Error(
+        `Freshness receipt entries are out of canonical order at index ${i}.`
+      );
+    }
+
+    let expectedStatus: KnowledgeFreshnessStatusV1;
+    let expectedDays: number | null = null;
+    let expectedPrimaryCode: KnowledgeFreshnessFindingCodeV1 | null = null;
+    let expectedPrimarySeverity: 'error' | 'warning' = 'error';
+    let expectedPrimaryDetail: string | null = null;
+
+    if (entry.reviewBy === null) {
+      if (
+        entry.status !== 'missing-review-by' &&
+        entry.status !== 'invalid-review-by'
+      ) {
+        throw new Error(
+          `Freshness receipt entry ${entry.subjectId} has status ${entry.status} with null reviewBy.`
+        );
+      }
+      expectedStatus = entry.status;
+      expectedPrimaryCode = entry.status;
+      expectedPrimarySeverity =
+        entry.status === 'invalid-review-by'
+          ? 'error'
+          : policy.requireReviewBy
+            ? 'error'
+            : 'warning';
+      expectedPrimaryDetail =
+        entry.status === 'missing-review-by'
+          ? 'review_by date is missing'
+          : null;
+    } else {
+      const targetDay = parseIsoCalendarDate(entry.reviewBy);
+      if (targetDay === null) {
+        expectedStatus = 'invalid-review-by';
+        expectedPrimaryCode = 'invalid-review-by';
+        expectedPrimarySeverity = 'error';
+        expectedPrimaryDetail = `review_by "${entry.reviewBy}" is not a valid YYYY-MM-DD date`;
+      } else {
+        expectedDays = targetDay - asOfDay;
+        if (expectedDays < 0) {
+          expectedStatus = 'expired';
+          expectedPrimaryCode = 'expired';
+          expectedPrimarySeverity = 'error';
+          expectedPrimaryDetail = `review_by ${entry.reviewBy} expired ${Math.abs(expectedDays)} day(s) before as-of date`;
+        } else if (expectedDays <= policy.expiringWithinDays) {
+          expectedStatus = 'expiring';
+          expectedPrimaryCode = 'expiring-soon';
+          expectedPrimarySeverity = policy.failOnExpiring ? 'error' : 'warning';
+          expectedPrimaryDetail = `review_by ${entry.reviewBy} expires in ${expectedDays} day(s) (threshold ${policy.expiringWithinDays})`;
+        } else {
+          expectedStatus = 'fresh';
+        }
+      }
+    }
+
+    if (entry.status !== expectedStatus) {
+      throw new Error(
+        `Freshness receipt entry ${entry.subjectId} status mismatch: expected ${expectedStatus}, got ${entry.status}.`
+      );
+    }
+    if (entry.daysRemaining !== expectedDays) {
+      throw new Error(
+        `Freshness receipt entry ${entry.subjectId} daysRemaining mismatch.`
+      );
+    }
+
+    if (expectedPrimaryCode !== null) {
+      const actual = findings[findingIdx];
+      if (
+        !actual ||
+        actual.code !== expectedPrimaryCode ||
+        actual.severity !== expectedPrimarySeverity ||
+        actual.subjectId !== entry.subjectId ||
+        actual.path !== entry.path ||
+        actual.claimId !== entry.claimId ||
+        actual.reviewBy !== entry.reviewBy ||
+        actual.daysRemaining !== expectedDays ||
+        (expectedPrimaryDetail !== null &&
+          actual.detail !== expectedPrimaryDetail)
+      ) {
+        throw new Error(
+          `Freshness receipt findings do not match entry ${entry.subjectId}.`
+        );
+      }
+      findingIdx += 1;
+    }
+
+    if (entry.owner === null) {
+      const actual = findings[findingIdx];
+      const expectedSeverity = policy.requireOwner ? 'error' : 'warning';
+      if (
+        !actual ||
+        actual.code !== 'missing-owner' ||
+        actual.severity !== expectedSeverity ||
+        actual.subjectId !== entry.subjectId ||
+        actual.path !== entry.path ||
+        actual.claimId !== entry.claimId ||
+        actual.reviewBy !== entry.reviewBy ||
+        actual.daysRemaining !== expectedDays ||
+        actual.detail !== 'owner is missing'
+      ) {
+        throw new Error(
+          `Freshness receipt missing-owner finding mismatch for ${entry.subjectId}.`
+        );
+      }
+      findingIdx += 1;
+    }
+
+    if (entry.source === null) {
+      const actual = findings[findingIdx];
+      const expectedSeverity = policy.requireSource ? 'error' : 'warning';
+      if (
+        !actual ||
+        actual.code !== 'missing-source' ||
+        actual.severity !== expectedSeverity ||
+        actual.subjectId !== entry.subjectId ||
+        actual.path !== entry.path ||
+        actual.claimId !== entry.claimId ||
+        actual.reviewBy !== entry.reviewBy ||
+        actual.daysRemaining !== expectedDays ||
+        actual.detail !== 'source is missing'
+      ) {
+        throw new Error(
+          `Freshness receipt missing-source finding mismatch for ${entry.subjectId}.`
+        );
+      }
+      findingIdx += 1;
+    }
+  }
+
+  if (findingIdx !== findings.length) {
+    throw new Error('Freshness receipt contains unexpected extra findings.');
+  }
 }
 
 type NormalizedEntryInput = {
@@ -1147,9 +1345,15 @@ function stripReceiptDigest(
   return rest;
 }
 
+type ComparableEntryKey = {
+  subjectId: string;
+  claimId: string | null;
+  path: string | null;
+};
+
 function compareEntryInputs(
-  a: NormalizedEntryInput,
-  b: NormalizedEntryInput
+  a: ComparableEntryKey,
+  b: ComparableEntryKey
 ): number {
   return (
     cmpStr(a.subjectId, b.subjectId) ||
@@ -1174,9 +1378,114 @@ function ownField<T extends object, K extends keyof T>(
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (Symbol.toStringTag in value) return false;
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return false;
+    if (TYPED_ARRAY_TAG && TYPED_ARRAY_TAG.call(value) !== undefined) {
+      return false;
+    }
+    if (ARRAY_BUFFER_BYTE_LENGTH) {
+      try {
+        ARRAY_BUFFER_BYTE_LENGTH.call(value);
+        return false;
+      } catch {
+        /* not ArrayBuffer */
+      }
+    }
+    if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+      try {
+        SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+        return false;
+      } catch {
+        /* not SharedArrayBuffer */
+      }
+    }
+    if (DATA_VIEW_BYTE_LENGTH) {
+      try {
+        DATA_VIEW_BYTE_LENGTH.call(value);
+        return false;
+      } catch {
+        /* not DataView */
+      }
+    }
+    if (MAP_SIZE) {
+      try {
+        MAP_SIZE.call(value);
+        return false;
+      } catch {
+        /* not Map */
+      }
+    }
+    if (SET_SIZE) {
+      try {
+        SET_SIZE.call(value);
+        return false;
+      } catch {
+        /* not Set */
+      }
+    }
+    try {
+      DATE_VALUE_OF.call(value);
+      return false;
+    } catch {
+      /* not Date */
+    }
+    try {
+      WEAKMAP_HAS.call(value, undefined as unknown as object);
+      return false;
+    } catch {
+      /* not WeakMap */
+    }
+    try {
+      WEAKSET_HAS.call(value, undefined as unknown as object);
+      return false;
+    } catch {
+      /* not WeakSet */
+    }
+    try {
+      BOOLEAN_VALUE_OF.call(value);
+      return false;
+    } catch {
+      /* not Boolean */
+    }
+    try {
+      NUMBER_VALUE_OF.call(value);
+      return false;
+    } catch {
+      /* not Number */
+    }
+    try {
+      STRING_VALUE_OF.call(value);
+      return false;
+    } catch {
+      /* not String */
+    }
+    try {
+      PROMISE_THEN.call(value, NOOP, NOOP);
+      return false;
+    } catch {
+      /* not Promise */
+    }
+    try {
+      WEAK_REF_DEREF!.call(value);
+      return false;
+    } catch {
+      /* not WeakRef */
+    }
+    try {
+      FINALIZATION_UNREGISTER!.call(value, {});
+      return false;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
@@ -1264,7 +1573,7 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 }
 
 function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
-  if ((buffer as ArrayBuffer & { detached?: boolean }).detached === true) {
+  if (ARRAY_BUFFER_DETACHED?.call(buffer) === true) {
     return true;
   }
   try {
@@ -1280,8 +1589,12 @@ function snapshotInputBytes(input: unknown): Uint8Array {
     ArrayBuffer.isView(input) &&
     TYPED_ARRAY_TAG?.call(input) === 'Uint8Array'
   ) {
-    const view = input as Uint8Array;
-    const buffer = view.buffer;
+    const buffer = TYPED_ARRAY_BUFFER?.call(input);
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET?.call(input);
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH?.call(input);
+    if (typeof byteOffset !== 'number' || typeof byteLength !== 'number') {
+      throw new Error('Freshness input must be a Uint8Array or ArrayBuffer.');
+    }
     if (isArrayBuffer(buffer)) {
       if (isDetachedArrayBuffer(buffer)) {
         throw new Error('Freshness input buffer must not be detached.');
@@ -1289,8 +1602,8 @@ function snapshotInputBytes(input: unknown): Uint8Array {
     } else if (!isSharedArrayBuffer(buffer)) {
       throw new Error('Freshness input must be a Uint8Array or ArrayBuffer.');
     }
-    const copy = new Uint8Array(view.byteLength);
-    copy.set(new Uint8Array(buffer, view.byteOffset, view.byteLength));
+    const copy = new Uint8Array(byteLength);
+    copy.set(new Uint8Array(buffer, byteOffset, byteLength));
     return copy;
   }
   if (isArrayBuffer(input)) {
