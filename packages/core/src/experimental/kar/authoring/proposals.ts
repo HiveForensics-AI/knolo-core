@@ -170,14 +170,14 @@ export function emptySource(): CegSourceV1 {
 
 export function mergeProducerFragments(parts: readonly CegSourceFragment[]): { source: CegSourceV1; diagnostics: CegDiagnostic[] } {
   const diagnostics: CegDiagnostic[] = [];
-  const concepts: CegSourceV1['concepts'] = {};
-  const evidence: CegSourceV1['evidence'] = {};
+  const concepts: CegSourceV1['concepts'] = Object.create(null);
+  const evidence: CegSourceV1['evidence'] = Object.create(null);
   const relations: CegRelationSource[] = [];
   const bindings: CegBindingSource[] = [];
   const requirements: string[] = [];
   const relationKeys = new Set<string>();
   const bindingKeys = new Set<string>();
-  const ordered = [...parts].sort((left, right) => compareText(canonicalize(canonicalFragment(left)), canonicalize(canonicalFragment(right))));
+  const ordered = parts.map(canonicalFragment).sort((left, right) => compareText(canonicalize(left), canonicalize(right)));
   for (const part of ordered) {
     for (const name of Object.keys(part.concepts ?? {}).sort(compareText)) {
       const incoming = part.concepts?.[name] ?? {};
@@ -561,7 +561,8 @@ function interpretDecisions(value: unknown): { ok: true; decisions: Array<{ id: 
   return { ok: true, decisions };
 }
 
-function canonicalFragment(fragment: CegSourceFragment): CegSourceV1 {
+function canonicalFragment(raw: CegSourceFragment): CegSourceV1 {
+  const fragment: CegSourceFragment = Object.assign(Object.create(null), raw);
   return canonicalCegSource({
     format: CEG_SOURCE_VERSION,
     concepts: fragment.concepts ?? {},
