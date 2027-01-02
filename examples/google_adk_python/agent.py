@@ -23,6 +23,8 @@ def mcp_config_path() -> Path | None:
     raw = os.environ.get("KNOLO_MCP_CONFIG", "").strip()
     if not raw:
         return None
+    if "\x00" in raw:
+        raise ValueError("KNOLO_MCP_CONFIG must not contain NUL bytes.")
     path = Path(raw)
     if not path.is_absolute():
         raise ValueError("KNOLO_MCP_CONFIG must be an absolute path.")
@@ -30,16 +32,25 @@ def mcp_config_path() -> Path | None:
 
 
 def connection_params(config: Path) -> StdioConnectionParams:
-    command = os.environ.get("KNOLO_MCP_COMMAND", "npx")
+    command = os.environ.get("KNOLO_MCP_COMMAND", "npx").strip()
+    if not command or "\x00" in command:
+        raise ValueError(
+            "KNOLO_MCP_COMMAND must be a non-empty string without NUL bytes."
+        )
     raw_args = os.environ.get("KNOLO_MCP_ARGS")
     if raw_args is None:
         args = ["-y", PUBLISHED_PACKAGE]
     else:
-        parsed = json.loads(raw_args)
+        try:
+            parsed = json.loads(raw_args)
+        except json.JSONDecodeError as exc:
+            raise ValueError("KNOLO_MCP_ARGS must be valid JSON.") from exc
         if not isinstance(parsed, list) or not all(
             isinstance(item, str) for item in parsed
         ):
             raise ValueError("KNOLO_MCP_ARGS must be a JSON array of strings.")
+        if any("\x00" in item for item in parsed):
+            raise ValueError("KNOLO_MCP_ARGS items must not contain NUL bytes.")
         args = list(parsed)
     return StdioConnectionParams(
         server_params=StdioServerParameters(
