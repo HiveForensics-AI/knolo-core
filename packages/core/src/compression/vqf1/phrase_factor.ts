@@ -96,12 +96,83 @@ export type VqfPhraseProfileOptions = {
   phraseFactoring?: boolean | VqfPhraseFactoringOptions;
 };
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
+  .isError;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (ERROR_IS_ERROR?.(value)) return false;
+    if (HAS_OWN.call(value, Symbol.toStringTag)) return false;
+    if (TO_STRING.call(value) !== '[object Object]') return false;
+    try {
+      DATE_VALUE_OF.call(value);
+      return false;
+    } catch {
+      /* not Date */
+    }
+    if (REGEXP_SOURCE) {
+      try {
+        REGEXP_SOURCE.call(value);
+        return false;
+      } catch {
+        /* not RegExp */
+      }
+    }
+    if (MAP_SIZE) {
+      try {
+        MAP_SIZE.call(value);
+        return false;
+      } catch {
+        /* not Map */
+      }
+    }
+    if (SET_SIZE) {
+      try {
+        SET_SIZE.call(value);
+        return false;
+      } catch {
+        /* not Set */
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return HAS_OWN.call(record, key) ? record[key] : undefined;
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function requirePositiveInt(
   name: string,
-  value: number,
+  value: unknown,
   maximum: number
 ): number {
-  if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
+    value < 1 ||
+    value > maximum
+  ) {
     throw new RangeError(`Invalid VQF phrase ${name}.`);
   }
   return value;
@@ -114,37 +185,55 @@ export function resolveVqfPhraseOptions(
   profile: VqfCompressionProfile;
   parameters: VqfResolvedPhraseParameters;
 } {
-  const profile = options.profile ?? 'fast';
-  const defaults = VQF_PHRASE_PROFILE_DEFAULTS[profile];
-  if (!defaults) throw new RangeError('Unsupported VQF compression profile.');
-  const override =
-    typeof options.phraseFactoring === 'object' && options.phraseFactoring
-      ? options.phraseFactoring
-      : {};
+  if (options !== undefined && !isPlainRecord(options)) {
+    throw new TypeError('VQF phrase options must be a plain object.');
+  }
+  const optsRecord = (options ?? {}) as Record<string, unknown>;
+  const rawProfile = ownField(optsRecord, 'profile');
+  const profile: unknown = rawProfile === undefined ? 'fast' : rawProfile;
+  if (
+    typeof profile !== 'string' ||
+    !HAS_OWN.call(VQF_PHRASE_PROFILE_DEFAULTS, profile)
+  ) {
+    throw new RangeError('Unsupported VQF compression profile.');
+  }
+  const defaults =
+    VQF_PHRASE_PROFILE_DEFAULTS[profile as VqfCompressionProfile];
+  const rawFactoring = ownField(optsRecord, 'phraseFactoring');
+  let override: Record<string, unknown> = {};
+  if (rawFactoring !== undefined && typeof rawFactoring !== 'boolean') {
+    if (!isPlainRecord(rawFactoring)) {
+      throw new TypeError(
+        'VQF phraseFactoring must be a boolean or plain object.'
+      );
+    }
+    override = rawFactoring;
+  }
   const parameters: VqfResolvedPhraseParameters = {
     minPhraseLength: requirePositiveInt(
       'minPhraseLength',
-      override.minPhraseLength ?? defaults.minPhraseLength,
+      ownField(override, 'minPhraseLength') ?? defaults.minPhraseLength,
       64
     ),
     maxPhraseLength: requirePositiveInt(
       'maxPhraseLength',
-      override.maxPhraseLength ?? defaults.maxPhraseLength,
+      ownField(override, 'maxPhraseLength') ?? defaults.maxPhraseLength,
       64
     ),
     minPhraseFrequency: requirePositiveInt(
       'minPhraseFrequency',
-      override.minPhraseFrequency ?? defaults.minPhraseFrequency,
+      ownField(override, 'minPhraseFrequency') ?? defaults.minPhraseFrequency,
       16_000_000
     ),
     maxPhraseFanoutPerTerm: requirePositiveInt(
       'maxPhraseFanoutPerTerm',
-      override.maxPhraseFanoutPerTerm ?? defaults.maxPhraseFanoutPerTerm,
+      ownField(override, 'maxPhraseFanoutPerTerm') ??
+        defaults.maxPhraseFanoutPerTerm,
       64
     ),
     minPhraseGainBytes: requirePositiveInt(
       'minPhraseGainBytes',
-      override.minPhraseGainBytes ?? defaults.minPhraseGainBytes,
+      ownField(override, 'minPhraseGainBytes') ?? defaults.minPhraseGainBytes,
       16_000_000
     ),
     exactGain: false,
@@ -153,13 +242,12 @@ export function resolveVqfPhraseOptions(
     throw new RangeError('VQF phrase min length exceeds max length.');
   }
   const enabled =
-    options.phraseFactoring === false
+    rawFactoring === false
       ? false
-      : options.phraseFactoring === true ||
-          typeof options.phraseFactoring === 'object'
+      : rawFactoring === true || isPlainRecord(rawFactoring)
         ? true
         : defaults.phraseFactoring;
-  return { enabled, profile, parameters };
+  return { enabled, profile: profile as VqfCompressionProfile, parameters };
 }
 
 export function postingListSize(documents: VqfPhraseDocument[]): number {
@@ -549,7 +637,8 @@ export function factorLexicalPhrases(
         right.candidate.termOrdinals
       );
       if (ordinals !== 0) return ordinals;
-      return phraseKey(left.candidate.termIds).localeCompare(
+      return compareCodeUnits(
+        phraseKey(left.candidate.termIds),
         phraseKey(right.candidate.termIds)
       );
     });
@@ -626,7 +715,13 @@ export function mergePhrasePositions(
     const phrase = phrases[reference.phraseIndex];
     if (!phrase) throw new Error('VQF phrase reference is out of range.');
     for (const offset of reference.offsets) {
-      if (offset < 0 || offset >= phrase.termIds.length) {
+      if (
+        typeof offset !== 'number' ||
+        !Number.isSafeInteger(offset) ||
+        Object.is(offset, -0) ||
+        offset < 0 ||
+        offset >= phrase.termIds.length
+      ) {
         throw new Error('VQF phrase term offset is out of range.');
       }
     }
