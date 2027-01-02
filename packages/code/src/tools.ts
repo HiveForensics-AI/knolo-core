@@ -78,6 +78,7 @@ type ExpandInput = {
 };
 
 const cache = new Map<string, string>();
+const MAX_CACHE_ENTRIES = 256;
 
 export function estimateTokens(text: string): number {
   return Math.ceil(Buffer.byteLength(text, 'utf8') / 4);
@@ -175,7 +176,7 @@ export async function codeImageQuery(
       packDigest: loaded.pin.packDigest,
       receipt: queried.receipt,
     });
-    cache.set(key, JSON.stringify(result));
+    setCache(key, JSON.stringify(result));
     return result;
   } catch (error) {
     return failure(error);
@@ -216,7 +217,7 @@ export async function codeImageStructure(
       packDigest: loaded.pin.packDigest,
       receipt: blockReceipt(loaded.pack, selected),
     });
-    cache.set(key, JSON.stringify(result));
+    setCache(key, JSON.stringify(result));
     return result;
   } catch (error) {
     return failure(error);
@@ -268,7 +269,7 @@ export async function codeImageExpand(
       ],
       { packDigest: loaded.pin.packDigest, receipt }
     );
-    cache.set(key, JSON.stringify(result));
+    setCache(key, JSON.stringify(result));
     return result;
   } catch (error) {
     return failure(error);
@@ -491,4 +492,14 @@ function compareText(left: string, right: string): number {
   if (left < right) return -1;
   if (left > right) return 1;
   return 0;
+}
+
+function setCache(key: string, value: string): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
 }
