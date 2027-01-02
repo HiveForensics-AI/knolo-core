@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   applyKnowledgeSyncMergeV5,
+  canonicalCbor,
   createKnowledgeImageV5,
+  digestDomain,
   planKnowledgeSyncMergeV5,
 } from '../dist/index.js';
 
@@ -97,27 +99,59 @@ test('a merge resolution says which decision is wrong or missing', () => {
     message: `${stale}The ancestor keyring root is not the one that was planned.`,
   });
 
-  // A plan that is gone when it is read again for the reason.
-  const fading = (field, reads) => {
+  // A plan whose field throws if read a second time still works with single-read snapshotting.
+  const fading = (field) => {
     let count = 0;
-    return new Proxy(plan, {
-      get(target, key) {
-        if (key === field && ++count > reads) throw new RangeError('gone');
-        return target[key];
+    const copy = { ...plan };
+    Object.defineProperty(copy, field, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        if (++count > 1) throw new RangeError('gone');
+        return plan[field];
       },
     });
+    return copy;
   };
-  const applyFading = (field, reads, side, decisions) =>
+  const applyFading = (field, side, decisions) =>
     applyKnowledgeSyncMergeV5(side, remote, base, {
-      plan: fading(field, reads),
+      plan: fading(field),
       resolution: { decisions },
       authorize: () => true,
     });
-  assert.throws(() => applyFading('conflicts', 4, local, []), {
+  assert.throws(() => applyFading('conflicts', local, []), {
     message: /^V5 merge resolution has unresolved conflicts\. /,
   });
   assert.throws(
-    () => applyFading('ancestor', 3, child('newer', base, '5'), [good]),
+    () => applyFading('ancestor', child('newer', base, '5'), [good]),
+    {
+      message: `${stale}The local image is not the one that was planned: make a new plan.`,
+    }
+  );
+  // A valid-root plan with identical side summaries but altered body falls back to the generic hint.
+  const alteredBody = {
+    version: 1,
+    relation: 'diverged',
+    ancestor: plan.ancestor,
+    local: plan.local,
+    remote: plan.remote,
+    localOnlyObjectIds: [],
+    remoteOnlyObjectIds: plan.remoteOnlyObjectIds,
+    localOnlyEventIds: plan.localOnlyEventIds,
+    remoteOnlyEventIds: plan.remoteOnlyEventIds,
+    conflicts: plan.conflicts,
+  };
+  const alteredPlan = {
+    ...alteredBody,
+    planRoot: digestDomain('merge-plan', canonicalCbor(alteredBody)),
+  };
+  assert.throws(
+    () =>
+      applyKnowledgeSyncMergeV5(local, remote, base, {
+        plan: alteredPlan,
+        resolution: { decisions: [good] },
+        authorize: () => true,
+      }),
     { message: `${stale}Make a new plan with planKnowledgeSyncMergeV5().` }
   );
 
