@@ -548,6 +548,9 @@ function harvestTermPostings(
   }
 }
 
+/** The same as the default weight of a term that `queryExpansion` adds. */
+const GRAPH_TERM_WEIGHT = 0.35;
+
 export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   validateQueryOptions(opts);
   const topK = opts.topK ?? 10;
@@ -577,16 +580,8 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     force: opts.semantic?.force ?? false,
   };
 
-  const graphQuery =
-    opts.graph?.expand === true
-      ? expandQueryWithGraph(pack, q, {
-          maxExtraTerms: opts.graph?.maxExtraTerms,
-          predicates: opts.graph?.predicates,
-        })
-      : q;
-
   // --- Query parsing
-  const normTokens = tokenize(graphQuery).map((t) => t.term);
+  const normTokens = tokenize(q).map((t) => t.term);
 
   // Required phrases, canonicalized exactly as the plan records them.
   const requiredPhrases: string[][] = normalizeRequiredPhrases(q, opts);
@@ -681,8 +676,8 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     source: sourceFilter,
     requiredPhrases,
   });
-  // If still nothing, bail early
-  if (candidates.size === 0) return [];
+  // If still nothing, bail early, unless the claim graph can still add terms
+  if (candidates.size === 0 && opts.graph?.expand !== true) return [];
 
   // --- Heading overlap
   if (pack.headings?.length) {
@@ -722,6 +717,30 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
         proximityBonus: (cand) => proximityMultiplier(minCoverSpan(cand.pos)),
       });
     }
+  }
+
+  // --- Claim graph terms support the question and do not replace it. Rank them
+  // on their own, then add that score with the weight of an expansion term.
+  if (opts.graph?.expand === true) {
+    const expanded = expandQueryWithGraph(pack, q, {
+      maxExtraTerms: opts.graph?.maxExtraTerms,
+      predicates: opts.graph?.predicates,
+    });
+    const asked = new Set(normTokens);
+    const graphTerms = new Map<number, number>();
+    for (const { term } of tokenize(expanded)) {
+      const tid = asked.has(term) ? undefined : pack.lexicon.get(term);
+      if (tid !== undefined) graphTerms.set(tid, 1);
+    }
+    const supported = new Map<number, Candidate>();
+    harvestTermPostings(postings, graphTerms, supported, dfs, { collectPositions: false });
+    applyHardConstraints(pack, supported, { namespace: namespaceFilter, source: sourceFilter, requiredPhrases });
+    const scores = new Map(prelim.map((item) => [item.blockId, item.score]));
+    for (const { blockId, score } of rankBM25L(supported, avgLen, docCount, dfs, pack.blockTokenLens)) {
+      scores.set(blockId, (scores.get(blockId) ?? 0) + GRAPH_TERM_WEIGHT * score);
+    }
+    prelim = Array.from(scores, ([blockId, score]) => ({ blockId, score }));
+    prelim.sort((a, b) => b.score - a.score || a.blockId - b.blockId);
   }
 
   if (prelim.length === 0) return [];
