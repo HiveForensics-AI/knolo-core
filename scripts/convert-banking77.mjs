@@ -1,4 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 
 const sourcePath =
   process.argv[2] ?? '/tmp/knolo-banking77-source/banking_data/test.csv';
@@ -54,7 +56,10 @@ const dataset = {
   },
   tasks,
 };
-await fs.writeFile(outputPath, `${JSON.stringify(dataset, null, 2)}\n`);
+await writeFileAtomicallyNoSymlink(
+  outputPath,
+  `${JSON.stringify(dataset, null, 2)}\n`
+);
 console.log(
   `Converted ${tasks.length} stratified BANKING77 examples to ${outputPath}`
 );
@@ -92,4 +97,54 @@ function parseCsv(value) {
   return data.map((row) =>
     Object.fromEntries(header.map((name, index) => [name, row[index] ?? '']))
   );
+}
+
+async function assertNotSymlinkOrNonRegular(resolvedPath) {
+  let stats;
+  try {
+    stats = await fs.lstat(resolvedPath);
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') {
+      return;
+    }
+    throw error;
+  }
+  if (stats.isSymbolicLink()) {
+    throw new Error(`Refusing to write through symbolic link: ${resolvedPath}`);
+  }
+  if (!stats.isFile()) {
+    throw new Error(
+      `Refusing to overwrite non-regular file at output path: ${resolvedPath}`
+    );
+  }
+}
+
+async function writeFileAtomicallyNoSymlink(outputPath, content) {
+  if (
+    typeof outputPath !== 'string' ||
+    !outputPath.trim() ||
+    outputPath.includes('\0')
+  ) {
+    throw new TypeError(
+      'outputPath must be a non-empty string without NUL bytes.'
+    );
+  }
+  const resolved = path.resolve(outputPath);
+  await assertNotSymlinkOrNonRegular(resolved);
+
+  const parentDir = path.dirname(resolved);
+  const baseName = path.basename(resolved);
+  const tempPath = path.join(
+    parentDir,
+    `.${baseName}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
+  );
+
+  try {
+    await fs.writeFile(tempPath, content, { encoding: 'utf8', flag: 'wx' });
+    await assertNotSymlinkOrNonRegular(resolved);
+    await fs.rename(tempPath, resolved);
+  } catch (error) {
+    await fs.rm(tempPath, { force: true }).catch(() => {});
+    throw error;
+  }
 }
