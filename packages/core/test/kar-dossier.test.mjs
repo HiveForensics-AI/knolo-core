@@ -107,6 +107,112 @@ test('dossier packaging repeats and fails closed without changing KAR semantics'
   assert.doesNotMatch(renderKarDossier(gap), /Claim false/);
 });
 
+test('a dossier with a long evidence chain verifies after a JSON round trip', () => {
+  const built = buildChainExample(150);
+  const input = {
+    image: built.image.bytes,
+    graph: built.sidecar,
+    plan: built.plan,
+    proposition: 'Does the chain hold?',
+  };
+  const dossier = createKarDossier(input);
+  assert.equal(dossier.status, 'SATISFIED');
+  const files = JSON.parse(
+    JSON.stringify({
+      manifest: dossier.manifest,
+      certificate: dossier.certificate,
+      evaluation: dossier.evaluation,
+      evidenceMarkdown: renderKarDossier(dossier),
+    })
+  );
+  assert.deepEqual(verifyKarDossier({ ...input, ...files }), {
+    ok: true,
+    code: 'VERIFIED',
+    reason: '',
+    status: 'SATISFIED',
+  });
+
+  // The larger limit does not give a field that failed to read a second try.
+  let reads = 0;
+  const { format, ...rest } = files.manifest;
+  const manifest = Object.defineProperty({ ...rest }, 'format', {
+    enumerable: true,
+    get() {
+      reads += 1;
+      if (reads === 1) throw new Error('first read');
+      return format;
+    },
+  });
+  const unread = verifyKarDossier({ ...input, ...files, manifest });
+  assert.equal(unread.ok, false);
+  assert.equal(unread.code, 'KAR_RESULT_INVALID');
+  assert.equal(reads, 1);
+
+  files.evaluation.witnesses[0].path.pop();
+  const tampered = verifyKarDossier({ ...input, ...files });
+  assert.equal(tampered.ok, false);
+  assert.equal(tampered.code, 'KAR_RESULT_MISMATCH');
+});
+
+/** Clause c0 supports c1, c1 supports c2, and so on. Every later clause has its own evidence. */
+function buildChainExample(length) {
+  const image = createKnowledgeImageV5({
+    actor: 'kar-dossier',
+    sequence: 1,
+    objects: Array.from({ length }, (_, index) => ({
+      kind: 'chunk',
+      bytes: encoder.encode(`Clause ${index + 1} follows from clause ${index}.`),
+      meta: { source: `clause-${index + 1}` },
+    })),
+  });
+  const evidence = image.objects.map((object) => ({ id: object.id, text: decoder.decode(object.bytes) }));
+  evidence.sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+  const knowledgeRoot = digest({ version: 1, evidence });
+  const steps = Array.from({ length }, (_, index) => index + 1);
+  const bySource = new Map(image.objects.map((object) => [object.meta.source, object.id]));
+  const graph = {
+    version: 1,
+    knowledgeRoot,
+    provenance: { producer: 'hand', note: 'clause-chain' },
+    nodes: [{ id: 'c0' }, ...steps.map((step) => ({ id: `c${step}` }))],
+    relations: steps.map((step) => ({ id: `r${step}`, from: `c${step - 1}`, relation: 'supports', to: `c${step}` })),
+    bindings: steps.map((step) => ({
+      id: `b${step}`,
+      nodeId: `c${step}`,
+      evidenceId: bySource.get(`clause-${step}`),
+      requirements: ['clause'],
+    })),
+  };
+  const example = buildEnterpriseExample();
+  const bound = length * 2;
+  return {
+    image,
+    sidecar: {
+      version: 1,
+      stateRoot: image.stateRoot,
+      objectRoot: image.commit.objectRoot,
+      commitDigest: image.commitDigest,
+      knowledgeRoot,
+      graph,
+    },
+    plan: {
+      ...example.plan,
+      anchor: { mode: 'supplied', witness: [{ nodeId: 'c0' }] },
+      frontierMap: { supports: 'F_S' },
+      depth: length,
+      requirements: { F_S: ['clause'], F_O: [], F_Q: [], F_T: [], F_A: [] },
+      floors: { F_S: '1', F_O: '0', F_Q: '0', F_T: '0', F_A: '0' },
+      bounds: {
+        ...example.plan.bounds,
+        maxClosureNodes: bound,
+        maxClosureEdges: bound,
+        maxFrontierEvidence: bound,
+        maxEvidenceBindings: bound,
+      },
+    },
+  };
+}
+
 function buildEnterpriseExample() {
   const documents = [
     {
