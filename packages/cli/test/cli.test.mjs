@@ -3498,3 +3498,30 @@ test('registry http rejects CRLF headers, non-JSON bodies, non-Headers iterables
   );
   assert.equal(uploaded.url, 'https://blob.example/p.knolo');
 });
+
+test('direct mode names the JSON file it cannot parse', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-direct-'));
+  writeFileSync(path.join(cwd, 'bad.json'), '{not json', 'utf8');
+  writeFileSync(path.join(cwd, 'docs.json'), '[]', 'utf8');
+  mkdirSync(path.join(cwd, 'adir'));
+  mkdirSync(path.join(cwd, 'agents'));
+  writeFileSync(path.join(cwd, 'agents', 'a.json'), '{not json', 'utf8');
+  writeFileSync(path.join(cwd, 'v.json'), '[1, 2', 'utf8');
+  const cases = [
+    [['bad.json'], /Input file bad\.json is not JSON: /],
+    [['adir'], /Input file adir is a directory, not a file\./],
+    [['nope.json'], /ENOENT/],
+    [
+      ['docs.json', '--embeddings', './v.json', '--model-id', 'm'],
+      /Embeddings file v\.json is not JSON: /,
+    ],
+    [
+      ['docs.json', '--embeddings', './nope.json', '--model-id', 'm'],
+      /ENOENT/,
+    ],
+    [['docs.json', '--agents', './agents'], /Agent file agents\/a\.json is not JSON: /],
+  ];
+  for (const [args, message] of cases) {
+    assert.throws(() => runCli(args, cwd), message, args.join(' '));
+  }
+});

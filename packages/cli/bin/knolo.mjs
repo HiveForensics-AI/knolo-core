@@ -2011,9 +2011,29 @@ function parseSimpleYaml(content) {
   return root;
 }
 
+// Reads a JSON file a command needs. A missing file, a directory or text that
+// is not JSON is reported by file name instead of as a raw error.
+function parseJsonInputFile(file, label) {
+  const display = path.relative(process.cwd(), file) || file;
+  try {
+    if (statSync(file).isDirectory())
+      throw createError(`${label} ${display} is a directory, not a file.`);
+  } catch (error) {
+    // A missing path keeps its original error, as unknown-command.test.mjs pins.
+    throw error;
+  }
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw createError(
+      `${label} ${display} is not JSON: ${error.message}.`
+    );
+  }
+}
+
 function parseAgentFileContent(content, filePath) {
   const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.json') return JSON.parse(content);
+  if (ext === '.json') return parseJsonInputFile(filePath, 'Agent file');
   if (ext === '.yaml' || ext === '.yml') return parseSimpleYaml(content);
   throw createError(`Unsupported agent file extension: ${filePath}`);
 }
@@ -2061,7 +2081,7 @@ function loadAgentsFromDir(agentsDir, core) {
 }
 
 function loadEmbeddingsFromJson(filePath, expectedCount) {
-  const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+  const parsed = parseJsonInputFile(filePath, 'Embeddings file');
   const vectors = Array.isArray(parsed?.embeddings)
     ? parsed.embeddings
     : parsed;
@@ -2114,8 +2134,9 @@ async function runDirectMode(core, firstArg, restArgs) {
   const outFile = positional[1] || 'knowledge.knolo';
   if (!inFile) throw createError('Usage: knolo <input.json> [output.knolo]');
 
-  const docs = JSON.parse(
-    readFileSync(path.resolve(process.cwd(), inFile), 'utf8')
+  const docs = parseJsonInputFile(
+    path.resolve(process.cwd(), inFile),
+    'Input file'
   );
   if (!Array.isArray(docs))
     throw createError('Input JSON must be an array of docs.');
