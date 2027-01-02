@@ -159,7 +159,9 @@ function acquireLock(lockPath: string, filePath: string, label: string): void {
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw new Error(`${label} is already locked: ${filePath}.`);
+      throw new Error(
+        `${label} is already locked: ${filePath}. The lock file ${lockPath} names the process that opened the store. Delete it only if that process ended without closing the store.`
+      );
     }
     if (created) releaseLockQuietly(lockPath);
     throw error;
