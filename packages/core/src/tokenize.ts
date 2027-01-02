@@ -44,16 +44,16 @@ export function tokenize(text: string): Token[] {
 }
 
 /** Parse quoted phrases in a query string. A phrase is a sequence of words
- * enclosed in double quotes. Returns an array of term arrays representing
- * each phrase. Single words outside quotes are ignored here and handled
- * separately by tokenize().
+ * enclosed in double quotes: "straight", “curly” or „low-high“ as in German.
+ * Returns an array of term arrays representing each phrase. Single words
+ * outside quotes are ignored here and handled separately by tokenize().
  */
 export function parsePhrases(q: string): string[][] {
   if (typeof q !== 'string') {
     throw new TypeError('parsePhrases input must be a string.');
   }
   const parts: string[][] = [];
-  const regex = /["“”]([^"“”]+)["“”]/g;
+  const regex = /["„“”]([^"„“”]+)["“”]/g;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(q)) !== null) {
     const trimmed = match[1].trim();
