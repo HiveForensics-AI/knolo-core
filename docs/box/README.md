@@ -33,7 +33,7 @@ Transcripts keep the newest 2,000 sessions. Zoned ISO timestamps are compared by
 
 ## Another layout
 
-The default computer is `$GROK_HOME` or `~/.grok`. `knolo-box build` with no config still uses that computer. When the files live somewhere else, write a config with `knolo-box init` or by hand, and pass it with `--config`. A scope you leave out of a hand-written file still uses the `~/.grok` roots. `skills.roots` and `files.roots` are directories you choose. An empty `roots` list indexes nothing for that scope.
+The default computer is `$GROK_HOME` or `~/.grok`. `knolo-box build` with no config still uses that computer. When the files live somewhere else, write a config with `knolo-box init` or by hand, and pass it with `--config`. A scope you leave out of a hand-written file still uses the `~/.grok` roots. A misspelled field, such as `scope` for `scopes`, is an error, so it cannot bring those roots back unnoticed. Use `note` for a comment. `skills.roots` and `files.roots` are directories you choose. An empty `roots` list indexes nothing for that scope.
 
 ```bash
 node packages/box/bin/knolo-box.mjs init --config box.config.json
