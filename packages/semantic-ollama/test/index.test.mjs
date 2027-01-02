@@ -178,3 +178,77 @@ test('rejects malformed vectors and non-fallback modern errors', async () => {
     errorRestore();
   }
 });
+
+test('does not fall back to /api/embeddings on a 404 missing-model response', async () => {
+  for (const errorBody of [
+    { error: "model 'qwen3-embedding:4b' not found, try pulling it first" },
+    { error: 'model "nomic-embed-text:latest" not found' },
+    'model missing-embed not found',
+  ]) {
+    const calls = [];
+    let modelPulled = false;
+    const restore = withFetch(async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) });
+      if (!modelPulled) {
+        return jsonResponse(errorBody, 404);
+      }
+      return jsonResponse({
+        embeddings: [
+          [1, 0],
+          [0, 1],
+        ],
+      });
+    });
+    try {
+      const provider = new OllamaEmbeddingProvider({ batchSize: 4 });
+      await assert.rejects(
+        () => provider.embedTexts(['one', 'two']),
+        /\/api\/embed failed \(404\).*not found/i
+      );
+      assert.deepEqual(
+        calls.map((call) => call.url),
+        ['http://localhost:11434/api/embed']
+      );
+
+      // Once the model becomes available, the provider still uses batched /api/embed.
+      modelPulled = true;
+      const vectors = await provider.embedTexts(['one', 'two']);
+      assert.equal(vectors.length, 2);
+      assert.deepEqual(
+        calls.map((call) => call.url),
+        ['http://localhost:11434/api/embed', 'http://localhost:11434/api/embed']
+      );
+    } finally {
+      restore();
+    }
+  }
+});
+
+test('still falls back to /api/embeddings on route-level 404, 405, and 501 responses', async () => {
+  for (const [status, body] of [
+    [404, '404 page not found'],
+    [405, { error: 'method not allowed' }],
+    [501, { error: 'not implemented' }],
+  ]) {
+    const calls = [];
+    const restore = withFetch(async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) });
+      if (url.endsWith('/api/embed')) return jsonResponse(body, status);
+      return jsonResponse({ embedding: [0.25, 0.75] });
+    });
+    try {
+      const provider = new OllamaEmbeddingProvider({ batchSize: 2 });
+      const vectors = await provider.embedTexts(['alpha']);
+      assert.equal(vectors.length, 1);
+      assert.deepEqual(
+        calls.map((call) => call.url),
+        [
+          'http://localhost:11434/api/embed',
+          'http://localhost:11434/api/embeddings',
+        ]
+      );
+    } finally {
+      restore();
+    }
+  }
+});
