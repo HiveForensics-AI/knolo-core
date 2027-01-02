@@ -5,6 +5,7 @@ import math
 import os
 import struct
 from collections import Counter
+from copy import deepcopy
 from functools import cmp_to_key
 from pathlib import Path
 from typing import Any
@@ -111,9 +112,13 @@ def query_knowledge_image_v5(
                 term_frequency + k1 * (1.0 - b + b * (length / average_length))
             )
         if score > 0 and score >= float(min_score):
-            hits.append(KnowledgeHitV5(obj.id, obj.kind, score, text, dict(obj.meta)))
+            hits.append(KnowledgeHitV5(obj.id, obj.kind, score, text, obj.meta))
     hits.sort(key=lambda hit: (-hit.score, hit.object_id.encode("utf-8")))
-    return hits[:top_k]
+    selected = hits[:top_k]
+    # Return independently editable metadata without copying discarded hits.
+    for hit in selected:
+        hit.meta = deepcopy(hit.meta)
+    return selected
 
 
 def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:

@@ -85,8 +85,10 @@ print(image.state_root, hits[0].text)
 and active superblock. V5 verification is fail-closed for truncated images,
 invalid superblocks, non-canonical CBOR, segment digest mismatches, object or
 event identity mismatches, and root mismatches. `query_knowledge_image_v5()`
-is a deterministic lexical query over UTF-8 object payloads; policy, authority,
-receipts, synchronization, and writes remain host/runtime responsibilities.
+is a deterministic lexical query over UTF-8 object payloads. Metadata on
+plain-text query hits can be edited without changing the mounted image or
+other query results. Policy, authority, receipts, synchronization, and writes
+remain host/runtime responsibilities.
 
 The reader accepts the shared compressed object and event fixtures under
 `conformance/vqf1/` and verifies their logical segment digests and roots. Python

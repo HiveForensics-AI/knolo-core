@@ -96,6 +96,26 @@ def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     assert query_knowledge_image_v5(image, 'FROM metadata SEARCH "missing" LIMIT 10').hits == ()
 
 
+def test_v5_lexical_hits_have_independent_nested_metadata(image_bytes: bytes):
+    image = mount_knowledge_image_v5(image_bytes)
+    source = replace(
+        image.objects[0],
+        meta={"tags": ["original"], "details": {"pages": [{"number": 1}]}},
+    )
+    image = replace(image, objects=(source,))
+    first = query_knowledge_image_v5(image, "hello")[0]
+    second = query_knowledge_image_v5(image, "hello")[0]
+
+    # Applications can enrich a returned result without altering the mounted
+    # object or any earlier/future query result.
+    first.meta["tags"].append("reviewed")
+    first.meta["details"]["pages"][0]["number"] = 2
+    expected = {"tags": ["original"], "details": {"pages": [{"number": 1}]}}
+    assert source.meta == expected
+    assert second.meta == expected
+    assert query_knowledge_image_v5(image, "hello")[0].meta == expected
+
+
 def test_v5_eql_boolean_and_null_literals_are_case_insensitive(image_bytes: bytes):
     metas = [
         {"name": "enabled", "flag": True},
