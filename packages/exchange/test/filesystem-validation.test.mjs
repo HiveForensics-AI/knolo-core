@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -200,4 +207,77 @@ test('importExchangeDirectory rejects invalid now and oversized offer.cbor befor
     homeDir,
   });
   assert.equal(imported.sha256, exported.sha256);
+});
+
+test('failed artifact publication leaves the previous offline handoff importable', async (t) => {
+  const fx = makeFixture();
+  t.after(() => rmSync(fx.root, { recursive: true, force: true }));
+  const outDir = path.join(fx.root, 'handoff');
+  const input = { imagePath: fx.imagePath, to: 'agent-b', outDir, now: NOW };
+  const first = await exportExchangeDirectory(fx.senderConfig, input);
+  const offerPath = path.join(outDir, 'offer.cbor');
+  const previousOffer = readFileSync(offerPath);
+  const secondImage = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: new TextEncoder().encode('updated offline handoff'),
+        meta: {},
+      },
+    ],
+  });
+  const secondPath = path.join(fx.root, 'updated.knolo');
+  writeFileSync(secondPath, secondImage.bytes);
+  const secondSha = createHash('sha256')
+    .update(secondImage.bytes)
+    .digest('hex');
+  assert.notEqual(secondSha, first.sha256);
+  const blockedTarget = path.join(outDir, `${secondSha}.knolo`);
+  mkdirSync(blockedTarget);
+  await assert.rejects(() =>
+    exportExchangeDirectory(fx.senderConfig, {
+      ...input,
+      imagePath: secondPath,
+    })
+  );
+  assert.deepEqual(readFileSync(offerPath), previousOffer);
+  const imported = await importExchangeDirectory(fx.recipientConfig, {
+    directory: outDir,
+    now: NOW,
+    homeDir: path.join(fx.root, 'home'),
+  });
+  assert.equal(imported.sha256, first.sha256);
+  assert.equal(imported.stateRoot, first.stateRoot);
+
+  rmSync(blockedTarget, { recursive: true });
+  const updated = await exportExchangeDirectory(fx.senderConfig, {
+    ...input,
+    imagePath: secondPath,
+  });
+  const next = await importExchangeDirectory(fx.recipientConfig, {
+    directory: outDir,
+    now: NOW,
+    homeDir: path.join(fx.root, 'home'),
+  });
+  assert.equal(next.sha256, updated.sha256);
+  assert.equal(next.stateRoot, updated.stateRoot);
+});
+
+test('a failed first artifact publication does not create an offer', async (t) => {
+  const fx = makeFixture();
+  t.after(() => rmSync(fx.root, { recursive: true, force: true }));
+  const sha256 = createHash('sha256')
+    .update(readFileSync(fx.imagePath))
+    .digest('hex');
+  const outDir = path.join(fx.root, 'handoff');
+  mkdirSync(path.join(outDir, `${sha256}.knolo`), { recursive: true });
+  await assert.rejects(() =>
+    exportExchangeDirectory(fx.senderConfig, {
+      imagePath: fx.imagePath,
+      to: 'agent-b',
+      outDir,
+      now: NOW,
+    })
+  );
+  assert.equal(existsSync(path.join(outDir, 'offer.cbor')), false);
 });

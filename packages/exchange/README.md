@@ -27,8 +27,10 @@ offer on the local server. `offer --via` uploads the image and the signed
 offer to a relay instead, and does not need a local `serve` process. `pull`
 downloads from a configured peer or from an `https://` URL, checks the
 SHA-256 and state root, then writes `~/.knolo/cache/sha256/<sha256>.knolo`
-and a receipt under `~/.knolo/exchange/receipts/`. `export` writes `offer.cbor`
-and `<sha256>.knolo` into a directory. `import` checks that directory and
+and a receipt under `~/.knolo/exchange/receipts/`. `export` writes
+`<sha256>.knolo` into a directory before atomically publishing `offer.cbor`.
+If writing the new image fails, an existing usable handoff remains unchanged.
+`import` checks that directory and
 writes the same cache and receipt. Neither command opens a socket.
 
 `adopt` reads the cached image named by a recipient receipt. It opens a new
