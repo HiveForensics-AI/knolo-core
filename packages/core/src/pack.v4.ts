@@ -25,14 +25,20 @@ export type PackManifestV4 = {
 
 export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   const enc = getTextEncoder();
-  const manifest: PackManifestV4 = { version: 4, sources: docs.map((doc, i) => ({
-    id: doc.id ?? `block-${i}`,
-    digest: `sha256-${sha256Hex(enc.encode(doc.text))}`,
-    mediaType: 'text/plain',
-    ...(doc.namespace ? { namespace: doc.namespace } : {}),
-    parserVersion: 'knolo-raw-v1', analyzerVersion: `${resolveAnalyzerProfile(pack.meta.analyzer?.id as any).id}@${analyzerProfileDigest(resolveAnalyzerProfile(pack.meta.analyzer?.id as any))}`,
-    chunking: { strategy: 'document', version: '1' },
-  })) };
+  const analyzerProfile = resolveAnalyzerProfile(pack.meta.analyzer?.id as any);
+  const analyzerVersion = `${analyzerProfile.id}@${analyzerProfileDigest(analyzerProfile)}`;
+  const manifest: PackManifestV4 = {
+    version: 4,
+    sources: docs.map((doc, i) => ({
+      id: doc.id ?? `block-${i}`,
+      digest: `sha256-${sha256Hex(enc.encode(doc.text))}`,
+      mediaType: 'text/plain',
+      ...(doc.namespace ? { namespace: doc.namespace } : {}),
+      parserVersion: 'knolo-raw-v1',
+      analyzerVersion,
+      chunking: { strategy: 'document', version: '1' },
+    })),
+  };
   const sections: Section[] = [
     { name: 'metadata', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify({ ...pack.meta, version: 4, format: 'v4' })) },
     { name: 'lexicon', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify([...pack.lexicon.entries()])) },
@@ -45,8 +51,10 @@ export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   }
   if (pack.claimGraph) sections.push({ name: 'claims', schema: 1, encoding: 'json', required: false, capabilities: ['claims'], bytes: enc.encode(JSON.stringify(pack.claimGraph)) });
 
-  const manifestBytes = sections.find((s) => s.name === 'manifest')!.bytes;
-  const manifestDigest = `sha256-${sha256Hex(manifestBytes)}`;
+  const sectionDigests = sections.map((s) => `sha256-${sha256Hex(s.bytes)}`);
+  const manifestIdx = sections.findIndex((s) => s.name === 'manifest');
+  const manifestBytes = sections[manifestIdx].bytes;
+  const manifestDigest = sectionDigests[manifestIdx];
   let directory: DirectoryEntry[] = [];
   let dirBytes: Uint8Array = new Uint8Array(0);
   let headerLength = FIXED_HEADER;
@@ -54,7 +62,20 @@ export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   const maxAttempts = sections.length + 8;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     let offset = headerLength;
-    directory = sections.map((s) => { const entry = { name: s.name, schema: s.schema, encoding: s.encoding, required: s.required, capabilities: s.capabilities, offset, length: s.bytes.byteLength, digest: `sha256-${sha256Hex(s.bytes)}` }; offset += s.bytes.byteLength; return entry; });
+    directory = sections.map((s, idx) => {
+      const entry = {
+        name: s.name,
+        schema: s.schema,
+        encoding: s.encoding,
+        required: s.required,
+        capabilities: s.capabilities,
+        offset,
+        length: s.bytes.byteLength,
+        digest: sectionDigests[idx],
+      };
+      offset += s.bytes.byteLength;
+      return entry;
+    });
     dirBytes = enc.encode(JSON.stringify(directory));
     const next = FIXED_HEADER + manifestBytes.byteLength + dirBytes.byteLength;
     if (next === headerLength) {
@@ -73,7 +94,7 @@ export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   dv.setUint32(16, sections.length, true); dv.setUint32(20, manifestBytes.byteLength, true); dv.setUint32(24, dirBytes.byteLength, true); dv.setUint32(28, 0, true);
   let at = FIXED_HEADER; out.set(manifestBytes, at); at += manifestBytes.byteLength; out.set(dirBytes, at); at += dirBytes.byteLength;
   for (const section of sections) { out.set(section.bytes, at); at += section.bytes.byteLength; }
-  const packDigest = `sha256-${sha256Hex(out.slice(headerLength))}`;
+  const packDigest = `sha256-${sha256Hex(out.subarray(headerLength))}`;
   writeAscii(out, 32, manifestDigest, DIGEST_FIELD);
   writeAscii(out, 32 + DIGEST_FIELD, packDigest, DIGEST_FIELD);
   return out;
