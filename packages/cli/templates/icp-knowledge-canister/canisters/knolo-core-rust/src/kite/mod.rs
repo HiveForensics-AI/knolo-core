@@ -97,7 +97,37 @@ struct World {
 
 pub fn derive_kite_world(world_json: &str) -> Result<KiteDerivation, String> {
     let world = parse_world(&parse_json(world_json)?)?;
+    check_rule_references(&world)?;
     Ok(derive_world(&world))
+}
+
+/// A rule that names no obligation would never apply, so a misspelt id in
+/// `oppose` could turn a refuted world into a warranted one.
+fn check_rule_references(world: &World) -> Result<(), String> {
+    use std::collections::HashSet;
+
+    let known: HashSet<&str> = world.obligations.iter().map(|item| item.id.as_str()).collect();
+    for list in [&world.rules.support, &world.rules.oppose, &world.rules.require] {
+        let mut seen = HashSet::new();
+        for id in list {
+            if !known.contains(id.as_str()) {
+                return Err("a rule id must name an obligation in the world".into());
+            }
+            if !seen.insert(id) {
+                return Err("a rule must name an obligation once".into());
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    for Conflict { left, right } in &world.rules.conflicts {
+        if left == right || !known.contains(left.as_str()) || !known.contains(right.as_str()) {
+            return Err("a conflict must name two different obligations in the world".into());
+        }
+        if !seen.insert((left, right)) {
+            return Err("conflict pairs must be unique".into());
+        }
+    }
+    Ok(())
 }
 
 pub fn verify_kite_certificate(world_json: &str, certificate_json: &str) -> KiteVerification {
