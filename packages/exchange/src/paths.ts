@@ -3,8 +3,8 @@ import * as path from 'node:path';
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const OFFER_ID = /^sha256-[0-9a-f]{64}$/;
-const PRE_TRIM_CTRL = /[\u0000-\u0008\u000A-\u001F\u007F]/;
-const POST_TRIM_CTRL = /[\u0000-\u001F\u007F]/;
+const PRE_TRIM_CTRL = /[\u0000-\u0008\u000A-\u001F\u007F-\u009F]/;
+const POST_TRIM_CTRL = /[\u0000-\u001F\u007F-\u009F]/;
 const LONE_SURROGATE =
   /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/;
 
@@ -46,14 +46,25 @@ function requireBaseDir(value: unknown, label: string): string {
 
 export function knoloHome(
   env: NodeJS.ProcessEnv = process.env,
-  home = homedir()
+  home?: string
 ): string {
-  if (!isEnvRecord(env)) {
+  let validEnv = false;
+  try {
+    validEnv = isEnvRecord(env);
+  } catch {
     throw new Error('Malformed V5 exchange env.');
   }
-  const configured = Object.prototype.hasOwnProperty.call(env, 'KNOLO_HOME')
-    ? env.KNOLO_HOME
-    : undefined;
+  if (!validEnv) {
+    throw new Error('Malformed V5 exchange env.');
+  }
+  let configured: unknown;
+  try {
+    configured = Object.prototype.hasOwnProperty.call(env, 'KNOLO_HOME')
+      ? env.KNOLO_HOME
+      : undefined;
+  } catch {
+    throw new Error('Malformed V5 exchange KNOLO_HOME.');
+  }
   if (configured !== undefined) {
     if (
       typeof configured !== 'string' ||
@@ -70,7 +81,8 @@ export function knoloHome(
       return path.resolve(trimmed);
     }
   }
-  return path.join(requireBaseDir(home, 'home directory'), '.knolo');
+  const fallbackHome = home === undefined ? homedir() : home;
+  return path.join(requireBaseDir(fallbackHome, 'home directory'), '.knolo');
 }
 
 /** Same layout as the CLI cache. This module never writes knolo.lock.json. */
