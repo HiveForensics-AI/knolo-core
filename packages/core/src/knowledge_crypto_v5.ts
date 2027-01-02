@@ -54,6 +54,7 @@ import {
   type KnowledgeExchangeReceiptV1,
   type KnowledgeExchangeVerificationOptionsV1,
 } from './knowledge_exchange_v1.js';
+import type { CryptoKey, SubtleCrypto } from './utils/webcrypto_types.js';
 
 export type Ed25519AuthorityKeyV1 = {
   principal: string;
