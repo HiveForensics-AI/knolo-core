@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
-import { buildClaimGraph } from '../dist/index.js';
+import { buildClaimGraph, buildPack, mountPack, query } from '../dist/index.js';
 
 function makeArgumentsObject() {
   return (function () {
@@ -163,6 +163,43 @@ test('buildClaimGraph preserves whole surrogate pairs when truncating heading de
       );
     }
   }
+});
+
+test('buildClaimGraph reads an is/are subject in any alphabet', async () => {
+  const isEdges = (text) => {
+    const graph = buildClaimGraph([{ id: 'd1', text }]);
+    const labels = new Map(graph.nodes.map((node) => [node.id, node.label]));
+    return graph.edges
+      .filter((edge) => edge.p === 'is')
+      .map((edge) => `${labels.get(edge.from)} -> ${labels.get(edge.to)}`);
+  };
+  for (const [subject, label] of [
+    ['Sao Paulo', 'sao paulo'],
+    ['São Paulo', 'sao paulo'],
+    ['São Paulo'.normalize('NFD'), 'sao paulo'],
+    ['The naïve method', 'the naive method'],
+    ['Übergrößen', 'ubergroßen'],
+    ['Москва', 'москва'],
+    ['北京', '北京'],
+  ]) {
+    assert.deepEqual(isEdges(`${subject} is large. More text.`), [
+      `${label} -> large`,
+    ]);
+  }
+  assert.deepEqual(isEdges('São Paulo é grande. Größe: is open.'), []);
+
+  // The new claim widens a query like the same claim in plain letters does.
+  const pack = await mountPack({
+    src: await buildPack([
+      { id: 'city', text: 'São Paulo is the largest city in Brazil.' },
+      { id: 'visa', text: 'Brazil issues a visa within ten days.' },
+    ]),
+  });
+  const hits = query(pack, 'são paulo', {
+    graph: { expand: true },
+    queryExpansion: { enabled: false },
+  });
+  assert.deepEqual(hits.map((hit) => hit.source).sort(), ['city', 'visa']);
 });
 
 test('buildClaimGraph ends an is/are subject at the first verb', () => {
