@@ -354,6 +354,16 @@ type NormalizedConfig = Required<
   grokHome?: string;
 };
 
+type AuditSettings = Pick<
+  NormalizedConfig,
+  'auditDir' | 'maxAuditRecords' | 'maxAuditBytes'
+>;
+
+type EvidenceReceiptInput = Omit<
+  KnoloEvidenceReceiptV1,
+  'version' | 'receiptId' | 'recordDigest' | 'createdAt'
+>;
+
 export const DEFAULT_MAX_IMAGE_BYTES = 250 * 1024 * 1024;
 export const DEFAULT_MAX_HITS = 8;
 export const DEFAULT_MAX_EXCERPT_BYTES = 1600;
@@ -1047,9 +1057,10 @@ export class KnoloOpenClawService {
         `Mount ${authorized.id} has no KITE opt-in.`
       );
     }
+    const config = this.#config;
     const graphSha256 = kiteGraphSha256(request.graph);
-    const bytes = await readPinnedImage(mount, this.#config.maxImageBytes);
-    return { mount, bytes, graphSha256 };
+    const bytes = await readPinnedImage(mount, config.maxImageBytes);
+    return { mount, bytes, graphSha256, audit: config };
   }
 
   private async writeKiteReceipt(
@@ -1058,7 +1069,7 @@ export class KnoloOpenClawService {
     tool: 'knolo_kite_evaluate' | 'knolo_kite_verify',
     outcome: KnoloEvidenceOutcome
   ): Promise<KnoloEvidenceReceiptV1> {
-    return this.writeEvidenceReceipt({
+    return this.enqueueEvidenceReceipt(prepared.audit, {
       imageId: prepared.mount.config.id,
       byteSha256: prepared.mount.byteSha256,
       stateRoot: prepared.mount.image.stateRoot,
@@ -1070,15 +1081,15 @@ export class KnoloOpenClawService {
   }
 
   async writeEvidenceReceipt(
-    input: {
-      imageId: string;
-      byteSha256: string;
-      stateRoot: string;
-      caller: KnoloCaller;
-      tool: KnoloEvidenceTool;
-      graphSha256: string | null;
-      outcome: KnoloEvidenceOutcome;
-    },
+    input: EvidenceReceiptInput,
+    assertCurrent?: () => void
+  ): Promise<KnoloEvidenceReceiptV1> {
+    return this.enqueueEvidenceReceipt(this.#config, input, assertCurrent);
+  }
+
+  private async enqueueEvidenceReceipt(
+    audit: AuditSettings,
+    input: EvidenceReceiptInput,
     assertCurrent?: () => void
   ): Promise<KnoloEvidenceReceiptV1> {
     assertCaller(input.caller);
@@ -1102,7 +1113,7 @@ export class KnoloOpenClawService {
       );
     }
     return this.enqueueAudit(() =>
-      this.writeEvidenceReceiptUnlocked(input, assertCurrent)
+      this.writeEvidenceReceiptUnlocked(audit, input, assertCurrent)
     );
   }
 
@@ -1179,15 +1190,8 @@ export class KnoloOpenClawService {
   }
 
   private async writeEvidenceReceiptUnlocked(
-    input: {
-      imageId: string;
-      byteSha256: string;
-      stateRoot: string;
-      caller: KnoloCaller;
-      tool: KnoloEvidenceTool;
-      graphSha256: string | null;
-      outcome: KnoloEvidenceOutcome;
-    },
+    { auditDir, maxAuditRecords, maxAuditBytes }: AuditSettings,
+    input: EvidenceReceiptInput,
     assertCurrent?: () => void
   ): Promise<KnoloEvidenceReceiptV1> {
     const createdAt = new Date().toISOString();
@@ -1208,20 +1212,17 @@ export class KnoloOpenClawService {
     let temporary: string | undefined;
     try {
       assertCurrent?.();
-      await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
+      await mkdir(auditDir, { recursive: true, mode: 0o700 });
       const serialized = `${JSON.stringify(receipt)}\n`;
       await makeAuditSpace(
-        this.#config.auditDir,
-        this.#config.maxAuditRecords,
-        this.#config.maxAuditBytes,
+        auditDir,
+        maxAuditRecords,
+        maxAuditBytes,
         new TextEncoder().encode(serialized).byteLength,
         assertCurrent
       );
-      const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      temporary = path.join(
-        this.#config.auditDir,
-        `.${receiptId}.${randomUUID()}.tmp`
-      );
+      const target = path.join(auditDir, `${receiptId}.json`);
+      temporary = path.join(auditDir, `.${receiptId}.${randomUUID()}.tmp`);
       assertCurrent?.();
       await writeFile(temporary, serialized, { mode: 0o600 });
       assertCurrent?.();
@@ -1822,6 +1823,7 @@ type PreparedKite = {
   mount: MountSnapshot;
   bytes: Uint8Array;
   graphSha256: string | null;
+  audit: AuditSettings;
 };
 
 type KiteSessionResult = {

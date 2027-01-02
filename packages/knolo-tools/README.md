@@ -46,5 +46,11 @@ or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.
 its config has an empty `kite` object. The caller argument is the same
 host-supplied identity. A verdict describes the contract, not real-world
 truth. `BOUND_EXCEEDED` returns no certificate.
+
+Each KITE call writes its evidence receipt using the `auditDir`,
+`maxAuditRecords`, and `maxAuditBytes` in effect when it selected the mount.
+A successful `reload` applies the new settings to subsequent calls, not to
+an evaluation or verification already in progress.
+
 A clean install resolves that range to the published 0.1.0 package, because
 `0.2.5` does not satisfy it. This tree stamps `@knolo/tools@0.2.5`. `@knolo/tools@0.2.3` stays published. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools.

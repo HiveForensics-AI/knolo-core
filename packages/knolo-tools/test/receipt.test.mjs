@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import fs, {
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -190,6 +197,185 @@ for (const kind of ['query', 'evidence']) {
       await service.verifyReceipt(recovered.receipts[0].receiptId);
     });
   }
+}
+
+async function kiteAuditFixture(t, method) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-kite-audit-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const image = imageWith('The library offers Saturday pickup.');
+  const mount = {
+    id: 'library',
+    path: path.join(root, 'library.knolo'),
+    sha256: sha256(image.bytes),
+    stateRoot: image.stateRoot,
+    policyPath: path.join(root, 'policy.json'),
+    agents: ['reader'],
+    principal: 'box:reader',
+    kite: true,
+  };
+  await writeFile(mount.path, image.bytes);
+  await writeFile(mount.policyPath, JSON.stringify(policy));
+  const auditDir = path.join(root, 'original');
+  const service = await KnoloOpenClawService.create({
+    auditDir,
+    mounts: [mount],
+    maxAuditRecords: 2,
+  });
+  const caller = { agentId: 'reader' };
+  const request = {
+    mountId: mount.id,
+    contract: {
+      format: 'knolo-kite-contract-1',
+      question: 'Is Saturday pickup available?',
+      obligations: [
+        { id: 'hours', kind: 'authority', term: 'Saturday pickup' },
+      ],
+    },
+    rules: {
+      format: 'knolo-kite-rules-1',
+      proposition: 'Saturday pickup',
+      support: ['hours'],
+      oppose: [],
+      require: [],
+      conflicts: [],
+      completeness: [],
+    },
+  };
+  const first = await service.evaluateKite(request, caller);
+  assert.ok(first.certificate);
+  const run = (mountId) =>
+    method === 'evaluateKite'
+      ? service.evaluateKite({ ...request, mountId }, caller)
+      : service.verifyKite(
+          { ...request, mountId, certificate: first.certificate },
+          caller
+        );
+  const reload = (settings, id = 'branch') =>
+    service.reload({
+      auditDir,
+      mounts: [{ ...mount, id }],
+      ...settings,
+    });
+  const reloadDuringRead = (settings) => {
+    const original = fs.readFile;
+    const read = t.mock.method(fs, 'readFile', async (...args) => {
+      const bytes = await original(...args);
+      if (args[0] === mount.path) {
+        restore();
+        await reload(settings);
+      }
+      return bytes;
+    });
+    const restore = () => {
+      read.mock.restore();
+      syncBuiltinESMExports();
+    };
+    t.after(restore);
+    syncBuiltinESMExports();
+  };
+  return { auditDir, first, run, reload, reloadDuringRead };
+}
+
+async function evidenceFiles(dir) {
+  return (await readdir(dir))
+    .filter((name) => name.startsWith('er_') && name.endsWith('.json'))
+    .sort();
+}
+
+test('KITE receipts switch directories on reload between calls', async (t) => {
+  const { auditDir, first, run, reload } = await kiteAuditFixture(
+    t,
+    'verifyKite'
+  );
+  const replacement = path.join(auditDir, '..', 'replacement');
+  await reload({ auditDir: replacement });
+  const later = await run('branch');
+  assert.equal(later.ok, true);
+  assert.deepEqual(await evidenceFiles(auditDir), [`${first.receiptId}.json`]);
+  assert.deepEqual(await evidenceFiles(replacement), [
+    `${later.receiptId}.json`,
+  ]);
+});
+
+for (const method of ['evaluateKite', 'verifyKite']) {
+  test(`KITE receipts keep the audit directory during ${method}`, async (t) => {
+    const { auditDir, first, run, reloadDuringRead } = await kiteAuditFixture(
+      t,
+      method
+    );
+    const replacement = path.join(auditDir, '..', 'replacement');
+    reloadDuringRead({ auditDir: replacement });
+    const second = await run('library');
+    assert.equal(second.invarianceRoot, first.invarianceRoot);
+    const later = await run('branch');
+    assert.deepEqual(await evidenceFiles(replacement), [
+      `${later.receiptId}.json`,
+    ]);
+    const saved = JSON.parse(
+      await readFile(path.join(auditDir, `${second.receiptId}.json`), 'utf8')
+    );
+    assert.equal(saved.imageId, 'library');
+    assert.equal(saved.outcome.roots.invarianceRoot, first.invarianceRoot);
+  });
+
+  for (const limit of ['maxAuditRecords', 'maxAuditBytes']) {
+    test(`KITE receipts still evict when ${limit} increases during ${method}`, async (t) => {
+      const { auditDir, first, run, reload, reloadDuringRead } =
+        await kiteAuditFixture(t, method);
+      const seed = await readFile(
+        path.join(auditDir, `${first.receiptId}.json`)
+      );
+      // Leave room for either receipt shape, but not two receipts.
+      const budget =
+        limit === 'maxAuditRecords' ? 1 : Math.floor(seed.length * 1.5);
+      await reload({ [limit]: budget }, 'library');
+      reloadDuringRead({ [limit]: budget * 2 });
+      const second = await run('library');
+      assert.deepEqual(await evidenceFiles(auditDir), [
+        `${second.receiptId}.json`,
+      ]);
+      const later = await run('branch');
+      assert.deepEqual(
+        await evidenceFiles(auditDir),
+        [`${second.receiptId}.json`, `${later.receiptId}.json`].sort()
+      );
+    });
+  }
+
+  test(`KITE receipts keep maxAuditRecords during ${method}`, async (t) => {
+    const { auditDir, first, run, reloadDuringRead } = await kiteAuditFixture(
+      t,
+      method
+    );
+    reloadDuringRead({ maxAuditRecords: 1 });
+    const second = await run('library');
+    assert.deepEqual(
+      await evidenceFiles(auditDir),
+      [`${first.receiptId}.json`, `${second.receiptId}.json`].sort()
+    );
+    const later = await run('branch');
+    assert.deepEqual(await evidenceFiles(auditDir), [
+      `${later.receiptId}.json`,
+    ]);
+  });
+
+  test(`KITE receipts keep maxAuditBytes during ${method}`, async (t) => {
+    const { auditDir, first, run, reloadDuringRead } = await kiteAuditFixture(
+      t,
+      method
+    );
+    reloadDuringRead({ maxAuditBytes: 1 });
+    const second = await run('library');
+    assert.equal(second.invarianceRoot, first.invarianceRoot);
+    await assert.rejects(run('branch'), {
+      code: 'AUDIT_UNAVAILABLE',
+      message: /maxAuditBytes/,
+    });
+    assert.deepEqual(
+      await evidenceFiles(auditDir),
+      [`${first.receiptId}.json`, `${second.receiptId}.json`].sort()
+    );
+  });
 }
 
 test('citeReceiptBundle returns the core report and a pinned answer', () => {
