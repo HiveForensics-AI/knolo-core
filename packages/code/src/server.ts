@@ -1,5 +1,7 @@
+import { types } from 'node:util';
 import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
+import { asCodeImageError } from './errors.js';
 import {
   codeImageBuild,
   codeImageExpand,
@@ -17,7 +19,93 @@ const readOnly = {
 
 const kinds = z.enum(['structure', 'class', 'method', 'function', 'export']);
 
-export function createCodeMcpServer(): McpServer {
+const nonNegativeInt = z
+  .number()
+  .int()
+  .min(0)
+  .refine((value) => !Object.is(value, -0), {
+    message: 'Offset must not be -0.',
+  });
+
+export type CodeMcpToolHandlers = {
+  codeImageStatus: typeof codeImageStatus;
+  codeImageBuild: typeof codeImageBuild;
+  codeImageQuery: typeof codeImageQuery;
+  codeImageStructure: typeof codeImageStructure;
+  codeImageExpand: typeof codeImageExpand;
+};
+
+const defaultHandlers: CodeMcpToolHandlers = {
+  codeImageStatus,
+  codeImageBuild,
+  codeImageQuery,
+  codeImageStructure,
+  codeImageExpand,
+};
+
+function isPlainObjectSafe(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    if (
+      types.isDate(value) ||
+      types.isRegExp(value) ||
+      types.isMap(value) ||
+      types.isSet(value) ||
+      types.isWeakMap(value) ||
+      types.isWeakSet(value) ||
+      types.isNativeError(value) ||
+      types.isPromise(value) ||
+      types.isAnyArrayBuffer(value) ||
+      types.isArrayBufferView(value) ||
+      types.isBoxedPrimitive(value)
+    ) {
+      return false;
+    }
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
+}
+
+function resolveHandlers(
+  overrides?: Partial<CodeMcpToolHandlers>
+): CodeMcpToolHandlers {
+  if (overrides === undefined) return defaultHandlers;
+  if (!isPlainObjectSafe(overrides)) {
+    throw new TypeError('Code MCP server handlers must be a plain object.');
+  }
+  const pick = <K extends keyof CodeMcpToolHandlers>(
+    key: K
+  ): CodeMcpToolHandlers[K] => {
+    let value: unknown;
+    try {
+      value = Object.prototype.hasOwnProperty.call(overrides, key)
+        ? overrides[key]
+        : undefined;
+    } catch {
+      throw new TypeError(`Cannot read handler "${String(key)}".`);
+    }
+    if (value === undefined) return defaultHandlers[key];
+    if (typeof value !== 'function') {
+      throw new TypeError(`Handler "${String(key)}" must be a function.`);
+    }
+    return value as CodeMcpToolHandlers[K];
+  };
+  return {
+    codeImageStatus: pick('codeImageStatus'),
+    codeImageBuild: pick('codeImageBuild'),
+    codeImageQuery: pick('codeImageQuery'),
+    codeImageStructure: pick('codeImageStructure'),
+    codeImageExpand: pick('codeImageExpand'),
+  };
+}
+
+export function createCodeMcpServer(
+  overrides?: Partial<CodeMcpToolHandlers>
+): McpServer {
+  const handlers = resolveHandlers(overrides);
   const server = new McpServer({ name: 'knolo-code', version: '0.1.0' });
 
   server.registerTool(
@@ -30,7 +118,7 @@ export function createCodeMcpServer(): McpServer {
       }),
       annotations: readOnly,
     },
-    async ({ root }) => respond(await codeImageStatus(root))
+    async ({ root }) => runTool(() => handlers.codeImageStatus(root))
   );
 
   server.registerTool(
@@ -48,7 +136,7 @@ export function createCodeMcpServer(): McpServer {
         openWorldHint: false,
       },
     },
-    async ({ root }) => respond(await codeImageBuild(root))
+    async ({ root }) => runTool(() => handlers.codeImageBuild(root))
   );
 
   server.registerTool(
@@ -65,7 +153,7 @@ export function createCodeMcpServer(): McpServer {
       }),
       annotations: readOnly,
     },
-    async (input) => respond(await codeImageQuery(input))
+    async (input) => runTool(() => handlers.codeImageQuery(input))
   );
 
   server.registerTool(
@@ -80,7 +168,7 @@ export function createCodeMcpServer(): McpServer {
       annotations: readOnly,
     },
     async ({ pathOrSymbol, root }) =>
-      respond(await codeImageStructure(pathOrSymbol, root))
+      runTool(() => handlers.codeImageStructure(pathOrSymbol, root))
   );
 
   server.registerTool(
@@ -91,22 +179,79 @@ export function createCodeMcpServer(): McpServer {
       inputSchema: z.object({
         chunkId: z.string().min(1),
         root: z.string().min(1).optional(),
-        start: z.number().int().min(0).optional(),
-        end: z.number().int().min(0).optional(),
+        start: nonNegativeInt.optional(),
+        end: nonNegativeInt.optional(),
       }),
       annotations: readOnly,
     },
-    async (input) => respond(await codeImageExpand(input))
+    async (input) => runTool(() => handlers.codeImageExpand(input))
   );
 
   return server;
+}
+
+const FALLBACK_FAILURE_TEXT = JSON.stringify({
+  ok: false,
+  error: 'CODE_IMAGE_FAILED',
+  message: 'The code image request failed.',
+});
+
+async function runTool(action: () => Promise<{ ok: boolean }>): Promise<{
+  content: Array<{ type: 'text'; text: string }>;
+  isError?: boolean;
+}> {
+  try {
+    return respond(await action());
+  } catch (error) {
+    return respond(formatUnexpectedFailure(error));
+  }
+}
+
+function formatUnexpectedFailure(error: unknown): {
+  ok: false;
+  error: string;
+  message: string;
+} {
+  try {
+    const normalized = asCodeImageError(error);
+    const code =
+      typeof normalized.code === 'string' && normalized.code.trim().length > 0
+        ? normalized.code
+        : 'CODE_IMAGE_FAILED';
+    const message =
+      typeof normalized.message === 'string' &&
+      normalized.message.trim().length > 0
+        ? normalized.message
+        : 'The code image request failed.';
+    return { ok: false, error: code, message };
+  } catch {
+    return {
+      ok: false,
+      error: 'CODE_IMAGE_FAILED',
+      message: 'The code image request failed.',
+    };
+  }
 }
 
 function respond(result: { ok: boolean }): {
   content: Array<{ type: 'text'; text: string }>;
   isError?: boolean;
 } {
-  const text = JSON.stringify(result);
-  if (result.ok) return { content: [{ type: 'text', text }] };
-  return { isError: true, content: [{ type: 'text', text }] };
+  try {
+    const ok = Boolean(result && typeof result === 'object' && result.ok);
+    const text = JSON.stringify(result);
+    if (typeof text !== 'string') {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: FALLBACK_FAILURE_TEXT }],
+      };
+    }
+    if (ok) return { content: [{ type: 'text', text }] };
+    return { isError: true, content: [{ type: 'text', text }] };
+  } catch {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: FALLBACK_FAILURE_TEXT }],
+    };
+  }
 }
