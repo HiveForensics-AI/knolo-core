@@ -1,0 +1,204 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "d83c96350a85a1c1437910d72e51a28cbcd4f2ff02d5b0f447855610dd3ff628",
+    "stateRoot": "sha256-052be51dc1271bf042ca1d94bab7dbfa9e16b775d4e7f41cf419ec70c6a5b192",
+    "reference": "community/pcb-dfm-bringup-pack@1.0.0"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_14630e7a01464ca7ac23f19d",
+    "createdAt": "2026-12-24T05:59:38.341Z",
+    "imageId": "pcb-dfm",
+    "byteSha256": "d83c96350a85a1c1437910d72e51a28cbcd4f2ff02d5b0f447855610dd3ff628",
+    "stateRoot": "sha256-052be51dc1271bf042ca1d94bab7dbfa9e16b775d4e7f41cf419ec70c6a5b192",
+    "query": "TVS ESD diode placement connector",
+    "match": "partial",
+    "hitCount": 8,
+    "durationMs": 41,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-052be51dc1271bf042ca1d94bab7dbfa9e16b775d4e7f41cf419ec70c6a5b192",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 8,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "tvs",
+              "phrase": false
+            },
+            {
+              "text": "esd",
+              "phrase": false
+            },
+            {
+              "text": "diode",
+              "phrase": false
+            },
+            {
+              "text": "placement",
+              "phrase": false
+            },
+            {
+              "text": "connector",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-3a87868fbbabb63f629bb77567178ee66a83070d7dcae289c99c18ec7d82321a",
+      "hits": [
+        {
+          "objectId": "sha256-0d58b737e719d6ed2f1fbcc522d09e42506c79264123bc8c9a09fab5733ec2b3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a8ace88d5c13eb4659e57c805677b7ab3527c4dabeec43b8a31ab11cf1cee41f",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1bee604dbeaf1b567719ca8ab2f3263c0b943ce6e2011e3dd4b5d1a314e45779",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-ec8e6f090a750939fb8adca58f3de153d27c3a5d31645f54edbfa8169d83cb5f",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-146e4eee84982d54e478b37cac201cd1f1951f82ad73843a22291934687df213",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-36a45bd1729306ca8fb839ffbd87a8b4774dfb80c2dde9a6c9a7740392c37a44",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-6da5991c61232f4b6dba6899252656bd4d6252490cc68e8e890b839e96e102a9",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-6ef11f869f64019c80ff617d0232357a3fba65dc2a7fbb7732dd05697528241d",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-e42a785bbd0a1c187ac5c1d7512eb57769bc794a6d73426f12d16769ae2cb927"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-052be51dc1271bf042ca1d94bab7dbfa9e16b775d4e7f41cf419ec70c6a5b192",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-3a87868fbbabb63f629bb77567178ee66a83070d7dcae289c99c18ec7d82321a",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-0d58b737e719d6ed2f1fbcc522d09e42506c79264123bc8c9a09fab5733ec2b3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a8ace88d5c13eb4659e57c805677b7ab3527c4dabeec43b8a31ab11cf1cee41f",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1bee604dbeaf1b567719ca8ab2f3263c0b943ce6e2011e3dd4b5d1a314e45779",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-ec8e6f090a750939fb8adca58f3de153d27c3a5d31645f54edbfa8169d83cb5f",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-146e4eee84982d54e478b37cac201cd1f1951f82ad73843a22291934687df213",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-36a45bd1729306ca8fb839ffbd87a8b4774dfb80c2dde9a6c9a7740392c37a44",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-6da5991c61232f4b6dba6899252656bd4d6252490cc68e8e890b839e96e102a9",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-6ef11f869f64019c80ff617d0232357a3fba65dc2a7fbb7732dd05697528241d",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-12616d12ee34b8a0c93b8993eb86da8d037b0e92686ffb99ecf121f8b7c395a7"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-0d58b737e719d6ed2f1fbcc522d09e42506c79264123bc8c9a09fab5733ec2b3",
+        "start": 0,
+        "end": 550
+      },
+      {
+        "objectId": "sha256-a8ace88d5c13eb4659e57c805677b7ab3527c4dabeec43b8a31ab11cf1cee41f",
+        "start": 0,
+        "end": 371
+      },
+      {
+        "objectId": "sha256-1bee604dbeaf1b567719ca8ab2f3263c0b943ce6e2011e3dd4b5d1a314e45779",
+        "start": 0,
+        "end": 494
+      },
+      {
+        "objectId": "sha256-ec8e6f090a750939fb8adca58f3de153d27c3a5d31645f54edbfa8169d83cb5f",
+        "start": 0,
+        "end": 802
+      },
+      {
+        "objectId": "sha256-146e4eee84982d54e478b37cac201cd1f1951f82ad73843a22291934687df213",
+        "start": 0,
+        "end": 681
+      },
+      {
+        "objectId": "sha256-36a45bd1729306ca8fb839ffbd87a8b4774dfb80c2dde9a6c9a7740392c37a44",
+        "start": 0,
+        "end": 728
+      },
+      {
+        "objectId": "sha256-6da5991c61232f4b6dba6899252656bd4d6252490cc68e8e890b839e96e102a9",
+        "start": 0,
+        "end": 732
+      },
+      {
+        "objectId": "sha256-6ef11f869f64019c80ff617d0232357a3fba65dc2a7fbb7732dd05697528241d",
+        "start": 0,
+        "end": 754
+      }
+    ]
+  }
+}
