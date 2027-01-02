@@ -33,44 +33,56 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
     const bodyStart = frontMatterEnd(lines);
     // Shell comments and example headings inside a fence belong to the code.
     let fence: string | undefined;
+    let fenceQuoteDepth = 0;
     let htmlComment = false;
     let htmlBlockTag = false;
     for (const [index, line] of lines.entries()) {
       if (index < bodyStart) continue;
+      const { content, quoteDepth } = stripBlockquotes(line);
+      // A quoted fence ends when its blockquote container ends. This also
+      // lets a following top-level heading start a new citation slice.
+      if (fence && quoteDepth < fenceQuoteDepth) {
+        fence = undefined;
+        fenceQuoteDepth = 0;
+      }
       if (fence) {
-        const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
+        const match = /^ {0,3}(`{3,}|~{3,})/u.exec(content);
         if (
           match?.[1]?.startsWith(fence) &&
-          /^[ \t]*$/u.test(line.slice(match[0].length))
+          /^[ \t]*$/u.test(content.slice(match[0].length))
         ) {
           fence = undefined;
+          fenceQuoteDepth = 0;
         }
         continue;
       }
       if (htmlComment) {
-        if (line.includes('-->')) htmlComment = false;
+        if (content.includes('-->')) htmlComment = false;
         continue;
       }
       if (htmlBlockTag) {
-        if (/^[ \t]*$/u.test(line)) htmlBlockTag = false;
+        if (/^[ \t]*$/u.test(content)) htmlBlockTag = false;
         else continue;
       }
-      if (/^ {0,3}<!--/u.test(line)) {
-        htmlComment = !line.includes('-->');
+      if (/^ {0,3}<!--/u.test(content)) {
+        htmlComment = !content.includes('-->');
         continue;
       }
-      if (HTML_BLOCK_TAG.test(line)) {
+      if (HTML_BLOCK_TAG.test(content)) {
         htmlBlockTag = true;
         continue;
       }
-      const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
+      const match = /^ {0,3}(`{3,}|~{3,})/u.exec(content);
       if (match?.[1]) {
         const marker = match[1];
-        const tail = line.slice(match[0].length);
-        if (marker[0] === '~' || !tail.includes('`')) fence = marker;
+        const tail = content.slice(match[0].length);
+        if (marker[0] === '~' || !tail.includes('`')) {
+          fence = marker;
+          fenceQuoteDepth = quoteDepth;
+        }
         continue;
       }
-      if (!fence && index > 0 && /^ {0,3}#{1,6}\s+\S/u.test(line))
+      if (!fence && index > 0 && /^ {0,3}#{1,6}\s+\S/u.test(content))
         breaks.push(index);
     }
   }
@@ -90,6 +102,21 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
     }
   }
   return slices;
+}
+
+function stripBlockquotes(line: string): {
+  content: string;
+  quoteDepth: number;
+} {
+  let content = line;
+  let quoteDepth = 0;
+  while (true) {
+    const marker = /^ {0,3}>[ \t]?/u.exec(content);
+    if (!marker) break;
+    content = content.slice(marker[0].length);
+    quoteDepth += 1;
+  }
+  return { content, quoteDepth };
 }
 
 export function citationHeader(input: {
