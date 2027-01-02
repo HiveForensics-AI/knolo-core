@@ -1,4 +1,10 @@
-import { bitCount, coverageOfIds, minimumFeasibleSize, selectGreedy, selectOracle } from './selector.mjs';
+import {
+  bitCount,
+  coverageOfIds,
+  minimumFeasibleSize,
+  selectGreedy,
+  selectOracle,
+} from './selector.mjs';
 
 export const BUDGETS = [2, 3, 4, 5, 8, 10];
 export const DEPTHS = [10, 20, 50, 100];
@@ -6,6 +12,20 @@ export const DEPTHS = [10, 20, 50, 100];
 const EPS = 1e-9;
 
 export function prepareCorpus(instance, tokenize, factMask) {
+  if (
+    !instance ||
+    typeof instance !== 'object' ||
+    !Array.isArray(instance.passages)
+  ) {
+    throw new TypeError(
+      'prepareCorpus requires an instance with a passages array.'
+    );
+  }
+  if (typeof tokenize !== 'function' || typeof factMask !== 'function') {
+    throw new TypeError(
+      'prepareCorpus requires tokenize and factMask functions.'
+    );
+  }
   return instance.passages.map((passage, blockId) => ({
     ...passage,
     blockId,
@@ -16,11 +36,23 @@ export function prepareCorpus(instance, tokenize, factMask) {
 }
 
 export function alignRanking(items, ranked, docIds) {
+  if (
+    !Array.isArray(items) ||
+    !Array.isArray(ranked) ||
+    !Array.isArray(docIds)
+  ) {
+    throw new TypeError(
+      'alignRanking requires items, ranked, and docIds arrays.'
+    );
+  }
   const byId = new Map(items.map((item) => [item.id, item]));
   const scored = ranked.map((hit) => {
     const id = docIds[hit.blockId];
     const item = byId.get(id);
-    if (!item) throw new Error(`Ranked block ${hit.blockId} has doc id ${String(id)} with no fixture passage`);
+    if (!item)
+      throw new Error(
+        `Ranked block ${hit.blockId} has doc id ${String(id)} with no fixture passage`
+      );
     return { ...item, score: hit.score, blockId: hit.blockId };
   });
   const seen = new Set(scored.map((item) => item.id));
@@ -41,9 +73,12 @@ function limitsFor(instance, K, override = {}) {
 }
 
 function isDual(sc, oc, qc, instance, limits) {
-  if (instance.required.support.length > 0 && !(sc >= limits.tau - EPS)) return 0;
-  if (instance.required.opposition.length > 0 && !(oc >= limits.gamma - EPS)) return 0;
-  if (instance.required.qualifiers.length > 0 && !(qc >= limits.qTau - EPS)) return 0;
+  if (instance.required.support.length > 0 && !(sc >= limits.tau - EPS))
+    return 0;
+  if (instance.required.opposition.length > 0 && !(oc >= limits.gamma - EPS))
+    return 0;
+  if (instance.required.qualifiers.length > 0 && !(qc >= limits.qTau - EPS))
+    return 0;
   return 1;
 }
 
@@ -74,15 +109,24 @@ export function metricCell(selection, pool, instance, limits, mode) {
     authority = scored.authority;
   }
   const dual = isDual(sc ?? 1, oc ?? 1, qc ?? 1, instance, limits);
-  const abstained = mode === 'kar' ? selection.status !== 'SATISFIED' : ids.length === 0;
+  const abstained =
+    mode === 'kar' ? selection.status !== 'SATISFIED' : ids.length === 0;
   const claimsSufficient = !abstained;
   const feasible = minimumFeasibleSize(pool, instance, limits) !== null;
   const selected = ids.map((id) => pool.find((item) => item.id === id));
   const unrequested = selected.filter((item) => {
     if (!item) return false;
     if (item.relation === 'irrelevant') return true;
-    if (instance.required.opposition.length === 0 && item.relation === 'contradict') return true;
-    if (instance.required.qualifiers.length === 0 && item.relation === 'qualify') return true;
+    if (
+      instance.required.opposition.length === 0 &&
+      item.relation === 'contradict'
+    )
+      return true;
+    if (
+      instance.required.qualifiers.length === 0 &&
+      item.relation === 'qualify'
+    )
+      return true;
     return false;
   }).length;
   return {
@@ -127,12 +171,21 @@ function mmrIds(pool, K, diversifyAndDedupe) {
 }
 
 function kar(kind, pool, instance, limits) {
-  const selected = kind === 'oracle' ? selectOracle(pool, instance, limits) : selectGreedy(pool, instance, limits);
+  const selected =
+    kind === 'oracle'
+      ? selectOracle(pool, instance, limits)
+      : selectGreedy(pool, instance, limits);
   return metricCell(selected, pool, instance, limits, 'kar');
 }
 
 function baseline(ids, pool, instance, limits) {
-  return metricCell({ ids, status: ids.length ? 'RETURNED' : 'EMPTY' }, pool, instance, limits, 'baseline');
+  return metricCell(
+    { ids, status: ids.length ? 'RETURNED' : 'EMPTY' },
+    pool,
+    instance,
+    limits,
+    'baseline'
+  );
 }
 
 export function unionByScore(pools) {
@@ -140,12 +193,18 @@ export function unionByScore(pools) {
   for (const pool of pools) {
     for (const item of pool) {
       const existing = map.get(item.id);
-      if (!existing || item.score > existing.score || (item.score === existing.score && item.blockId < existing.blockId)) {
+      if (
+        !existing ||
+        item.score > existing.score ||
+        (item.score === existing.score && item.blockId < existing.blockId)
+      ) {
         map.set(item.id, item);
       }
     }
   }
-  return [...map.values()].sort((a, b) => b.score - a.score || a.blockId - b.blockId);
+  return [...map.values()].sort(
+    (a, b) => b.score - a.score || a.blockId - b.blockId
+  );
 }
 
 export function poolRecall(pool, instance) {
@@ -153,7 +212,11 @@ export function poolRecall(pool, instance) {
     const zeros = zeroCoverage(instance);
     return { support: zeros.sc, opposition: zeros.oc, qualifier: zeros.qc };
   }
-  const covered = coverageOfIds(pool.map((item) => item.id), pool, instance);
+  const covered = coverageOfIds(
+    pool.map((item) => item.id),
+    pool,
+    instance
+  );
   return { support: covered.sc, opposition: covered.oc, qualifier: covered.qc };
 }
 
@@ -172,34 +235,61 @@ export function oppositionRanks(scored, instance) {
 }
 
 export function ndcgAtK(idsInRankOrder, pool, K) {
-  const gainOf = new Map(pool.map((item) => [item.id, bitCount(item.mask.s) + bitCount(item.mask.o) + bitCount(item.mask.q)]));
+  const gainOf = new Map(
+    pool.map((item) => [
+      item.id,
+      bitCount(item.mask.s) + bitCount(item.mask.o) + bitCount(item.mask.q),
+    ])
+  );
   const gains = [...gainOf.values()].sort((a, b) => b - a).slice(0, K);
   const ideal = dcg(gains);
   if (ideal === 0) return null;
-  const actual = dcg(idsInRankOrder.slice(0, K).map((id) => gainOf.get(id) ?? 0));
+  const actual = dcg(
+    idsInRankOrder.slice(0, K).map((id) => gainOf.get(id) ?? 0)
+  );
   return actual / ideal;
 }
 
 function dcg(gains) {
   let sum = 0;
-  for (let index = 0; index < gains.length; index += 1) sum += gains[index] / Math.log2(index + 2);
+  for (let index = 0; index < gains.length; index += 1)
+    sum += gains[index] / Math.log2(index + 2);
   return sum;
 }
 
-export function evaluatePrepared(instance, scored, ceiling, counterScored, qualifierScored, productionHitsByK, diversifyAndDedupe) {
+export function evaluatePrepared(
+  instance,
+  scored,
+  ceiling,
+  counterScored,
+  qualifierScored,
+  productionHitsByK,
+  diversifyAndDedupe
+) {
   const byK = {};
   for (const K of BUDGETS) {
     const limits = limitsFor(instance, K);
     const production = productionHitsByK.get(K) ?? [];
     const productionIds = production.map((hit) => {
       const item = ceiling.find((entry) => entry.blockId === hit.blockId);
-      if (!item) throw new Error(`Production hit ${hit.blockId} missing from ceiling on ${instance.id}`);
+      if (!item)
+        throw new Error(
+          `Production hit ${hit.blockId} missing from ceiling on ${instance.id}`
+        );
       return item.id;
     });
     byK[K] = {
       B0: baseline(topByScore(scored, K), scored, instance, limits),
       B1: baseline(productionIds, ceiling, instance, limits),
-      B1pool: K === 5 ? baseline(mmrIds(ceiling, K, diversifyAndDedupe), ceiling, instance, limits) : null,
+      B1pool:
+        K === 5
+          ? baseline(
+              mmrIds(ceiling, K, diversifyAndDedupe),
+              ceiling,
+              instance,
+              limits
+            )
+          : null,
       ORACLE: kar('oracle', ceiling, instance, limits),
       GREEDY: kar('greedy', ceiling, instance, limits),
     };
@@ -228,15 +318,28 @@ export function evaluatePrepared(instance, scored, ceiling, counterScored, quali
     }
   }
 
-  const probePool = unionByScore([scored.slice(0, 50), counterScored.slice(0, 50), qualifierScored.slice(0, 50)]);
+  const probePool = unionByScore([
+    scored.slice(0, 50),
+    counterScored.slice(0, 50),
+    qualifierScored.slice(0, 50),
+  ]);
   const qualifierProbe = {};
-  for (const K of BUDGETS) qualifierProbe[K] = kar('oracle', probePool, instance, limitsFor(instance, K));
+  for (const K of BUDGETS)
+    qualifierProbe[K] = kar(
+      'oracle',
+      probePool,
+      instance,
+      limitsFor(instance, K)
+    );
 
   const candidateRecall = {};
   const counterRecall = {};
   for (const depth of DEPTHS) {
     candidateRecall[depth] = poolRecall(scored.slice(0, depth), instance);
-    counterRecall[depth] = poolRecall(unionByScore([scored.slice(0, depth), counterScored.slice(0, depth)]), instance);
+    counterRecall[depth] = poolRecall(
+      unionByScore([scored.slice(0, depth), counterScored.slice(0, depth)]),
+      instance
+    );
   }
 
   return {
@@ -247,7 +350,10 @@ export function evaluatePrepared(instance, scored, ceiling, counterScored, quali
     candidateRecall,
     counterRecall,
     ranks: oppositionRanks(scored, instance),
-    counterRanks: oppositionRanks(unionByScore([scored, counterScored]), instance),
+    counterRanks: oppositionRanks(
+      unionByScore([scored, counterScored]),
+      instance
+    ),
     corpusSize: instance.passages.length,
     scoredCount: scored.length,
   };
