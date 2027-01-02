@@ -334,3 +334,5 @@ test('legacy lock files without history still load and update', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+import './cli-credentials-fatal-utf8.test.mjs';
