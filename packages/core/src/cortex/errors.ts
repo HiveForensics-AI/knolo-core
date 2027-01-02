@@ -14,6 +14,20 @@ export type CortexCode = (typeof CORTEX_CODES)[number];
 
 const CORTEX_CODE_SET = new Set<string>(CORTEX_CODES);
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function describeInvalidCode(code: unknown): string {
   if (typeof code === 'symbol') return code.toString();
   try {
@@ -56,15 +70,23 @@ export class CortexError extends Error {
         `Unknown CortexError code: ${describeInvalidCode(code)}.`
       );
     }
-    if (typeof message !== 'string' || !message.trim()) {
-      throw new TypeError('CortexError message must be a non-empty string.');
+    if (
+      typeof message !== 'string' ||
+      !message.trim() ||
+      hasLoneSurrogate(message)
+    ) {
+      throw new TypeError(
+        'CortexError message must be a non-empty string without lone UTF-16 surrogates.'
+      );
     }
     if (
       path !== undefined &&
-      (typeof path !== 'string' || path.includes('\0'))
+      (typeof path !== 'string' ||
+        path.includes('\0') ||
+        hasLoneSurrogate(path))
     ) {
       throw new TypeError(
-        'CortexError path must be a string without NUL bytes when provided.'
+        'CortexError path must be a string without NUL bytes or lone UTF-16 surrogates when provided.'
       );
     }
     super(message);
