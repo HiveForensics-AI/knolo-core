@@ -607,12 +607,15 @@ function parseAuthority(value: string | undefined): number | undefined {
   return parsed;
 }
 
+/** A line that ends in one of these stops is a sentence, not a heading. */
+const LINE_END_STOP = /[.!?。．！？｡।؟۔]$/;
+
 function headingText(line: string): string | null {
   const trimmed = line.trim();
   const markdown = /^#{1,6}\s+(.+)$/.exec(trimmed);
   const text = (markdown?.[1] ?? trimmed).trim();
   if (text.length === 0 || text.length > 80) return null;
-  if (markdown || (trimmed.length > 0 && trimmed === text && !/[.!?]$/.test(text))) return text;
+  if (markdown || (trimmed.length > 0 && trimmed === text && !LINE_END_STOP.test(text))) return text;
   return null;
 }
 
