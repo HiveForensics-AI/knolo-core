@@ -1,0 +1,26 @@
+id: knolo-pinned-knowledge-query
+namespace: company.ai.evidence
+description: >
+  Query a pinned local Knolo Knowledge Image via @knolo/mcp@0.2.6 stdio
+  inside a Kestra AI Agent flow and verify receipt provenance offline.
+
+inputs:
+  - id: knolo_config_path
+    type: STRING
+    defaults: /absolute/knolo-mcp.json
+  - id: query
+    type: STRING
+    defaults: policy
+
+tasks:
+  - id: verify_and_query_knolo
+    type: io.kestra.plugin.ai.agent.AIAgent
+    prompt: "Search the mounted Knolo Knowledge Image for '{{ inputs.query }}' and report the exact qr_ receiptId."
+    tools:
+      - type: io.kestra.plugin.ai.tool.StdioMcpClient
+        command:
+          - npx
+          - -y
+          - '@knolo/mcp@0.2.6'
+          - --config
+          - '{{ inputs.knolo_config_path }}'
