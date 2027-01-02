@@ -2336,6 +2336,8 @@ class VqfLexicalPostingsReader implements LexicalPostingsReader {
     const out: LexicalPosting[] = [];
     for (const document of merged) {
       this.query.documentsVisited++;
+      if (options.includeBlock && !options.includeBlock(document.blockId))
+        continue;
       const positions = copyPositions ? document.positions.slice() : [];
       if (copyPositions) this.query.positionsCopied += positions.length;
       out.push({

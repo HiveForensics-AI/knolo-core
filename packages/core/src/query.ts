@@ -470,6 +470,34 @@ type Candidate = {
   fieldScore?: number;
 };
 
+function inScope(pack: Pack, bid: number, namespaces: Set<string>, sources: Set<string>): boolean {
+  if (namespaces.size > 0) {
+    const value = pack.namespaces?.[bid];
+    const namespace = typeof value === "string" ? normalize(value) : "";
+    if (!namespace || !namespaces.has(namespace)) return false;
+  }
+  if (sources.size > 0) {
+    const value = pack.docIds?.[bid];
+    const source = typeof value === "string" ? normalize(value) : "";
+    if (!source || !sources.has(source)) return false;
+  }
+  return true;
+}
+
+function blockFilter(pack: Pack, namespaces: Set<string>, sources: Set<string>) {
+  if (!namespaces.size && !sources.size) return undefined;
+  // Each block can occur in many posting lists and again in the chunk scan.
+  // Only cache within this query, since mounted pack metadata can change.
+  const allowed = new Uint8Array(pack.blocks.length); // 0 unknown, 1 in scope, 2 excluded
+  return (bid: number) => {
+    const known = allowed[bid];
+    if (known) return known === 1;
+    const keep = inScope(pack, bid, namespaces, sources);
+    allowed[bid] = keep ? 1 : 2;
+    return keep;
+  };
+}
+
 /**
  * Apply every hard retrieval boundary to a candidate set.
  *
@@ -491,19 +519,9 @@ export function applyHardConstraints(
   const requiredPhrases = constraints.requiredPhrases ?? [];
 
   for (const [bid, data] of [...candidates]) {
-    if (namespaceFilter.size > 0) {
-      const namespace = typeof pack.namespaces?.[bid] === "string" ? normalize(pack.namespaces[bid] as string) : "";
-      if (!namespace || !namespaceFilter.has(namespace)) {
-        candidates.delete(bid);
-        continue;
-      }
-    }
-    if (sourceFilter.size > 0) {
-      const source = typeof pack.docIds?.[bid] === "string" ? normalize(pack.docIds[bid] as string) : "";
-      if (!source || !sourceFilter.has(source)) {
-        candidates.delete(bid);
-        continue;
-      }
+    if (!inScope(pack, bid, namespaceFilter, sourceFilter)) {
+      candidates.delete(bid);
+      continue;
     }
     if (requiredPhrases.length > 0) {
       const text = pack.blocks[bid] ?? "";
@@ -521,7 +539,8 @@ function harvestTermPostings(
   idWeights: Map<number, number>,
   candidates: Map<number, Candidate>,
   dfs: Map<number, number>,
-  cfg: { collectPositions?: boolean; createCandidates?: boolean }
+  cfg: { collectPositions?: boolean; createCandidates?: boolean },
+  includeBlock?: (bid: number) => boolean,
 ): void {
   const requested: Array<[number, number]> = [];
   for (const [tid, weight] of idWeights) {
@@ -532,7 +551,7 @@ function harvestTermPostings(
   const createCandidates = cfg.createCandidates !== false;
   for (const [tid, weight] of requested) {
     dfs.set(tid, postings.documentFrequency(tid));
-    for (const posting of postings.read(tid, { positions: collectPositions })) {
+    for (const posting of postings.read(tid, { positions: collectPositions, includeBlock })) {
       const bid = posting.blockId;
       if (bid < 0) continue;
       let entry = candidates.get(bid);
@@ -617,11 +636,17 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
         offsetBlockIds: (pack.meta?.version ?? 1) >= 3,
       });
 
+  // Only the fielded path already applies scope before phrase rescue. On
+  // legacy packs, filtering sooner could change when rescue runs.
+  const includeBlock = pack.chunks && normTokens.length > 0
+    ? blockFilter(pack, namespaceFilter, sourceFilter)
+    : undefined;
+
   function scanForTermIds(
     idWeights: Map<number, number>,
     cfg: { collectPositions?: boolean; createCandidates?: boolean } = { collectPositions: true, createCandidates: true }
   ) {
-    harvestTermPostings(postings, idWeights, candidates, dfs, cfg);
+    harvestTermPostings(postings, idWeights, candidates, dfs, cfg, includeBlock);
   }
 
   // 1) Scan using tokens from q (if any)
@@ -635,6 +660,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   if (pack.chunks && normTokens.length > 0) {
     const queryTerms = new Set(normTokens);
     for (const chunk of pack.chunks) {
+      if (includeBlock && !includeBlock(chunk.id)) continue;
       const positionsByTerm = new Map<string, number[]>();
       for (const { term, pos } of tokenize(chunk.fieldedText ?? chunk.text)) {
         if (!queryTerms.has(term)) continue;
