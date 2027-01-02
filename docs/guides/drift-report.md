@@ -17,7 +17,14 @@ digests. Later runs compare against `--previous` and mark findings as new,
 still open, or resolved. The report does not scan `drift.json` or
 `drift.html` as sources.
 
-Claims reuse `knolo freshness`. Pack checks reuse `knolo outdated` and
+The report lists each overdue claim with its owner from `knolo freshness`.
+A file with two claims has two rows, such as `rules.json#billing` and
+`rules.json#notice`. Resolving one leaves the other open. Comparisons with
+older reports use their saved `claimId` when available. Use a stable, unique
+ID for each claim in a file. If two entries share an ID, the report cannot
+assign an owner to a finding and stops with an error.
+
+Pack checks reuse `knolo outdated` and
 lockfile history from `knolo lock history`. `--offline` makes no registry
 calls and marks registry checks as `not checked`. An unchecked pack is never
 reported as up to date.

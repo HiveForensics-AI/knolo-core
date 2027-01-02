@@ -245,3 +245,80 @@ test('knolo drift without --out prints usage', () => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr + result.stdout, /knolo drift/);
 });
+
+test('overdue claims in one file keep their own owners and review status', async (t) => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'knolo-drift-claims-'));
+  t.after(async () => {
+    const { rm } = await import('node:fs/promises');
+    await rm(cwd, { recursive: true, force: true });
+  });
+  const dir = path.join(cwd, 'docs');
+  await mkdir(dir);
+  const file = path.join(dir, 'rules.json');
+  const billing = {
+    id: 'billing',
+    review_by: '2026-11-30',
+    owner: 'ops<&team',
+    source: 'guide.md',
+  };
+  const notice = { id: 'notice', review_by: '2026-11-30', source: 'notice.md' };
+  const run = async (month, ...args) =>
+    (
+      await runDriftCli(
+        ['--month', month, '--offline', '--out', month, ...args],
+        { cwd, core, print: () => {} }
+      )
+    ).report;
+
+  await writeFile(file, JSON.stringify({ claims: [billing, notice] }));
+  const first = await run('2026-12');
+  const overdue = first.findings.filter(
+    (item) => item.kind === 'claim-expired'
+  );
+  assert.equal(overdue.length, 2);
+  assert.notEqual(overdue[0].id, overdue[1].id);
+  assert.equal(
+    overdue.find((item) => item.claimId === 'billing').owner,
+    billing.owner
+  );
+  assert.equal(
+    Object.hasOwn(
+      overdue.find((item) => item.claimId === 'notice'),
+      'owner'
+    ),
+    false
+  );
+  const html = await readFile(path.join(cwd, '2026-12', 'drift.html'), 'utf8');
+  assert.match(html, /rules.json#billing<\/td>\s*<td>ops&lt;&amp;team<\/td>/);
+  assert.match(html, /rules.json#notice<\/td>\s*<td>not recorded<\/td>/);
+
+  // Older reports keyed all findings of a given kind by path alone.
+  for (const row of first.findings) row.id = row.kind + ':' + row.subject;
+  await writeFile(path.join(cwd, 'previous.json'), JSON.stringify(first));
+  await writeFile(
+    file,
+    JSON.stringify({
+      claims: [notice, { ...billing, review_by: '2028-02-02' }],
+    })
+  );
+  const next = await run('2027-01', '--previous', 'previous.json');
+  const rows = next.findings.filter((item) => item.kind === 'claim-expired');
+  assert.equal(rows.length, 2);
+  assert.equal(
+    rows.find((item) => item.claimId === 'notice').status,
+    'still-open'
+  );
+  assert.equal(
+    rows.find((item) => item.claimId === 'billing').status,
+    'resolved'
+  );
+
+  await writeFile(
+    file,
+    JSON.stringify({ claims: [billing, { ...billing, owner: 'another team' }] })
+  );
+  await assert.rejects(
+    run('2027-02'),
+    /Duplicate freshness subject: rules\.json#billing/u
+  );
+});

@@ -209,20 +209,32 @@ async function collectFreshness({ core, cwd, sourcesDir, asOf, print }) {
     { core, cwd, print }
   );
   const receipt = result.receipt;
+  const entriesBySubject = new Map();
+  for (const entry of receipt.entries ?? []) {
+    const id = entry.subjectId;
+    entriesBySubject.set(id, entriesBySubject.has(id) ? null : entry);
+  }
   const findings = (receipt.findings ?? [])
     .filter((item) =>
       ['expired', 'expiring', 'missing-owner', 'missing-source'].includes(
         item.code
       )
     )
-    .map((item) =>
-      finding(
+    .map((item) => {
+      const entry = entriesBySubject.get(item.subjectId);
+      if (entry === null) {
+        throw new Error(
+          `Duplicate freshness subject: ${item.subjectId}. Give each claim in this file a unique ID.`
+        );
+      }
+      return finding(
         `claim-${item.code}`,
         item.path ?? item.subjectId,
         item.detail,
-        item.claimId
-      )
-    );
+        item.claimId ?? entry?.claimId,
+        entry?.owner
+      );
+    });
   return {
     summary: {
       asOf: receipt.asOf,
@@ -404,47 +416,58 @@ async function journalStatus(auditDir) {
   };
 }
 
+function findingSubject(subject, claimId) {
+  return claimId ? `${subject}#${claimId}` : subject;
+}
+
 function markPrevious(findings, previous) {
-  const previousIds = new Set(
-    (previous?.findings ?? [])
-      .filter((item) => item.status !== 'resolved')
-      .map((item) => item.id)
-  );
+  // Older reports stored the claim ID separately but left it out of the row ID.
+  const open = (previous?.findings ?? [])
+    .filter((item) => item.status !== 'resolved')
+    .map((item) =>
+      item.claimId
+        ? {
+            ...item,
+            id: `${item.kind}:${findingSubject(item.subject, item.claimId)}`,
+          }
+        : item
+    );
+  const previousIds = new Set(open.map((item) => item.id));
   const currentIds = new Set(findings.map((item) => item.id));
   const marked = findings.map((item) => ({
     ...item,
     status: previousIds.has(item.id) ? 'still-open' : previous ? 'new' : 'open',
   }));
-  if (previous) {
-    for (const item of previous.findings ?? []) {
-      if (item.status !== 'resolved' && !currentIds.has(item.id)) {
-        marked.push({ ...item, status: 'resolved' });
-      }
-    }
+  for (const item of open) {
+    if (!currentIds.has(item.id)) marked.push({ ...item, status: 'resolved' });
   }
   return marked;
 }
 
-function finding(kind, subject, detail, claimId = null) {
+function finding(kind, subject, detail, claimId = null, owner = null) {
   return {
-    id: `${kind}:${subject}`,
+    id: `${kind}:${findingSubject(subject, claimId)}`,
     kind,
     subject,
     detail,
     ...(claimId ? { claimId } : {}),
+    ...(typeof owner === 'string' && owner.trim() ? { owner } : {}),
   };
 }
 
 function renderHtml(report) {
   const rows = report.findings
-    .map(
-      (item) => `<tr>
+    .map((item) => {
+      const owner =
+        item.owner ?? (item.kind?.startsWith('claim-') ? 'not recorded' : '');
+      return `<tr>
         <td>${escapeHtml(item.status)}</td>
         <td>${escapeHtml(item.kind)}</td>
-        <td>${escapeHtml(item.subject)}</td>
+        <td>${escapeHtml(findingSubject(item.subject, item.claimId))}</td>
+        <td>${escapeHtml(owner)}</td>
         <td>${escapeHtml(item.detail)}</td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join('\n');
   return `<!DOCTYPE html>
 <html lang="en">
@@ -463,7 +486,9 @@ function renderHtml(report) {
   <p>As of ${escapeHtml(report.asOf)}. Registry: ${escapeHtml(String(report.packs.registry))}.</p>
   <p>${report.baseline ? 'This run is a source baseline.' : 'Sources were compared with the previous report.'}</p>
   <table>
-    <thead><tr><th>Status</th><th>Kind</th><th>Subject</th><th>Detail</th></tr></thead>
+    <thead><tr>
+      <th>Status</th><th>Kind</th><th>Subject</th><th>Owner</th><th>Detail</th>
+    </tr></thead>
     <tbody>
       ${rows}
     </tbody>
