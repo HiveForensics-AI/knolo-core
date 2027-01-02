@@ -32,11 +32,11 @@
       "./dist/plugin.js"
     ],
     "build": {
-      "openclawVersion": "2026.5.17"
+      "openclawVersion": "2026.10.1"
     },
     "compat": {
-      "pluginApi": ">=2026.5.17 <2027.0.0",
-      "minGatewayVersion": "2026.5.17"
+      "pluginApi": ">=2026.10.1 <2027.0.0",
+      "minGatewayVersion": "2026.10.1"
     }
   },
   "scripts": {
@@ -50,7 +50,7 @@
     "typebox": "1.3.34"
   },
   "peerDependencies": {
-    "openclaw": ">=2026.5.17 <2027.0.0"
+    "openclaw": ">=2026.10.1 <2027.0.0"
   },
   "peerDependenciesMeta": {
     "openclaw": {
