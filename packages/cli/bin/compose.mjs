@@ -353,6 +353,8 @@ async function attestVerify(flags) {
   const file = flags._[0];
   if (!file) throw new Error(`Missing attestation file.\n${ATTEST_USAGE}`);
   const attestation = readBoundedJson(file);
+  if (!attestation || typeof attestation !== 'object' || Array.isArray(attestation))
+    throw new Error('Attestation file must contain a JSON object.');
   if (flags.composition) {
     let record;
     try {

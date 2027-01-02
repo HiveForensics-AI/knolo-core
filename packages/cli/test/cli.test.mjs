@@ -272,6 +272,21 @@ function shellQuote(value) {
 // absolute Unix path on win32.
 const posixShell = process.platform === 'win32' ? 'bash' : '/bin/bash';
 
+
+test('attest verify rejects an attestation file that is not a JSON object', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-attest-'));
+  mkdirSync(path.join(cwd, 'comp'));
+  writeFileSync(path.join(cwd, 'comp', 'composition.json'), '{}', 'utf8');
+  for (const [name, text] of [['null.json', 'null'], ['list.json', '[]'], ['num.json', '5']]) {
+    writeFileSync(path.join(cwd, name), text, 'utf8');
+    assert.throws(
+      () => runCli(['attest', 'verify', `./${name}`, '--composition', './comp'], cwd),
+      /Attestation file must contain a JSON object\./,
+      name
+    );
+  }
+});
+
 function runShellCommand(command, { cwd, env = {} } = {}) {
   const captureDir = mkdtempSync(path.join(tmpdir(), 'knolo-cli-shell-'));
   const stdoutFile = path.join(captureDir, 'stdout.txt');
