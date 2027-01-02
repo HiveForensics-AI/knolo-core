@@ -377,7 +377,15 @@ def _optional_date(value: Json | None) -> str | None | object:
 def _is_date(value: str) -> bool:
     if len(value) != 10 or value[4] != "-" or value[7] != "-":
         return False
-    return all(index in (4, 7) or char.isdigit() for index, char in enumerate(value))
+    if not all(index in (4, 7) or char.isascii() and char.isdigit() for index, char in enumerate(value)):
+        return False
+    year = int(value[0:4])
+    month = int(value[5:7])
+    day = int(value[8:10])
+    if month < 1 or month > 12 or day < 1:
+        return False
+    max_day = (31, 29 if (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[month - 1]
+    return day <= max_day
 
 
 def graph_json(graph: Graph) -> Json:
