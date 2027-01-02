@@ -1,5 +1,6 @@
 import type { Pack } from '../pack.runtime.js';
 import type { SemanticSidecar } from './types.js';
+import { hasBuiltInSlot } from '../utils/builtin_slots.js';
 
 function hashFnv1aText(hash: number, text: string): number {
   for (let i = 0; i < text.length; i += 1) {
@@ -97,60 +98,6 @@ const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJECT_TO_STRING = Object.prototype.toString;
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
   .isError;
-const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
-const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
-  TYPED_ARRAY_PROTO,
-  Symbol.toStringTag
-)?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get
-    : undefined;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'byteLength'
-)?.get;
-const MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(
-  Map.prototype,
-  'size'
-)?.get;
-const SET_SIZE_GETTER = Object.getOwnPropertyDescriptor(
-  Set.prototype,
-  'size'
-)?.get;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const REGEXP_SOURCE_GETTER = Object.getOwnPropertyDescriptor(
-  RegExp.prototype,
-  'source'
-)?.get;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const NOOP = (): void => {};
-
-function hasInternalSlot(
-  fn: ((this: unknown) => unknown) | undefined,
-  value: unknown
-): boolean {
-  if (!fn) return false;
-  try {
-    fn.call(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function isArray(value: unknown): value is unknown[] {
   try {
@@ -160,48 +107,6 @@ function isArray(value: unknown): value is unknown[] {
   }
 }
 
-function isBuiltInExotic(value: object): boolean {
-  if (ArrayBuffer.isView(value)) return true;
-  if (TYPED_ARRAY_TAG_GETTER) {
-    try {
-      if (TYPED_ARRAY_TAG_GETTER.call(value) !== undefined) return true;
-    } catch {
-      /* not a TypedArray */
-    }
-  }
-  if (hasInternalSlot(DATA_VIEW_BYTE_LENGTH, value)) return true;
-  if (hasInternalSlot(ARRAY_BUFFER_BYTE_LENGTH, value)) return true;
-  if (hasInternalSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value)) return true;
-  if (hasInternalSlot(MAP_SIZE_GETTER, value)) return true;
-  if (hasInternalSlot(SET_SIZE_GETTER, value)) return true;
-  if (hasInternalSlot(DATE_VALUE_OF, value)) return true;
-  if (hasInternalSlot(REGEXP_SOURCE_GETTER, value)) return true;
-  if (hasInternalSlot(NUMBER_VALUE_OF, value)) return true;
-  if (hasInternalSlot(STRING_VALUE_OF, value)) return true;
-  if (hasInternalSlot(BOOLEAN_VALUE_OF, value)) return true;
-  if (hasInternalSlot(SYMBOL_VALUE_OF, value)) return true;
-  if (hasInternalSlot(BIGINT_VALUE_OF, value)) return true;
-  try {
-    WEAK_MAP_HAS.call(value, value);
-    return true;
-  } catch {
-    /* not a WeakMap */
-  }
-  try {
-    WEAK_SET_HAS.call(value, value);
-    return true;
-  } catch {
-    /* not a WeakSet */
-  }
-  try {
-    PROMISE_THEN.call(value, NOOP, NOOP);
-    return true;
-  } catch {
-    /* not a Promise */
-  }
-  return false;
-}
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || isArray(value)) return false;
   try {
@@ -209,7 +114,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
     if (proto !== Object.prototype && proto !== null) return false;
     if (hasOwn(value, Symbol.toStringTag)) return false;
     if (ERROR_IS_ERROR?.(value) || value instanceof Error) return false;
-    if (isBuiltInExotic(value)) return false;
+    if (hasBuiltInSlot(value)) return false;
     return OBJECT_TO_STRING.call(value) === '[object Object]';
   } catch {
     return false;
