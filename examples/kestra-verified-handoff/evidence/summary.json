@@ -1,0 +1,10 @@
+{
+  "sha256": "7f2e818ec4a7adb4234aefdd6774448e2e1c198c621245c548645db2952d7fae",
+  "stateRoot": "sha256-8a847c3f156452bcda0933c4bf8e651867a8b111c9492d99e0a5c33857dcbe2d",
+  "query_receipt_id": "qr_10058cfb1b9e4ef7943b93f6",
+  "verified": true,
+  "cited": true,
+  "changed_image_rejected": true,
+  "approved_content_retrieved": true,
+  "rejected_content_retrieved": false
+}

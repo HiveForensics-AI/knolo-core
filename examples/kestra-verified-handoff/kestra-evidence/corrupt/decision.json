@@ -1,0 +1,7 @@
+{
+  "id": "corrupt",
+  "verdict": "HOLD",
+  "receiptId": "qr_3169e8b0c17e46cbb76c2d44",
+  "reason": "Knolo CLI rejected receipt",
+  "verifyExitCode": 1
+}

@@ -1,0 +1,63 @@
+{
+  "id": "valid",
+  "title": "valid",
+  "plan": {
+    "format": "label-format-v2",
+    "renderer": "renderer-v2"
+  },
+  "receipt": "fresh",
+  "verdict": "ALLOW",
+  "checks": [
+    {
+      "label": "Knolo integrity",
+      "passed": true,
+      "detail": "Real CLI verify/cite + exact image/state pins."
+    },
+    {
+      "label": "Question binding",
+      "passed": true,
+      "detail": "Expected 'library label handoff format renderer'; receipt records 'library label handoff format renderer'."
+    },
+    {
+      "label": "Retrieved fact coverage",
+      "passed": true,
+      "detail": "Fresh MCP replay returned 2 hit(s); returned byte ranges, state/plan/result roots and approved fixture values must match."
+    },
+    {
+      "label": "ContextFirewall candidate review",
+      "passed": true,
+      "detail": "Actual producer review selected ['new-format']; proposed 'label-format-v2'."
+    },
+    {
+      "label": "Memory-PR dependency review",
+      "passed": true,
+      "detail": "Recorded producer graph review rejects a partial change; both current values required."
+    },
+    {
+      "label": "Complete handoff scope",
+      "passed": true,
+      "detail": "The supported synthetic handoff is exactly format + dependent renderer, no extra facts."
+    }
+  ],
+  "receiptId": "qr_930a3c41bc424a0792b02f2b",
+  "verify": {
+    "ok": true,
+    "version": "knolo-receipt-bundle-v1",
+    "type": "openclaw-knolo-query-v1",
+    "receiptId": "qr_930a3c41bc424a0792b02f2b",
+    "byteSha256": "7f2e818ec4a7adb4234aefdd6774448e2e1c198c621245c548645db2952d7fae",
+    "stateRoot": "sha256-8a847c3f156452bcda0933c4bf8e651867a8b111c9492d99e0a5c33857dcbe2d",
+    "principal": "box:reader",
+    "redactedCaller": true,
+    "integrity": "record-and-replay",
+    "decision": "allow"
+  },
+  "cite": {
+    "version": "knolo-verified-answer-v1",
+    "bundleSha256": "sha256-01881fc7658e96ce8f20abfd40e71fd00796f739100cd5da0c7801c1d98d6f46",
+    "pack": {
+      "byteSha256": "7f2e818ec4a7adb4234aefdd6774448e2e1c198c621245c548645db2952d7fae",
+      "stateRoot": "sha256-8a847c3f156452bcda0933c4bf8e651867a8b111c9492d99e0a5c33857dcbe2d"
+    }
+  }
+}

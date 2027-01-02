@@ -1,0 +1,37 @@
+{
+  "scenario": "valid",
+  "query": "library label handoff format renderer",
+  "plan": {
+    "format": "label-format-v2",
+    "renderer": "renderer-v2"
+  },
+  "hits": [
+    {
+      "imageId": "skills",
+      "objectId": "sha256-9c21dc998c34801b108b17de0ade453d89ad7abc8618d950faf02c2326470f14",
+      "kind": "chunk",
+      "excerpt": "source: skills/library-label-handoff/SKILL.md\nlocator: lines 5-9\n\n# Approved library label handoff\nFor the fictional library label project, use label-format-v2 with renderer-v2.\nThe format and renderer must change together. The renderer depends on the approved format.\nThe source is the synthetic label-spec-v2.md fixture. This is a reviewed example, not production guidance.",
+      "start": 0,
+      "end": 375,
+      "stateRoot": "sha256-8a847c3f156452bcda0933c4bf8e651867a8b111c9492d99e0a5c33857dcbe2d",
+      "planRoot": "sha256-6626b9cb40b799d45ff25fe62edce5f834a27025a6708fa2c1864e72d8341481",
+      "resultRoot": "sha256-f88548846f5679c7e4d835359a25e5b8708fe3448ee40d5e0b5dc0a82651d0ac",
+      "receiptId": "qr_930a3c41bc424a0792b02f2b",
+      "match": "all"
+    },
+    {
+      "imageId": "skills",
+      "objectId": "sha256-9696573b5ec844a4465d9c08e3111b8a269b277e962bb19f67b304efd6577e7d",
+      "kind": "chunk",
+      "excerpt": "source: skills/library-label-handoff/SKILL.md\nlocator: lines 1-4\n\n---\nname: library-label-handoff\ndescription: Approved format and renderer for the fictional library label project.\n---",
+      "start": 0,
+      "end": 184,
+      "stateRoot": "sha256-8a847c3f156452bcda0933c4bf8e651867a8b111c9492d99e0a5c33857dcbe2d",
+      "planRoot": "sha256-6626b9cb40b799d45ff25fe62edce5f834a27025a6708fa2c1864e72d8341481",
+      "resultRoot": "sha256-f88548846f5679c7e4d835359a25e5b8708fe3448ee40d5e0b5dc0a82651d0ac",
+      "receiptId": "qr_930a3c41bc424a0792b02f2b",
+      "match": "all"
+    }
+  ],
+  "receiptId": "qr_930a3c41bc424a0792b02f2b"
+}

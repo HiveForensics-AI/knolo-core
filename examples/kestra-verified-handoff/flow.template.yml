@@ -1,0 +1,60 @@
+id: verified_knolo_handoff
+namespace: examples.knolo
+
+description: Local deterministic handoff receipt replay, evidence review and explicit branch; only a synthetic output is released.
+inputs:
+  - id: scenario
+    type: SELECT
+    values: [valid, unrelated, partial, corrupt]
+    defaults: valid
+
+tasks:
+  - id: fresh_mcp_receipt
+    type: io.kestra.plugin.scripts.shell.Commands
+    taskRunner:
+      type: io.kestra.plugin.core.runner.Process
+    env:
+      KNOLO_DEMO_ROOT: __DEMO_ROOT__
+      DEMO_SCENARIO: '{{ inputs.scenario }}'
+    commands:
+      - python3 "$KNOLO_DEMO_ROOT/orchestrate.py" prove
+    outputFiles:
+      - receipt.json
+      - observations.json
+  - id: verify_and_review
+    type: io.kestra.plugin.scripts.shell.Commands
+    taskRunner:
+      type: io.kestra.plugin.core.runner.Process
+    env:
+      KNOLO_DEMO_ROOT: __DEMO_ROOT__
+      DEMO_SCENARIO: '{{ inputs.scenario }}'
+    inputFiles:
+      receipt.json: '{{ outputs.fresh_mcp_receipt.outputFiles["receipt.json"] }}'
+      observations.json: '{{ outputs.fresh_mcp_receipt.outputFiles["observations.json"] }}'
+    commands:
+      - python3 "$KNOLO_DEMO_ROOT/orchestrate.py" decide
+    outputFiles:
+      - decision.json
+  - id: branch_on_evidence
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{ outputs.verify_and_review.vars.verdict == 'ALLOW' }}"
+    then:
+      - id: release_synthetic_handoff
+        type: io.kestra.plugin.scripts.shell.Commands
+        taskRunner:
+          type: io.kestra.plugin.core.runner.Process
+        env:
+          KNOLO_DEMO_ROOT: __DEMO_ROOT__
+          DEMO_SCENARIO: '{{ inputs.scenario }}'
+        inputFiles:
+          decision.json: '{{ outputs.verify_and_review.outputFiles["decision.json"] }}'
+        commands:
+          - python3 "$KNOLO_DEMO_ROOT/orchestrate.py" release
+        outputFiles: [handoff.json]
+    else:
+      - id: hold_for_review
+        type: io.kestra.plugin.core.log.Log
+        message: 'Synthetic handoff held: {{ inputs.scenario }}; evidence is in decision.json.'
+      - id: stop_handoff
+        type: io.kestra.plugin.core.execution.Fail
+        description: Evidence was invalid or did not justify the synthetic handoff.

@@ -1,0 +1,125 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "7f2e818ec4a7adb4234aefdd6774448e2e1c198c621245c548645db2952d7fae",
+    "stateRoot": "sha256-8a847c3f156452bcda0933c4bf8e651867a8b111c9492d99e0a5c33857dcbe2d"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_10058cfb1b9e4ef7943b93f6",
+    "createdAt": "2026-12-25T04:23:06.910Z",
+    "imageId": "skills",
+    "byteSha256": "7f2e818ec4a7adb4234aefdd6774448e2e1c198c621245c548645db2952d7fae",
+    "stateRoot": "sha256-8a847c3f156452bcda0933c4bf8e651867a8b111c9492d99e0a5c33857dcbe2d",
+    "query": "library label handoff format renderer",
+    "match": "all",
+    "hitCount": 2,
+    "durationMs": 17,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-8a847c3f156452bcda0933c4bf8e651867a8b111c9492d99e0a5c33857dcbe2d",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 8,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "library",
+              "phrase": false
+            },
+            {
+              "text": "label",
+              "phrase": false
+            },
+            {
+              "text": "handoff",
+              "phrase": false
+            },
+            {
+              "text": "format",
+              "phrase": false
+            },
+            {
+              "text": "renderer",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-6626b9cb40b799d45ff25fe62edce5f834a27025a6708fa2c1864e72d8341481",
+      "hits": [
+        {
+          "objectId": "sha256-9c21dc998c34801b108b17de0ade453d89ad7abc8618d950faf02c2326470f14",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9696573b5ec844a4465d9c08e3111b8a269b277e962bb19f67b304efd6577e7d",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-f88548846f5679c7e4d835359a25e5b8708fe3448ee40d5e0b5dc0a82651d0ac"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-8a847c3f156452bcda0933c4bf8e651867a8b111c9492d99e0a5c33857dcbe2d",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-6626b9cb40b799d45ff25fe62edce5f834a27025a6708fa2c1864e72d8341481",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-9c21dc998c34801b108b17de0ade453d89ad7abc8618d950faf02c2326470f14",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9696573b5ec844a4465d9c08e3111b8a269b277e962bb19f67b304efd6577e7d",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-2e71ef2df77be9fdf646b2bb99cb44dcf9daa5faf715c6599ac8718f87543d32"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-9c21dc998c34801b108b17de0ade453d89ad7abc8618d950faf02c2326470f14",
+        "start": 0,
+        "end": 375
+      },
+      {
+        "objectId": "sha256-9696573b5ec844a4465d9c08e3111b8a269b277e962bb19f67b304efd6577e7d",
+        "start": 0,
+        "end": 184
+      }
+    ]
+  }
+}

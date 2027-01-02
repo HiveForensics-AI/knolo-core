@@ -1,0 +1,1 @@
+{"name":"verified-agent-handoff","private":true,"version":"0.1.0","dependencies":{"@knolo/cli":"6.2.11","@knolo/box":"0.1.2","@knolo/mcp":"0.2.4"}}

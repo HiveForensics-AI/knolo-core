@@ -1,0 +1,48 @@
+{
+  "synthetic": true,
+  "contextfirewall_checks": [
+    {
+      "id": "old-format",
+      "passed": false,
+      "checks": {
+        "secret": true,
+        "staleness": false,
+        "contradiction": true,
+        "evidence": true
+      }
+    },
+    {
+      "id": "new-format",
+      "passed": true,
+      "checks": {
+        "secret": true,
+        "staleness": true,
+        "contradiction": true,
+        "evidence": true
+      }
+    },
+    {
+      "id": "unsupported-format",
+      "passed": false,
+      "checks": {
+        "secret": true,
+        "staleness": true,
+        "contradiction": false,
+        "evidence": false
+      }
+    }
+  ],
+  "memory_pr_partial": {
+    "blocked": true,
+    "rules": [
+      "stale-derivation"
+    ]
+  },
+  "memory_pr_complete": {
+    "blocked": false,
+    "current": {
+      "format": "label-format-v2",
+      "renderer": "renderer-v2"
+    }
+  }
+}
