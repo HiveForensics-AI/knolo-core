@@ -586,6 +586,14 @@ async function cmdInit() {
   const docsDir = path.join(cwd, 'docs');
   const samplePath = path.join(docsDir, 'hello.md');
 
+  // Check this before anything is written, so a failed init leaves no
+  // half-finished project behind.
+  if (existsSync(docsDir) && !statSync(docsDir).isDirectory()) {
+    throw createError(
+      `docs exists but is not a directory: ${docsDir}. Move or remove it, then rerun "knolo init".`
+    );
+  }
+
   if (!existsSync(configPath)) {
     writeFileSync(configPath, `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`);
     console.log(`✔ created ${CONFIG_FILE}`);
