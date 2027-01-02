@@ -29,7 +29,13 @@ export class VqfByteWriter {
   }
 
   private checkInteger(value: number, maximum: number): void {
-    if (!Number.isSafeInteger(value) || value < 0 || value > maximum) {
+    if (
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      Object.is(value, -0) ||
+      value < 0 ||
+      value > maximum
+    ) {
       throw new RangeError('Invalid VQF fixed-width unsigned integer.');
     }
   }
@@ -41,6 +47,9 @@ export class VqfByteWriter {
   }
 
   writeBytes(bytes: Uint8Array): void {
+    if (!(bytes instanceof Uint8Array)) {
+      throw new TypeError('Expected VQF writeBytes input to be a Uint8Array.');
+    }
     this.reserve(bytes.length);
     this.bytes.set(bytes, this.cursor);
     this.cursor += bytes.length;
@@ -61,6 +70,9 @@ export class VqfByteWriter {
   }
 
   writeUint64LE(value: number | bigint): void {
+    if (Object.is(value, -0)) {
+      throw new RangeError('Invalid VQF fixed-width unsigned integer.');
+    }
     const integer = asU64(value);
     this.reserve(8);
     new DataView(this.bytes.buffer).setBigUint64(this.cursor, integer, true);
@@ -68,6 +80,9 @@ export class VqfByteWriter {
   }
 
   writeUVarint(value: number | bigint): void {
+    if (Object.is(value, -0)) {
+      throw new RangeError('Invalid VQF uvarint value.');
+    }
     const bytes: number[] = [];
     writeUVarint(value, bytes);
     this.reserve(bytes.length);
