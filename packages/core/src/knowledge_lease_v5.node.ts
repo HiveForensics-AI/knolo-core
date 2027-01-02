@@ -49,6 +49,9 @@ export type DurableKnowledgeWriterLeaseOptionsV1 = {
   publication?: 'auto' | 'symlink' | 'hardlink';
 };
 
+/** Tries before `acquire` gives up on a path that keeps changing hands. */
+const MAX_ACQUIRE_ATTEMPTS = 10;
+
 /**
  * A small, host-owned writer lease for a durable V5 image.
  *
@@ -78,16 +81,24 @@ export class DurableKnowledgeWriterLeaseV5 {
     mkdirSync(dirname(leasePath), { recursive: true });
 
     const publication = snapped.publication ?? 'auto';
-    let leaseFile: LeaseFileHandle;
-    try {
-      leaseFile = createLeaseFile(leasePath, record, publication);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (!snapped.recoverStale) {
-        throw leaseConflict(leasePath, readLeaseRecord(leasePath), now);
+    let leaseFile: LeaseFileHandle | undefined;
+    for (let attempt = 1; !leaseFile; attempt += 1) {
+      try {
+        leaseFile = createLeaseFile(leasePath, record, publication);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        let failure = error;
+        try {
+          if (!snapped.recoverStale) {
+            throw leaseConflict(leasePath, readLeaseRecord(leasePath), now);
+          }
+          recoverStaleWriterLeaseV5(leasePath, clock);
+        } catch (conflict) {
+          if (!leaseWentAway(conflict)) throw conflict;
+          failure = conflict;
+        }
+        if (attempt === MAX_ACQUIRE_ATTEMPTS) throw failure;
       }
-      recoverStaleWriterLeaseV5(leasePath, clock);
-      leaseFile = createLeaseFile(leasePath, record, publication);
     }
 
     return new DurableKnowledgeWriterLeaseV5(
@@ -428,6 +439,21 @@ function currentLeaseRecordPath(leasePath: string): string | undefined {
     throw new Error(`Malformed V5 writer lease: ${leasePath}.`);
   }
   return recordPath;
+}
+
+/**
+ * True when the lease that refused this writer was released before it could be
+ * read. Windows reports EPERM or EBUSY while the released name is being deleted.
+ */
+function leaseWentAway(error: unknown): boolean {
+  let code: unknown;
+  try {
+    code = (error as NodeJS.ErrnoException).code;
+  } catch {
+    return false; // The host's clock can throw anything.
+  }
+  if (code === 'ENOENT') return true;
+  return process.platform === 'win32' && (code === 'EPERM' || code === 'EBUSY');
 }
 
 function readLeaseRecord(
