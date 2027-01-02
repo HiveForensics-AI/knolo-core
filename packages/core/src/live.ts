@@ -62,6 +62,7 @@ export class LivePack {
     if (!isRecordObject(opts)) {
       throw new Error('LivePack options must be an object.');
     }
+    rejectSemanticOptions(ownField(opts, 'semantic'), 'LivePack', 'build');
     this.base = base;
     this.graph = normalizeLiveGraphOptions(base, opts);
     this.analyzer = extractBaseAnalyzer(base);
@@ -531,6 +532,37 @@ function baseEntryToDoc(entry: BaseDocEntry): BuildInputDoc {
   };
 }
 
+/** Live packs are lexical/graph-only in v1: only a disabled `semantic` passes. */
+function rejectSemanticOptions(
+  semantic: unknown,
+  caller: string,
+  kind: 'build' | 'query'
+): void {
+  if (semantic === undefined) return;
+  if (!isRecordObject(semantic)) {
+    throw new Error(`${caller}: semantic ${kind} options must be an object.`);
+  }
+  const semanticRecord = semantic as Record<PropertyKey, unknown>;
+  let enabled: unknown = undefined;
+  let hasOtherSemanticOption = false;
+  for (const key of Reflect.ownKeys(semanticRecord)) {
+    const value = semanticRecord[key];
+    if (key === 'enabled') {
+      enabled = value;
+    } else if (value !== undefined) {
+      hasOtherSemanticOption = true;
+    }
+  }
+  if (enabled !== undefined && typeof enabled !== 'boolean') {
+    throw new Error(`${caller}: semantic.enabled must be a boolean.`);
+  }
+  if (enabled === true || hasOtherSemanticOption) {
+    throw new Error(
+      `${caller}: semantic ${kind} options are not supported in v1.`
+    );
+  }
+}
+
 function prepareLiveQueryOptions(opts: QueryOptions): QueryOptions {
   if (!isRecordObject(opts)) {
     throw new Error('LivePack.query(...): options must be an object.');
@@ -561,34 +593,7 @@ function prepareLiveQueryOptions(opts: QueryOptions): QueryOptions {
     semantic = (opts as Record<string, unknown>).semantic;
   }
 
-  if (hasOwnSemantic && semantic !== undefined) {
-    if (!isRecordObject(semantic)) {
-      throw new Error(
-        'LivePack.query(...): semantic query options must be an object.'
-      );
-    }
-    const semanticRecord = semantic as Record<PropertyKey, unknown>;
-    let enabled: unknown = undefined;
-    let hasOtherSemanticOption = false;
-    for (const key of Reflect.ownKeys(semanticRecord)) {
-      const value = semanticRecord[key];
-      if (key === 'enabled') {
-        enabled = value;
-      } else if (value !== undefined) {
-        hasOtherSemanticOption = true;
-      }
-    }
-    if (enabled !== undefined && typeof enabled !== 'boolean') {
-      throw new Error(
-        'LivePack.query(...): semantic.enabled must be a boolean.'
-      );
-    }
-    if (enabled === true || hasOtherSemanticOption) {
-      throw new Error(
-        'LivePack.query(...): semantic query options are not supported in v1.'
-      );
-    }
-  }
+  rejectSemanticOptions(semantic, 'LivePack.query(...)', 'query');
 
   sanitizedRecord.semantic = undefined;
   const sanitized = sanitizedRecord as QueryOptions;
