@@ -945,3 +945,90 @@ test('rejects whitespace-only --out directory with BOX_EXPORT', async () => {
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('refuses --out pointing to the box output directory so live pinned images are not overwritten', async () => {
+  const { home, configPath, output } = await builtBox();
+  try {
+    const beforeFiles = (await readdir(output)).sort();
+    const beforeSkillBytes = await readFile(path.join(output, 'skills.v5'));
+
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      output,
+      '--license',
+      'Apache-2.0',
+    ]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /BOX_EXPORT/);
+    assert.match(result.stderr, /box output directory/);
+
+    const afterFiles = (await readdir(output)).sort();
+    assert.deepEqual(afterFiles, beforeFiles);
+    assert.equal(afterFiles.includes('export-report.json'), false);
+    assert.deepEqual(
+      await readFile(path.join(output, 'skills.v5')),
+      beforeSkillBytes
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('exportBox distinguishes missing, unreadable, and invalid JSON pins.json accurately', async () => {
+  const { home, configPath, output } = await builtBox();
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const exportOut = path.join(home, 'export-pins-errors');
+  const pinsPath = path.join(output, 'pins.json');
+  try {
+    await writeFile(pinsPath, '{not-valid-json', 'utf8');
+    await assert.rejects(
+      () =>
+        exportBox({
+          config,
+          out: exportOut,
+          license: 'Apache-2.0',
+          scopes: ['skills'],
+        }),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_EXPORT' &&
+        /pins\.json is invalid JSON/.test(error.message)
+    );
+
+    await rm(pinsPath, { force: true });
+    await mkdir(pinsPath, { recursive: true });
+    await assert.rejects(
+      () =>
+        exportBox({
+          config,
+          out: exportOut,
+          license: 'Apache-2.0',
+          scopes: ['skills'],
+        }),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_EXPORT' &&
+        /Could not read pins\.json/.test(error.message)
+    );
+
+    await rm(pinsPath, { recursive: true, force: true });
+    await assert.rejects(
+      () =>
+        exportBox({
+          config,
+          out: exportOut,
+          license: 'Apache-2.0',
+          scopes: ['skills'],
+        }),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_EXPORT' &&
+        /pins\.json is missing/.test(error.message)
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
