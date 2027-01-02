@@ -20,7 +20,7 @@ python -m pip install -r examples/openai_agents_python/requirements.txt
 config="$(node examples/google_adk_python/prepare-fixture.mjs)"
 export KNOLO_MCP_CONFIG="$config"
 export KNOLO_MCP_COMMAND=node
-export KNOLO_MCP_ARGS="[\"$(pwd)/packages/mcp/bin/knolo-mcp.mjs\"]"
+export KNOLO_MCP_ARGS="$(node -p 'JSON.stringify([path.resolve("packages/mcp/bin/knolo-mcp.mjs")])')"
 python examples/openai_agents_python/smoke.py
 ```
 
