@@ -1,0 +1,118 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "9140e8db774556d4bf80643834bec1a505ab2d17cbd3daa9855b3f7b597fca89",
+    "stateRoot": "sha256-4ed3f5505cba7e0d7efc231fd553643f69f07af81d5a546c1c8ca22ce02e20f8"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_d7e8fe661316a5713bf23914",
+    "createdAt": "2026-12-25T13:30:00.000Z",
+    "imageId": "skills",
+    "byteSha256": "9140e8db774556d4bf80643834bec1a505ab2d17cbd3daa9855b3f7b597fca89",
+    "stateRoot": "sha256-4ed3f5505cba7e0d7efc231fd553643f69f07af81d5a546c1c8ca22ce02e20f8",
+    "query": "FROM chunk SEARCH \"polars\" LIMIT 5",
+    "match": "all",
+    "hitCount": 5,
+    "durationMs": 2,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-4ed3f5505cba7e0d7efc231fd553643f69f07af81d5a546c1c8ca22ce02e20f8",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": "polars",
+        "limit": 5
+      },
+      "planRoot": "sha256-26b8dcf447be61ec0c8495193b34e1766ffc17219b95299ee267ffad0c84c44c",
+      "hits": [
+        {
+          "objectId": "sha256-195a023a6f0c6cac5672567513ba01d77638afeb6d128dd299473822966ca01a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-210edee340133d87ed830917d54a122710e2889a77384ffeecf05a48ea813cc6",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-793f67cec263ab7e8c8c74b67ab73ac240a25f70c3221f856358f582d6f7eb17",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-997654a5afde36fdd73f437c55a93056a5b50ce55be6f08f37c46b6dcdbd77c2",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a4514428f5e36fccbea1be803bb228f7c7d6bf9f187fec986133d8f8996c4b60",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-6c0ae20427dc8e9c78f34d11b0bfdbc940704b5b920960d964f08f82f3626bf7"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-4ed3f5505cba7e0d7efc231fd553643f69f07af81d5a546c1c8ca22ce02e20f8",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-26b8dcf447be61ec0c8495193b34e1766ffc17219b95299ee267ffad0c84c44c",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-195a023a6f0c6cac5672567513ba01d77638afeb6d128dd299473822966ca01a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-210edee340133d87ed830917d54a122710e2889a77384ffeecf05a48ea813cc6",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-793f67cec263ab7e8c8c74b67ab73ac240a25f70c3221f856358f582d6f7eb17",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-997654a5afde36fdd73f437c55a93056a5b50ce55be6f08f37c46b6dcdbd77c2",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a4514428f5e36fccbea1be803bb228f7c7d6bf9f187fec986133d8f8996c4b60",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-20b502bceba993e189b03b98d4b48380bb12f68d545440e2cd058faf70b1aa1b"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-195a023a6f0c6cac5672567513ba01d77638afeb6d128dd299473822966ca01a",
+        "start": 0,
+        "end": 120
+      }
+    ]
+  }
+}
