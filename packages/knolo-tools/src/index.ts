@@ -886,6 +886,12 @@ export class KnoloOpenClawService {
   }
 
   private requireMount(imageId: string, caller: KnoloCaller): MountSnapshot {
+    if (typeof imageId !== 'string' || !isSafeIdentifier(imageId)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Image ID must be a safe identifier.'
+      );
+    }
     assertCaller(caller);
     const mount = this.#mounts.get(imageId);
     if (!mount) {
