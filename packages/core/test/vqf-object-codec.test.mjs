@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
 import {
   canonicalCbor,
   createKnowledgeImageV5,
@@ -330,5 +331,95 @@ test('1,000 seeded object payloads round-trip with exact identities and bytes', 
       digestDomain('segment', payload)
     );
     assert.equal(decoded.statistics.sourceSpanCount, 1);
+  }
+});
+
+test('source-span selection keeps its exact bytes where blob ordinals grow to two bytes', () => {
+  let seed = 294;
+  const random = (limit) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 8) % limit;
+  };
+  const bytes = (length) => Uint8Array.from({ length }, () => 97 + random(26));
+  const source = objectRecord('source', bytes(200), {});
+  const records = [source];
+  for (let i = 0; i < 122; i++)
+    records.push(objectRecord('metadata', bytes(6), { i }));
+  // Short chunks: a span saves or costs only a few bytes, and removing a blob
+  // moves later ordinals across the 128 boundary.
+  for (let i = 0; i < 18; i++) {
+    const start = random(190);
+    const chunk = source.bytes.slice(start, start + 1 + random(6));
+    for (let copy = random(3); copy >= 0; copy--)
+      records.push(
+        objectRecord('chunk', chunk, { sourceObject: source.id, i, copy })
+      );
+  }
+  const payload = canonicalCbor(records);
+  const encoded = encodeVqfObjectPayload(payload, { sourceSpans: true });
+  assert.equal(encoded.statistics.blobCount, 129);
+  assert.equal(encoded.statistics.sourceSpanCount, 18);
+  assert.equal(
+    digestDomain('segment', encoded.bytes),
+    'sha256-a27cf379852bb24a855f64587712d4e084aeccb6da368c9b4fafb12f4e977760'
+  );
+  assert.deepEqual(
+    decodeVqfObjectPayload(encoded.bytes).logicalPayload,
+    payload
+  );
+});
+
+test('a source with 1,000 chunks compresses and mounts without re-encoding per chunk', async () => {
+  const script = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    (async () => {
+      const core = await import(workerData);
+      const encode = (text) => new TextEncoder().encode(text);
+      const lines = Array.from(
+        { length: 1000 },
+        (_, i) => 'Clause ' + i + ' applies to tenant ' + ((i * 7919) % 10007) + '. '
+      );
+      const base = core.createKnowledgeImageV5({
+        actor: 'test',
+        sequence: 1,
+        objects: [{ kind: 'source', bytes: encode(lines.join('')), meta: {} }],
+      });
+      const image = core.createKnowledgeImageV5({
+        baseImage: base,
+        actor: 'test',
+        sequence: 2,
+        objects: lines.map((line, i) => ({
+          kind: 'chunk',
+          bytes: encode(line),
+          meta: { sourceObject: base.objects[0].id, i },
+        })),
+      });
+      const compressed = core.compressKnowledgeImageV5(image.bytes);
+      const mounted = core.mountKnowledgeImageV5(compressed.bytes);
+      parentPort.postMessage({
+        objects: mounted.objects.length,
+        sameState: mounted.stateRoot === image.stateRoot,
+        smaller: compressed.bytes.length < image.bytes.length,
+      });
+    })();
+  `;
+  // The codec is synchronous, so only a worker can be stopped at a deadline.
+  const worker = new Worker(script, {
+    eval: true,
+    workerData: new URL('../dist/index.js', import.meta.url).href,
+  });
+  const timer = setTimeout(() => worker.terminate(), 60_000);
+  try {
+    const result = await new Promise((resolve, reject) => {
+      worker.once('message', resolve);
+      worker.once('error', reject);
+      worker.once('exit', () =>
+        reject(new Error('VQF compression timed out.'))
+      );
+    });
+    assert.deepEqual(result, { objects: 1001, sameState: true, smaller: true });
+  } finally {
+    clearTimeout(timer);
+    await worker.terminate();
   }
 });
