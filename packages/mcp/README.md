@@ -303,6 +303,11 @@ keeps. Each is a positive integer. A value above its maximum is
 | `maxAuditRecords` | `10000`               | `1000000`             | Receipt files in `auditDir`, without `archive` |
 | `maxAuditBytes`   | `268435456` (256 MiB) | `1073741824` (1 GiB)  | Total bytes of those receipt files             |
 
+The four core tools reject unrecognized argument names. This prevents a
+misspelled scope (`imageIds` for search, `imageId` for verify) or byte range
+(`start`/`end` for get) from silently falling back to a broader default.
+Documented optional arguments may still be omitted or set to `null`.
+
 A `knolo_search` `limit` above `maxHits` is lowered to `maxHits`. It is not
 an error. Without `limit`, a search returns up to `maxHits` hits. The query
 is measured after NFKC normalization and whitespace collapsing. A longer

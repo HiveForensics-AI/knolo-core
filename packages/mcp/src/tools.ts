@@ -106,7 +106,7 @@ export function registerKnoloTools(
     'knolo_search',
     {
       description: KNOLO_SEARCH_DESCRIPTION,
-      inputSchema: z.object({
+      inputSchema: z.strictObject({
         query: z.string().min(1),
         imageIds: z.array(z.string().min(1)).nullish(),
         limit: z.number().int().min(1).nullish(),
@@ -147,7 +147,7 @@ export function registerKnoloTools(
     {
       description:
         'Read an authorized Knolo evidence object at the state root returned by search.',
-      inputSchema: z.object({
+      inputSchema: z.strictObject({
         imageId: z.string().min(1),
         objectId: z.string().min(1),
         stateRoot: z.string().min(1),
@@ -181,7 +181,7 @@ export function registerKnoloTools(
     {
       description:
         'Verify the local bytes and V5 roots for approved Knolo Knowledge Images. A matching pin stays valid when sources are stale. builtAt and stale are set only when the mount records source roots.',
-      inputSchema: z.object({
+      inputSchema: z.strictObject({
         imageId: z.string().min(1).nullish(),
       }),
       annotations: readOnly,
@@ -205,7 +205,7 @@ export function registerKnoloTools(
     {
       description:
         'Show the caller-visible, verified Knolo Knowledge Image mounts. When a mount records source roots, the result includes builtAt and whether those sources are stale.',
-      inputSchema: z.object({}),
+      inputSchema: z.strictObject({}),
       annotations: readOnly,
     },
     async () => {
