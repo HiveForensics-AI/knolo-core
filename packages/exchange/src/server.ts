@@ -1,9 +1,10 @@
 import { createServer } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { constants as fsConstants, existsSync } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { isIP } from 'node:net';
+import { types as utilTypes } from 'node:util';
 import {
   createKnowledgeExchangeReceiptV1,
   decodeKnowledgeExchangeDecisionV1,
@@ -46,31 +47,221 @@ class HttpFailure extends Error {
   }
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const MAX_TLS_PEM_BYTES = 1024 * 1024;
+const READ_CHUNK_BYTES = 65_536;
+const OPEN_NOFOLLOW_NONBLOCK_RDONLY =
+  fsConstants.O_RDONLY |
+  (fsConstants.O_NONBLOCK ?? 0) |
+  (fsConstants.O_NOFOLLOW ?? 0);
+
+const OBJECT_TO_STRING = Object.prototype.toString;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_TARGET = {};
+
+function hasExoticBrand(value: object): boolean {
+  try {
+    if (HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+    if (
+      utilTypes.isNativeError(value) ||
+      utilTypes.isDate(value) ||
+      utilTypes.isMap(value) ||
+      utilTypes.isSet(value) ||
+      utilTypes.isWeakMap(value) ||
+      utilTypes.isWeakSet(value) ||
+      utilTypes.isRegExp(value) ||
+      utilTypes.isPromise(value) ||
+      utilTypes.isAnyArrayBuffer(value) ||
+      utilTypes.isArrayBufferView(value) ||
+      utilTypes.isBoxedPrimitive(value)
+    ) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
+function isPlainObjectSafe(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || isArraySafe(value)) return false;
+  let proto: unknown;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !hasExoticBrand(value);
+}
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function readOwnSafe(
+  target: object,
+  key: PropertyKey
+): { ok: true; present: boolean; value: unknown } | { ok: false } {
+  try {
+    if (!HAS_OWN.call(target, key)) {
+      return { ok: true, present: false, value: undefined };
+    }
+    return {
+      ok: true,
+      present: true,
+      value: (target as Record<PropertyKey, unknown>)[key],
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function readRegularFileBoundedNoFollow(
+  filePath: string,
+  maxBytes: number,
+  onNotFile: () => Error,
+  onTooLarge: () => Error,
+  onNotFound?: () => Error
+): Promise<Uint8Array> {
+  if (
+    typeof filePath !== 'string' ||
+    !filePath.trim() ||
+    filePath.includes('\0')
+  ) {
+    throw onNotFile();
+  }
+  let linkInfo;
+  try {
+    linkInfo = await lstat(filePath);
+  } catch (error) {
+    if (
+      onNotFound &&
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error as { code?: string }).code === 'ENOENT'
+    ) {
+      throw onNotFound();
+    }
+    throw error;
+  }
+  if (linkInfo.isSymbolicLink() || !linkInfo.isFile()) {
+    throw onNotFile();
+  }
+  if (linkInfo.size > maxBytes) {
+    throw onTooLarge();
+  }
+  let handle;
+  try {
+    handle = await open(filePath, OPEN_NOFOLLOW_NONBLOCK_RDONLY);
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? (error as { code?: string }).code
+        : undefined;
+    if (code === 'ELOOP' || code === 'EISDIR') throw onNotFile();
+    if (onNotFound && code === 'ENOENT') throw onNotFound();
+    throw error;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw onNotFile();
+    if (
+      linkInfo.ino !== 0 &&
+      info.ino !== 0 &&
+      (info.dev !== linkInfo.dev || info.ino !== linkInfo.ino)
+    ) {
+      throw onNotFile();
+    }
+    if (info.size > maxBytes) throw onTooLarge();
+    const scratchSize = Math.min(READ_CHUNK_BYTES, maxBytes + 1);
+    const scratch = new Uint8Array(scratchSize);
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const want = Math.min(scratchSize, maxBytes - total + 1);
+      const { bytesRead } = await handle.read(scratch, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) throw onTooLarge();
+      const owned = new Uint8Array(bytesRead);
+      owned.set(scratch.subarray(0, bytesRead));
+      chunks.push(owned);
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const part of chunks) {
+      out.set(part, offset);
+      offset += part.byteLength;
+    }
+    return out;
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function startExchangeServer(
   config: ExchangeConfig,
   options: ExchangeServerOptions = {}
 ): Promise<ExchangeServer> {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!isPlainObjectSafe(options)) {
     throw new Error('V5 exchange server options must be an object.');
   }
-  if (options.now !== undefined && typeof options.now !== 'function') {
+  const nowField = readOwnSafe(options, 'now');
+  const homeDirField = readOwnSafe(options, 'homeDir');
+  const truncateAfterField = readOwnSafe(options, 'truncateAfter');
+  if (!nowField.ok || !homeDirField.ok || !truncateAfterField.ok) {
+    throw new Error('V5 exchange server options must be an object.');
+  }
+  const optNow = nowField.value;
+  const optHomeDir = homeDirField.value;
+  const optTruncateAfter = truncateAfterField.value;
+  if (optNow !== undefined && typeof optNow !== 'function') {
     throw new Error('V5 exchange server now option must be a function.');
   }
   if (
-    options.homeDir !== undefined &&
-    (typeof options.homeDir !== 'string' ||
-      !options.homeDir.trim() ||
-      options.homeDir.includes('\0'))
+    optHomeDir !== undefined &&
+    (typeof optHomeDir !== 'string' ||
+      !optHomeDir.trim() ||
+      optHomeDir.includes('\0'))
   ) {
     throw new Error(
       'V5 exchange server homeDir option must be a non-empty string.'
     );
   }
   if (
-    options.truncateAfter !== undefined &&
-    (typeof options.truncateAfter !== 'number' ||
-      !Number.isSafeInteger(options.truncateAfter) ||
-      options.truncateAfter < 1)
+    optTruncateAfter !== undefined &&
+    (typeof optTruncateAfter !== 'number' ||
+      !Number.isSafeInteger(optTruncateAfter) ||
+      Object.is(optTruncateAfter, -0) ||
+      optTruncateAfter < 1)
   ) {
     throw new Error(
       'V5 exchange server truncateAfter option must be a positive safe integer.'
@@ -85,11 +276,27 @@ export async function startExchangeServer(
       'V5 exchange listen address requires adminToken when it is not loopback.'
     );
   }
+  const host = endpointHost(config.listen.host);
   const identity = await loadExchangeIdentity(config);
-  const now = options.now ?? (() => Date.now());
-  const homeDir = options.homeDir ?? knoloHome();
-  const cert = readFileSync(config.tls.certPath);
-  const key = readFileSync(config.tls.keyPath);
+  const now = (optNow as (() => number) | undefined) ?? (() => Date.now());
+  const homeDir = (optHomeDir as string | undefined) ?? knoloHome();
+  const truncateAfter = optTruncateAfter as number | undefined;
+  const cert = Buffer.from(
+    await readRegularFileBoundedNoFollow(
+      config.tls.certPath,
+      MAX_TLS_PEM_BYTES,
+      () => new Error('V5 exchange TLS certificate must be a regular file.'),
+      () => new Error('V5 exchange TLS certificate exceeds size limit.')
+    )
+  );
+  const key = Buffer.from(
+    await readRegularFileBoundedNoFollow(
+      config.tls.keyPath,
+      MAX_TLS_PEM_BYTES,
+      () => new Error('V5 exchange TLS key must be a regular file.'),
+      () => new Error('V5 exchange TLS key exceeds size limit.')
+    )
+  );
   const activeFullServes = new Set<string>();
   const server = createServer({ cert, key }, (request, response) => {
     void handle(
@@ -97,7 +304,7 @@ export async function startExchangeServer(
       identity,
       homeDir,
       now,
-      options.truncateAfter,
+      truncateAfter,
       activeFullServes,
       request,
       response
@@ -123,7 +330,6 @@ export async function startExchangeServer(
     await closeServer().catch(() => {});
     throw new Error('V5 exchange server did not bind a port.');
   }
-  const host = endpointHost(config.listen.host);
   const url = `https://${host}:${address.port}`;
   try {
     await writeEndpoint(config.storePath, url);
@@ -286,8 +492,27 @@ async function sendBlob(
     existsSync(servedPath(config.storePath, decision.decisionId))
   )
     throw new HttpFailure(409, 'V5 exchange replay detected.', 'replay');
-  const bytes = new Uint8Array(
-    await readFile(blobPath(config.storePath, sha256))
+  const bytes = await readRegularFileBoundedNoFollow(
+    blobPath(config.storePath, sha256),
+    offer.sizeBytes,
+    () =>
+      new HttpFailure(
+        400,
+        'V5 exchange artifact must be a regular file.',
+        'invalid_body'
+      ),
+    () =>
+      new HttpFailure(
+        400,
+        'V5 exchange artifact size mismatch.',
+        'size-mismatch'
+      ),
+    () =>
+      new HttpFailure(
+        404,
+        'V5 exchange artifact is not in the store.',
+        'not_found'
+      )
   );
   if (bytes.length !== offer.sizeBytes)
     throw new HttpFailure(
@@ -393,13 +618,28 @@ async function assertBlob(
   offer: KnowledgeExchangeOfferV1
 ): Promise<void> {
   const file = blobPath(store, offer.sha256);
-  if (!existsSync(file))
-    throw new HttpFailure(
-      404,
-      'V5 exchange artifact is not in the store.',
-      'not_found'
-    );
-  const bytes = await readFile(file);
+  const bytes = await readRegularFileBoundedNoFollow(
+    file,
+    offer.sizeBytes,
+    () =>
+      new HttpFailure(
+        400,
+        'V5 exchange artifact must be a regular file.',
+        'invalid_body'
+      ),
+    () =>
+      new HttpFailure(
+        400,
+        'V5 exchange artifact size mismatch.',
+        'size-mismatch'
+      ),
+    () =>
+      new HttpFailure(
+        404,
+        'V5 exchange artifact is not in the store.',
+        'not_found'
+      )
+  );
   if (bytes.length !== offer.sizeBytes)
     throw new HttpFailure(
       400,
@@ -414,10 +654,34 @@ async function assertBlob(
     );
 }
 
-function endpointHost(host: string): string {
-  if (host === '0.0.0.0') return '127.0.0.1';
-  if (host === '::') return '[::1]';
-  return isIP(host) === 6 ? `[${host}]` : host;
+export function endpointHost(host: string): string {
+  if (
+    typeof host !== 'string' ||
+    !host.trim() ||
+    /[\x00-\x1f\x7f\s]/.test(host)
+  ) {
+    throw new Error('V5 exchange listen host is invalid.');
+  }
+  let raw = host;
+  if (raw.startsWith('[') && raw.endsWith(']')) {
+    raw = raw.slice(1, -1);
+  }
+  if (raw === '0.0.0.0') return '127.0.0.1';
+  if (raw === '::') return '[::1]';
+  const pct = raw.indexOf('%');
+  if (pct !== -1) {
+    const base = raw.slice(0, pct);
+    if (base === '::') return '[::1]';
+    if (isIP(base) !== 6) {
+      throw new Error('V5 exchange listen host is invalid.');
+    }
+    return `[${base}]`;
+  }
+  if (isIP(raw) === 6) return `[${raw}]`;
+  if (raw.includes(':') || raw.includes('/') || raw.includes('@')) {
+    throw new Error('V5 exchange listen host is invalid.');
+  }
+  return raw;
 }
 
 async function writeSenderReceipt(
@@ -495,20 +759,42 @@ export function parseRange(
   header: string | string[] | undefined,
   size: number
 ): { start: number; end: number } {
-  if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1) {
+  if (
+    typeof size !== 'number' ||
+    !Number.isSafeInteger(size) ||
+    Object.is(size, -0) ||
+    size < 1
+  ) {
     throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
   }
   if (header === undefined) return { start: 0, end: size - 1 };
-  if (Array.isArray(header)) {
-    if (header.length !== 1) {
-      throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
-    }
-    header = header[0];
-  }
-  if (typeof header !== 'string') {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(header);
+  } catch {
     throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
   }
-  const match = /^bytes=(\d+)-(\d*)$/.exec(header);
+  let rawHeader: unknown = header;
+  if (isArr) {
+    let len: unknown;
+    try {
+      len = (header as unknown[]).length;
+    } catch {
+      throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
+    }
+    if (typeof len !== 'number' || Object.is(len, -0) || len !== 1) {
+      throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
+    }
+    const first = readOwnSafe(header as object, 0);
+    if (!first.ok || !first.present) {
+      throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
+    }
+    rawHeader = first.value;
+  }
+  if (typeof rawHeader !== 'string') {
+    throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
+  }
+  const match = /^bytes=(\d+)-(\d*)$/.exec(rawHeader);
   if (!match)
     throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
   const start = Number(match[1]);
@@ -559,7 +845,8 @@ function readBody(
     };
     request.on('data', (chunk: Buffer | string) => {
       if (settled) return;
-      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      const buf =
+        typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
       size += buf.length;
       if (size > limit) {
         request.pause();
