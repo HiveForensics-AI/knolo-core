@@ -709,18 +709,22 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     proximityBonus: (cand) => proximityMultiplier(minCoverSpan(cand.pos)),
   });
 
+  // --- Terms taken from the best hits support the question and do not replace
+  // it. Rank them on their own, so that all of them together add `weight` times
+  // the score of one term.
   if (expansionOpts.enabled && prelim.length > 0) {
-    const expansionWeights = deriveExpansionTerms(pack, prelim, termSet, requiredPhrases, expansionOpts);
-    if (expansionWeights.size > 0) {
-      scanForTermIds(expansionWeights, { collectPositions: false, createCandidates: true });
-      applyHardConstraints(pack, candidates, {
-        namespace: namespaceFilter,
-        source: sourceFilter,
-        requiredPhrases,
-      });
-      prelim = rankBM25L(candidates, avgLen, docCount, dfs, pack.blockTokenLens, {
-        proximityBonus: (cand) => proximityMultiplier(minCoverSpan(cand.pos)),
-      });
+    const expansionTerms = deriveExpansionTerms(pack, prelim, termSet, requiredPhrases, expansionOpts);
+    if (expansionTerms.length > 0) {
+      const supported = new Map<number, Candidate>();
+      harvestTermPostings(postings, new Map(expansionTerms.map((tid) => [tid, 1])), supported, dfs, { collectPositions: false });
+      applyHardConstraints(pack, supported, { namespace: namespaceFilter, source: sourceFilter, requiredPhrases });
+      const scores = new Map(prelim.map((item) => [item.blockId, item.score]));
+      const share = expansionOpts.weight / expansionTerms.length;
+      for (const { blockId, score } of rankBM25L(supported, avgLen, docCount, dfs, pack.blockTokenLens)) {
+        scores.set(blockId, (scores.get(blockId) ?? 0) + share * score);
+      }
+      prelim = Array.from(scores, ([blockId, score]) => ({ blockId, score }));
+      prelim.sort((a, b) => b.score - a.score || a.blockId - b.blockId);
     }
   }
 
@@ -962,8 +966,8 @@ function deriveExpansionTerms(
   baseTermSet: Set<number>,
   requiredPhrases: string[][],
   opts: { docs: number; terms: number; weight: number; minTermLength: number }
-): Map<number, number> {
-  if (prelim.length === 0 || opts.weight <= 0) return new Map();
+): number[] {
+  if (prelim.length === 0 || opts.weight <= 0) return [];
 
   const forbidden = new Set(baseTermSet);
   for (const seq of requiredPhrases) {
@@ -995,11 +999,10 @@ function deriveExpansionTerms(
     }
   }
 
-  const selected = [...termScores.entries()]
+  return [...termScores.entries()]
     .sort((a, b) => b[1] - a[1])
-    .slice(0, opts.terms);
-
-  return new Map(selected.map(([tid, score]) => [tid, opts.weight * Math.max(0.5, Math.min(1.5, score))]));
+    .slice(0, opts.terms)
+    .map(([tid]) => tid);
 }
 
 /** Ordered phrase check using the SAME tokenizer/normalizer path as the index. */

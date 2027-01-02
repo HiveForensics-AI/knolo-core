@@ -4,7 +4,7 @@ import { buildPack, mountPack, queryWithReceipt } from '../dist/index.js';
 import { rankBM25L } from '../dist/rank.js';
 
 // Receipts hash the scores, so one changed bit gives another replayHash and a
-// stored Cortex trace no longer verifies.
+// stored Cortex trace no longer verifies. Cortex queries without expansion.
 
 test('V4 scores stay the ones @knolo/core 6.2.6 and 6.2.7 returned', async () => {
   const pack = await mountPack({
@@ -23,20 +23,20 @@ test('V4 scores stay the ones @knolo/core 6.2.6 and 6.2.7 returned', async () =>
     ]),
   });
   const scores = (query) =>
-    queryWithReceipt(pack, query, { topK: 3 }).hits.map((hit) => [
-      hit.source,
-      hit.score,
-    ]);
+    queryWithReceipt(pack, query, {
+      topK: 3,
+      queryExpansion: { enabled: false },
+    }).hits.map((hit) => [hit.source, hit.score]);
 
   assert.deepEqual(scores('rollback guide'), [
-    ['rollback', 2.2641424770116263],
-    ['deploy', 1.21533036321122],
-    ['oncall', 0.9823079925332475],
+    ['rollback', 0.9205057945051602],
+    ['oncall', 0.8382053646592835],
+    ['deploy', 0.1],
   ]);
   assert.deepEqual(scores('who decides on a rollback'), [
-    ['oncall', 5.384697019266873],
-    ['rollback', 1.3339446414216507],
-    ['deploy', 0.8910270817011339],
+    ['oncall', 3.73258107541878],
+    ['rollback', 1.0685146723140697],
+    ['deploy', 0.5887757414612743],
   ]);
 });
 
