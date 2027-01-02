@@ -139,6 +139,36 @@ test('buildClaimGraph rejects non-plain, exotic, sparse, and mutating inputs wit
   );
 });
 
+test('buildClaimGraph reads a definition in a Markdown list like a paragraph', () => {
+  const graphOf = (text) => buildClaimGraph([{ id: 'glossary', text }]);
+  const expected = graphOf('Rustup is an installer.\n\nCargo is a build tool.');
+  assert.deepEqual(expected.nodes.map((node) => node.label).sort(), [
+    'a build tool',
+    'an installer',
+    'cargo',
+    'rustup',
+  ]);
+
+  for (const [first, second] of [
+    ['-', '-'],
+    ['*', '*'],
+    ['+', '+'],
+    ['1.', '2.'],
+    ['1)', '2)'],
+  ]) {
+    for (const eol of ['\n', '\r\n']) {
+      const text = `${first} Rustup is an installer.${eol}${second} Cargo is a build tool.${eol}`;
+      assert.deepEqual(graphOf(text), expected, JSON.stringify(text));
+    }
+  }
+
+  // A pronoun is not a subject, in a list or in a paragraph.
+  assert.deepEqual(graphOf('- It is an installer.').edges, []);
+  // A hyphen that belongs to the word stays.
+  const flag = graphOf('-Xmx is a JVM flag.');
+  assert.ok(flag.nodes.some((node) => node.label === '-xmx'));
+});
+
 test('buildClaimGraph preserves whole surrogate pairs when truncating heading definition sentences', () => {
   const prefix = 'a'.repeat(198);
   const text = `# Topic\n${prefix}🚀 tail text here.`;
