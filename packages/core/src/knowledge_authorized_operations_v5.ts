@@ -49,15 +49,26 @@ export function executeKnowledgeAuthorizedOperationV5<T>(
   mutation: () => T
 ): T {
   if (!boundary || typeof boundary !== 'object' || Array.isArray(boundary)) {
-    throw new Error('V5 authorized operation boundary is required.');
+    throw new Error(
+      'V5 authorized operation boundary is required. boundary must be an object with authorize and audit functions.'
+    );
   }
   const authorize = boundary.authorize;
   const audit = boundary.audit;
-  if (typeof authorize !== 'function' || typeof audit !== 'function') {
-    throw new Error('V5 authorized operation boundary is required.');
+  if (typeof authorize !== 'function') {
+    throw new Error(
+      'V5 authorized operation boundary is required. boundary.authorize must be a function.'
+    );
+  }
+  if (typeof audit !== 'function') {
+    throw new Error(
+      'V5 authorized operation boundary is required. boundary.audit must be a function.'
+    );
   }
   if (typeof mutation !== 'function') {
-    throw new Error('V5 authorized operation mutation is required.');
+    throw new Error(
+      'V5 authorized operation mutation is required. mutation must be a function.'
+    );
   }
   const snapshot = snapshotRequest(request);
   const allowed =
@@ -250,9 +261,17 @@ function defineOwnDataProperty(
   });
 }
 
+function childPath(base: string, key: string): string {
+  return /^[A-Za-z_$][\w$]{0,63}$/.test(key)
+    ? `${base}.${key}`
+    : `${base}[${JSON.stringify(key.slice(0, 64))}]`;
+}
+
 function snapshotRequest(request: unknown): RequestSnapshot {
   if (!isPlainObject(request)) {
-    throw new Error('V5 authorized operation request is required.');
+    throw new Error(
+      'V5 authorized operation request is required. request must be a plain object.'
+    );
   }
   const snapshot: Record<string, unknown> = {};
   for (const key of Object.keys(request)) {
@@ -260,7 +279,9 @@ function snapshotRequest(request: unknown): RequestSnapshot {
   }
   const actor = hasOwn(snapshot, 'actor') ? snapshot.actor : undefined;
   if (typeof actor !== 'string' || !actor.trim()) {
-    throw new Error('V5 authorized operation actor is required.');
+    throw new Error(
+      'V5 authorized operation actor is required. request.actor must be a non-empty string.'
+    );
   }
   const operation = hasOwn(snapshot, 'operation')
     ? snapshot.operation
@@ -269,7 +290,9 @@ function snapshotRequest(request: unknown): RequestSnapshot {
     typeof operation !== 'string' ||
     !VALID_OPERATIONS.has(operation as KnowledgeAuthorizedOperationV1)
   ) {
-    throw new Error('V5 authorized operation kind is invalid.');
+    throw new Error(
+      'V5 authorized operation kind is invalid. request.operation must be "commit", "merge", "policy", "authority", or "sync".'
+    );
   }
   const stateRoot = hasOwn(snapshot, 'stateRoot')
     ? snapshot.stateRoot
@@ -278,14 +301,18 @@ function snapshotRequest(request: unknown): RequestSnapshot {
     stateRoot !== undefined &&
     (typeof stateRoot !== 'string' || !stateRoot.trim())
   ) {
-    throw new Error('V5 authorized operation stateRoot must be a string.');
+    throw new Error(
+      'V5 authorized operation stateRoot must be a string. request.stateRoot must be a non-empty string when provided.'
+    );
   }
   const planRoot = hasOwn(snapshot, 'planRoot') ? snapshot.planRoot : undefined;
   if (
     planRoot !== undefined &&
     (typeof planRoot !== 'string' || !planRoot.trim())
   ) {
-    throw new Error('V5 authorized operation planRoot must be a string.');
+    throw new Error(
+      'V5 authorized operation planRoot must be a string. request.planRoot must be a non-empty string when provided.'
+    );
   }
   const rawDetails = hasOwn(snapshot, 'details') ? snapshot.details : undefined;
   const details =
@@ -299,14 +326,21 @@ function snapshotRequest(request: unknown): RequestSnapshot {
 
 function snapshotDetails(rawDetails: unknown): Record<string, string> {
   if (!isPlainObject(rawDetails)) {
-    throw new Error('V5 authorized operation details must be a record.');
+    throw new Error(
+      'V5 authorized operation details must be a record. request.details must be a plain object.'
+    );
   }
   const snapshot: Record<string, string> = {};
   for (const key of Object.keys(rawDetails)) {
     const value = rawDetails[key];
-    if (!key || typeof value !== 'string') {
+    if (!key) {
       throw new Error(
-        'V5 authorized operation details must contain string values.'
+        'V5 authorized operation details must contain string values. request.details keys must be non-empty strings.'
+      );
+    }
+    if (typeof value !== 'string') {
+      throw new Error(
+        `V5 authorized operation details must contain string values. ${childPath('request.details', key)} must be a string.`
       );
     }
     defineOwnDataProperty(snapshot, key, value);
