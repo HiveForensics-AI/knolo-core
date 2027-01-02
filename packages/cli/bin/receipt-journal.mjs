@@ -247,12 +247,20 @@ async function listReceiptFiles(dir) {
 
 async function findReceiptBytes(auditDir, receiptId) {
   try {
-    return await readFile(path.join(auditDir, `${receiptId}.json`));
+    return {
+      bytes: await readFile(path.join(auditDir, `${receiptId}.json`)),
+      location: 'live',
+    };
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error;
   }
   try {
-    return await readFile(path.join(auditDir, 'archive', `${receiptId}.json`));
+    return {
+      bytes: await readFile(
+        path.join(auditDir, 'archive', `${receiptId}.json`)
+      ),
+      location: 'archive',
+    };
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error;
   }
@@ -270,8 +278,9 @@ async function migrateJournalFromReceipts(auditDir) {
   const lines = [];
   for (const name of names) {
     const receiptId = name.slice(0, -'.json'.length);
-    const bytes = await findReceiptBytes(auditDir, receiptId);
-    if (!bytes) continue;
+    const found = await findReceiptBytes(auditDir, receiptId);
+    if (!found) continue;
+    const { bytes } = found;
     let recordedAt = new Date().toISOString();
     try {
       const parsed = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
@@ -355,14 +364,38 @@ async function pruneArchivedReceipts(auditDir, receiptIds) {
     const wanted = receiptIds?.length
       ? receiptIds
       : archived.map((name) => name.slice(0, -'.json'.length));
+    if (new Set(wanted).size !== wanted.length) {
+      throw new Error('Duplicate receipt ids in prune request.');
+    }
+    // Never turn a corrupted journal or modified receipt into a recorded gap.
+    const report = await verifyJournal(auditDir, new Set(wanted));
+    if (!report.ok) {
+      throw new Error(
+        report.firstFailure ?? 'Journal verification failed before prune.'
+      );
+    }
+    const entries = await readJournalEntries(auditDir);
     const retained = new Set();
-    for (const entry of await readJournalEntries(auditDir)) {
-      if (entry?.kind === 'run' && Array.isArray(entry.receiptIds)) {
+    const recordedDigests = new Map();
+    const previousPrunes = new Map();
+    for (const entry of entries) {
+      if (entry.kind === 'run') {
         for (const receiptId of entry.receiptIds) retained.add(receiptId);
+      } else if (entry.kind === 'receipt') {
+        recordedDigests.set(entry.receiptId, entry.receiptSha256);
+      } else if (entry.kind === 'prune') {
+        for (const item of entry.pruned)
+          previousPrunes.set(item.receiptId, entry);
       }
     }
     const pruned = [];
+    const deletions = [];
+    let retryEntry;
     for (const receiptId of wanted) {
+      const previous = previousPrunes.get(receiptId);
+      if (previous && (!retryEntry || previous.seq > retryEntry.seq)) {
+        retryEntry = previous;
+      }
       if (retained.has(receiptId)) {
         throw new Error(
           `Receipt ${receiptId} is referenced by a retained run and cannot be pruned.`
@@ -378,39 +411,57 @@ async function pruneArchivedReceipts(auditDir, receiptIds) {
         );
       } catch (error) {
         if (error?.code === 'ENOENT') {
+          if (previous) continue; // A retry may include an already-deleted receipt.
           throw new Error(
             `Archived receipt ${receiptId} was not found. Prune deletes archived receipts only.`
           );
         }
         throw error;
       }
-      pruned.push({ receiptId, receiptSha256: sha256Hex(bytes) });
+      const receiptSha256 = sha256Hex(bytes);
+      if (recordedDigests.get(receiptId) !== receiptSha256) {
+        throw new Error(
+          `Receipt ${receiptId} digest does not match the journal.`
+        );
+      }
+      deletions.push(receiptId);
+      // An interrupted prune already has its record; finish the deletion only.
+      if (!previous) pruned.push({ receiptId, receiptSha256 });
     }
-    if (!pruned.length) throw new Error('No archived receipts to prune.');
-    const entries = await readJournalEntries(auditDir);
-    const last = entries.at(-1);
-    const body = {
-      version: JOURNAL_VERSION,
-      seq: last ? last.seq + 1 : 0,
-      kind: 'prune',
-      pruned,
-      prevEntrySha256: last ? last.entrySha256 : null,
-      recordedAt: new Date().toISOString(),
-    };
-    const entry = { ...body, entrySha256: hashJournalEntry(body) };
-    await appendFile(
-      path.join(auditDir, 'journal.jsonl'),
-      `${canonicalJson(entry)}\n`,
-      { mode: 0o600 }
-    );
-    for (const item of pruned) {
-      await unlink(path.join(auditDir, 'archive', `${item.receiptId}.json`));
+    let entry = retryEntry;
+    if (pruned.length > 0) {
+      const last = entries.at(-1);
+      const body = {
+        version: JOURNAL_VERSION,
+        seq: last ? last.seq + 1 : 0,
+        kind: 'prune',
+        pruned,
+        prevEntrySha256: last ? last.entrySha256 : null,
+        recordedAt: new Date().toISOString(),
+      };
+      entry = { ...body, entrySha256: hashJournalEntry(body) };
+      await appendFile(
+        path.join(auditDir, 'journal.jsonl'),
+        `${canonicalJson(entry)}\n`,
+        { mode: 0o600 }
+      );
+    }
+    if (!entry) throw new Error('No archived receipts to prune.');
+    for (const receiptId of deletions) {
+      await unlink(path.join(auditDir, 'archive', `${receiptId}.json`));
     }
     return entry;
   });
 }
 
 export async function verifyReceiptJournal(auditDir) {
+  return verifyJournal(auditDir);
+}
+
+// Only the explicit prune operation under the journal lock may finish an
+// interrupted deletion. Public verification still rejects a present receipt
+// that the journal records as pruned.
+async function verifyJournal(auditDir, pendingPrunes = new Set()) {
   const report = {
     ok: true,
     version: JOURNAL_VERSION,
@@ -449,7 +500,8 @@ export async function verifyReceiptJournal(auditDir) {
       }
     }
   }
-  const seenReceipts = new Set();
+  const seenReceipts = new Map();
+  const validatedPrunes = new Set();
   let prev = null;
   for (const [index, entry] of entries.entries()) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
@@ -480,9 +532,23 @@ export async function verifyReceiptJournal(auditDir) {
       ) {
         return fail(`Journal entry ${index} receipt fields are invalid.`);
       }
-      seenReceipts.add(entry.receiptId);
-      const bytes = await findReceiptBytes(auditDir, entry.receiptId);
-      if (!bytes) {
+      const previousDigest = seenReceipts.get(entry.receiptId);
+      if (
+        previousDigest !== undefined &&
+        previousDigest !== entry.receiptSha256
+      ) {
+        return fail(
+          `Journal entry ${index} repeats receipt ${entry.receiptId} with a different digest.`
+        );
+      }
+      if (validatedPrunes.has(entry.receiptId)) {
+        return fail(
+          `Journal entry ${index} records receipt ${entry.receiptId} after its prune.`
+        );
+      }
+      seenReceipts.set(entry.receiptId, entry.receiptSha256);
+      const found = await findReceiptBytes(auditDir, entry.receiptId);
+      if (!found) {
         if (pruned.has(entry.receiptId)) {
           if (!report.pruned.includes(entry.receiptId))
             report.pruned.push(entry.receiptId);
@@ -491,7 +557,7 @@ export async function verifyReceiptJournal(auditDir) {
             `Journal entry ${index} receipt ${entry.receiptId} is missing.`
           );
         }
-      } else if (sha256Hex(bytes) !== entry.receiptSha256) {
+      } else if (sha256Hex(found.bytes) !== entry.receiptSha256) {
         return fail(
           `Journal entry ${index} receipt ${entry.receiptId} digest does not match.`
         );
@@ -523,7 +589,28 @@ export async function verifyReceiptJournal(auditDir) {
         ) {
           return fail(`Journal entry ${index} prune record is invalid.`);
         }
-        if (await findReceiptBytes(auditDir, item.receiptId)) {
+        const recordedDigest = seenReceipts.get(item.receiptId);
+        if (recordedDigest === undefined) {
+          return fail(
+            `Journal entry ${index} prunes receipt ${item.receiptId} not recorded earlier.`
+          );
+        }
+        if (recordedDigest !== item.receiptSha256) {
+          return fail(
+            `Journal entry ${index} pruned receipt ${item.receiptId} digest does not match the recorded receipt.`
+          );
+        }
+        // Older versions appended a second identical record when retrying.
+        validatedPrunes.add(item.receiptId);
+        const found = await findReceiptBytes(auditDir, item.receiptId);
+        if (
+          found &&
+          !(
+            pendingPrunes.has(item.receiptId) &&
+            found.location === 'archive' &&
+            sha256Hex(found.bytes) === recordedDigest
+          )
+        ) {
           return fail(
             `Journal entry ${index} pruned receipt ${item.receiptId} is still present.`
           );
