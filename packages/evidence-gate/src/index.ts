@@ -588,7 +588,8 @@ function isValidIsoDateOrDateTime(value: unknown): value is string {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  const calendar = new Date(Date.UTC(year, month - 1, day));
+  const calendar = new Date(0);
+  calendar.setUTCFullYear(year, month - 1, day);
   if (
     calendar.getUTCFullYear() !== year ||
     calendar.getUTCMonth() + 1 !== month ||
