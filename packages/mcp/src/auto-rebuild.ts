@@ -13,12 +13,77 @@ export type RebuildSpec = {
 };
 
 const WINDOWS = process.platform === 'win32';
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function isPlainSpec(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+  try {
+    Date.prototype.getTime.call(value);
+    return false;
+  } catch {}
+  try {
+    RegExp.prototype.exec.call(value, '');
+    return false;
+  } catch {}
+  try {
+    Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get?.call(value);
+    return false;
+  } catch {}
+  try {
+    Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get?.call(value);
+    return false;
+  } catch {}
+  return true;
+}
 
 // Resolves on exit, on a spawn error, and on timeout. It never rejects, so
 // the caller always refreshes from whatever files are installed and the pin
 // checks decide what is served. A command that runs past its timeout is
 // killed, so a hung hook cannot block every later tool call.
 export function runConfiguredRebuild(spec: RebuildSpec): Promise<void> {
+  if (!isPlainSpec(spec)) {
+    return Promise.resolve();
+  }
+  const command = HAS_OWN.call(spec, 'command') ? spec.command : undefined;
+  const rawArgs = HAS_OWN.call(spec, 'args') ? spec.args : undefined;
+  const rawTimeout = HAS_OWN.call(spec, 'timeoutMs')
+    ? spec.timeoutMs
+    : undefined;
+  if (
+    typeof command !== 'string' ||
+    command.trim().length === 0 ||
+    command.includes('\0')
+  ) {
+    return Promise.resolve();
+  }
+  if (!Array.isArray(rawArgs)) {
+    return Promise.resolve();
+  }
+  const args: string[] = [];
+  for (let i = 0; i < rawArgs.length; i += 1) {
+    if (!HAS_OWN.call(rawArgs, i)) return Promise.resolve();
+    const entry = rawArgs[i];
+    if (typeof entry !== 'string' || entry.includes('\0')) {
+      return Promise.resolve();
+    }
+    args.push(entry);
+  }
+  let timeoutMs = DEFAULT_REBUILD_TIMEOUT_MS;
+  if (rawTimeout !== undefined) {
+    if (
+      typeof rawTimeout !== 'number' ||
+      !Number.isSafeInteger(rawTimeout) ||
+      Object.is(rawTimeout, -0) ||
+      rawTimeout <= 0 ||
+      rawTimeout > MAX_REBUILD_TIMEOUT_MS
+    ) {
+      return Promise.resolve();
+    }
+    timeoutMs = rawTimeout;
+  }
   return new Promise((resolve) => {
     let settled = false;
     let timedOut = false;
@@ -28,11 +93,17 @@ export function runConfiguredRebuild(spec: RebuildSpec): Promise<void> {
     // On POSIX the hook leads its own process group, so a timeout also kills
     // the processes it started (npm run, npx) and none of them can write the
     // image after the call has moved on.
-    const child = spawn(spec.command, [...spec.args], {
-      stdio: 'ignore',
-      detached: !WINDOWS,
-      windowsHide: true,
-    });
+    let child: ChildProcess;
+    try {
+      child = spawn(command, args, {
+        stdio: 'ignore',
+        detached: !WINDOWS,
+        windowsHide: true,
+      });
+    } catch {
+      resolve();
+      return;
+    }
     // After a timeout, wait until the kill has finished and the hook has
     // exited. Resolving earlier lets the caller refresh, and the runner start
     // the next rebuild, while the killed hook can still write the image.
@@ -43,7 +114,7 @@ export function runConfiguredRebuild(spec: RebuildSpec): Promise<void> {
         killDone = true;
         if (childDone) finish();
       });
-    }, spec.timeoutMs ?? DEFAULT_REBUILD_TIMEOUT_MS);
+    }, timeoutMs);
     function finish() {
       if (settled) return;
       settled = true;
