@@ -1,5 +1,9 @@
 import { WINDOW_LINES } from './limits.js';
 
+// Support CommonMark comments and blank-line-terminated block-tag regions.
+const HTML_BLOCK_TAG =
+  /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t/>]|$)/iu;
+
 export type TextSlice = {
   startLine: number;
   endLine: number;
@@ -30,6 +34,8 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
     // Shell comments and example headings inside a fence belong to the code.
     let fence: string | undefined;
     let fenceQuoteDepth = 0;
+    let htmlComment = false;
+    let htmlBlockTag = false;
     for (const [index, line] of lines.entries()) {
       if (index < bodyStart) continue;
       const { content, quoteDepth } = stripBlockquotes(line);
@@ -39,16 +45,38 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
         fence = undefined;
         fenceQuoteDepth = 0;
       }
+      if (fence) {
+        const match = /^ {0,3}(`{3,}|~{3,})/u.exec(content);
+        if (
+          match?.[1]?.startsWith(fence) &&
+          /^[ \t]*$/u.test(content.slice(match[0].length))
+        ) {
+          fence = undefined;
+          fenceQuoteDepth = 0;
+        }
+        continue;
+      }
+      if (htmlComment) {
+        if (content.includes('-->')) htmlComment = false;
+        continue;
+      }
+      if (htmlBlockTag) {
+        if (/^[ \t]*$/u.test(content)) htmlBlockTag = false;
+        else continue;
+      }
+      if (/^ {0,3}<!--/u.test(content)) {
+        htmlComment = !content.includes('-->');
+        continue;
+      }
+      if (HTML_BLOCK_TAG.test(content)) {
+        htmlBlockTag = true;
+        continue;
+      }
       const match = /^ {0,3}(`{3,}|~{3,})/u.exec(content);
       if (match?.[1]) {
         const marker = match[1];
         const tail = content.slice(match[0].length);
-        if (fence) {
-          if (marker.startsWith(fence) && /^[ \t]*$/u.test(tail)) {
-            fence = undefined;
-            fenceQuoteDepth = 0;
-          }
-        } else if (marker[0] === '~' || !tail.includes('`')) {
+        if (marker[0] === '~' || !tail.includes('`')) {
           fence = marker;
           fenceQuoteDepth = quoteDepth;
         }

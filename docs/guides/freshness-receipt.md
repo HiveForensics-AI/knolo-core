@@ -26,7 +26,7 @@ knolo freshness ./docs --as-of 2026-12-20 --out receipts/freshness.json --json
 
 When no path is given, `knolo freshness` reads configured sources from `knolo.config.json`.
 
-When `--out` is inside the scanned source tree, a valid receipt already at that exact output path is excluded from the next scan. An existing source file at the output path is never overwritten.
+When `--out` is inside the scanned source tree, a valid receipt already at that output path is excluded from the next scan. An existing source file is never overwritten through a path alias (including a hard link or, on Windows, different letter casing), and symbolic links anywhere in the output path are rejected. Non-regular output targets (such as directories or FIFOs) are refused too, so the CLI will not block writing to a named pipe.
 
 Useful CI gate options:
 

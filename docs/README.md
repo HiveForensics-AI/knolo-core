@@ -3,8 +3,16 @@
 This directory contains the public implementation direction, release, and
 operational guides for Knolo.
 
+The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
+
 ## Start here
 
+- [First 5 minutes](guides/first-five-minutes.md) — pack a local folder of
+  documents into a V5 Knowledge Image, query it, and verify the receipt. A
+  receipt confirms that the bytes and the plan match. It is not a truth
+  verdict.
+- [Migrate a V4 pack to V5](guides/v4-to-v5-migration.md) — migration for an
+  existing V4 artifact. This is not the first-run path.
 - [Two agents sharing knowledge](guides/agents-sharing-knowledge.md) — pack a
   Knowledge Image, pin it, mount it from a second agent, and verify the
   mounted image. A receipt is an integrity check. `SATISFIED` is not a
@@ -109,7 +117,7 @@ operational guides for Knolo.
   local index when Box is available and prints the hub next steps.
 - [Code image](code/README.md) — local V4 pack of a workspace and the Grok
   Build plugin that retrieves structure before full chunks. The published
-  `@knolo/code` check is recorded on that page. npm `latest` is `0.1.2`.
+  `@knolo/code` check is recorded on that page. npm `latest` is `0.1.3`.
 - [Google ADK](integrations/google-adk.md) — Python and TypeScript agents
   that call published `@knolo/mcp@0.2.7` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence
@@ -247,7 +255,7 @@ normative implementation contracts are the KIPs under `../spec/`.
 
 ## Current release boundary
 
-The current product line in this repository is Knolo 6.2.0. V6 adds KAR on
+The current `@knolo/core` package in this repository is 6.2.8. V6 adds KAR on
 the V5 Knowledge Image: deterministic images, verification, migration,
 bounded runtime features, diagnostics, and a read-only Studio management
 snapshot remain. 6.1.0 adds offline composition and attestation. 6.2.0 adds

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -183,6 +185,128 @@ test('repeated folder audits exclude only their valid output receipt and refuse 
   assert.match(invalid.stderr, /not a valid freshness receipt/);
   assert.equal(readFileSync(outPath, 'utf8'), before);
 });
+
+test('freshness refuses to overwrite a source through a hard-link output alias', (t) => {
+  const cwd = withTempDir(t, 'knolo-freshness-output-hardlink-');
+  const docsDir = path.join(cwd, 'docs');
+  mkdirSync(docsDir, { recursive: true });
+  const sourcePath = path.join(docsDir, 'source.json');
+  const aliasPath = path.join(docsDir, 'result.json');
+  const source =
+    JSON.stringify({
+      owner: 'docs',
+      source: 'catalog',
+      review_by: '2027-03-01',
+    }) + '\n';
+  writeFileSync(sourcePath, source);
+  linkSync(sourcePath, aliasPath);
+
+  const result = runCli(
+    [
+      'freshness',
+      './docs',
+      '--out',
+      './docs/result.json',
+      '--as-of',
+      '2026-12-27',
+      '--json',
+    ],
+    cwd
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /overwrite source file through an alias/);
+  assert.equal(readFileSync(sourcePath, 'utf8'), source);
+  assert.equal(readFileSync(aliasPath, 'utf8'), source);
+});
+
+test(
+  'freshness compares source and output paths case-insensitively on Windows',
+  { skip: process.platform !== 'win32' },
+  (t) => {
+    const cwd = withTempDir(t, 'knolo-freshness-output-case-');
+    const docsDir = path.join(cwd, 'docs');
+    mkdirSync(docsDir, { recursive: true });
+    const sourcePath = path.join(docsDir, 'source.json');
+    const source = JSON.stringify({ owner: 'docs', source: 'catalog' }) + '\n';
+    writeFileSync(sourcePath, source);
+
+    const result = runCli(
+      [
+        'freshness',
+        './docs/source.json',
+        '--out',
+        './docs/SOURCE.JSON',
+        '--as-of',
+        '2026-12-27',
+        '--json',
+      ],
+      cwd
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /overwrite the input file/);
+    assert.equal(readFileSync(sourcePath, 'utf8'), source);
+  }
+);
+
+test(
+  'freshness refuses a FIFO output instead of blocking on it',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const cwd = withTempDir(t, 'knolo-freshness-output-fifo-');
+    const docsDir = path.join(cwd, 'docs');
+    mkdirSync(docsDir, { recursive: true });
+    writeFileSync(
+      path.join(docsDir, 'source.md'),
+      'owner: docs\nsource: catalog\nreview_by: 2027-03-01\n'
+    );
+    const outputPath = path.join(cwd, 'receipt.json');
+    const fifo = spawnSync('mkfifo', [outputPath], { encoding: 'utf8' });
+    assert.equal(fifo.status, 0, fifo.stderr);
+
+    const result = runCli(
+      ['freshness', './docs', '--out', './receipt.json', '--json'],
+      cwd
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /not a regular file/);
+  }
+);
+
+test(
+  'freshness refuses an output symlink that would overwrite a source file',
+  { skip: process.platform === 'win32' },
+  (t) => {
+    const cwd = withTempDir(t, 'knolo-freshness-output-symlink-');
+    const docsDir = path.join(cwd, 'docs');
+    mkdirSync(docsDir, { recursive: true });
+    const sourcePath = path.join(docsDir, 'source.json');
+    const aliasPath = path.join(docsDir, 'result.json');
+    const source =
+      JSON.stringify({
+        owner: 'docs',
+        source: 'catalog',
+        review_by: '2027-03-01',
+      }) + '\n';
+    writeFileSync(sourcePath, source);
+    symlinkSync(sourcePath, aliasPath);
+
+    const result = runCli(
+      [
+        'freshness',
+        './docs',
+        '--out',
+        './docs/result.json',
+        '--as-of',
+        '2026-12-27',
+        '--json',
+      ],
+      cwd
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /symbolic link in --out path/);
+    assert.equal(readFileSync(sourcePath, 'utf8'), source);
+  }
+);
 
 test('configured source scans exclude a valid in-folder receipt on repeat and do not overwrite a configured source', (t) => {
   const cwd = withTempDir(t, 'knolo-freshness-output-config-');
