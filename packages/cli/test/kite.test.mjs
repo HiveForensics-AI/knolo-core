@@ -82,6 +82,38 @@ test('knolo kite evaluates and verifies the policy example', () => {
     const result = JSON.parse(readFileSync(outPath, 'utf8'));
     assert.equal(result.verdict, 'UNDERDETERMINED');
     assert.equal(result.retrievals[0].obligationId, 'approval');
+    const verifyFile = (file) =>
+      run([
+        'kite',
+        'verify',
+        '--image',
+        imagePath,
+        '--contract',
+        path.join(example, 'contract.json'),
+        '--rules',
+        path.join(example, 'rules.json'),
+        '--completeness',
+        path.join(example, 'completeness.json'),
+        '--as-of',
+        '2026-11-10',
+        '--certificate',
+        file,
+      ]);
+    const ownResult = verifyFile(outPath);
+    assert.equal(ownResult.status, 0, ownResult.stderr);
+    assert.match(ownResult.stdout, /^ok sha256-/);
+    const editedPath = path.join(dir, 'edited.json');
+    for (const edit of [
+      { verdict: 'WARRANTED_IN_SCOPE' },
+      { unmet: [] },
+      { certificate: { ...result.certificate, verdict: 'WARRANTED_IN_SCOPE' } },
+      { certificate: undefined },
+    ]) {
+      writeFileSync(editedPath, JSON.stringify({ ...result, ...edit }));
+      const edited = verifyFile(editedPath);
+      assert.equal(edited.status, 1, JSON.stringify(edit));
+      assert.match(edited.stderr, /KITE_CERTIFICATE_MISMATCH/);
+    }
     const certificatePath = path.join(dir, 'certificate.json');
     writeFileSync(certificatePath, JSON.stringify(result.certificate));
     const verified = run([
