@@ -197,7 +197,10 @@ export function getTextEncoder(): TextEncoderLike {
   } catch {
     return {
       encode: (s: string) => {
-        const str = s === undefined ? '' : String(s);
+        if (typeof s === 'symbol') {
+          throw new TypeError('Cannot convert a Symbol value to a string');
+        }
+        const str = s === undefined ? '' : `${s}`;
         const out: number[] = [];
         for (let i = 0; i < str.length; i++) {
           let cp = str.charCodeAt(i);
