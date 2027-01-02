@@ -401,6 +401,12 @@ async function buildAnswer(
       gaps: abstainGaps,
     };
   }
+  // An answer needs a citation and there is nothing to cite, so the model is not asked.
+  if (evidence.length === 0 && session.policy.requireCitations) {
+    if (gaps.length === 0) gaps.push({ subquestion: question, reason: 'no-evidence' });
+    if (kar && kar.status !== 'SATISFIED') gaps.push({ subquestion: question, reason: kar.status });
+    return { status: 'INSUFFICIENT_EVIDENCE', text: '', claims: [], citations: [], gaps };
+  }
   const drafted = validateSynthesis(await session.model.synthesizeAnswer({
     question,
     mode,
