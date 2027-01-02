@@ -216,6 +216,7 @@ function ownStringList(
     );
   }
   const out: string[] = [];
+  const seen = new Set<string>();
   for (let i = 0; i < len; i += 1) {
     let item: unknown;
     try {
@@ -252,15 +253,24 @@ function ownStringList(
     }
     if (
       typeof item !== 'string' ||
+      item.trim().length === 0 ||
       item.includes('\u0000') ||
       hasLoneSurrogate(item)
     ) {
       throw new KiteError(
         'KITE_GRAPH_INVALID',
-        `Derivation ${key}[${i}] must be a valid UTF-16 string without NUL bytes.`,
+        `Derivation ${key}[${i}] must be a non-empty valid UTF-16 string without NUL bytes.`,
         `derivation.${key}.${i}`
       );
     }
+    if (seen.has(item)) {
+      throw new KiteError(
+        'KITE_GRAPH_INVALID',
+        `Derivation ${key}[${i}] must not contain duplicate entries.`,
+        `derivation.${key}.${i}`
+      );
+    }
+    seen.add(item);
     out.push(item);
   }
   try {
