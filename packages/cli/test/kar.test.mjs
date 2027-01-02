@@ -592,3 +592,99 @@ test('kar benchmark enforces forbidden falsy flags, word-bound authority, adjudi
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('kar benchmark rejects fractional authority, mismatched adjudicate domains, and deduplicates requirement sets', async () => {
+  const { comparePasses } = await import('../bin/kar-benchmark.mjs');
+
+  const cmp = comparePasses(
+    {
+      documentId: 'doc-1',
+      items: [{ evidenceId: 'b1', relation: 'requires', requirements: ['payment-duty', 'payment-duty'] }],
+    },
+    {
+      documentId: 'doc-1',
+      items: [{ evidenceId: 'b1', relation: 'requires', requirements: ['payment-duty'] }],
+    }
+  );
+  assert.equal(cmp.requirements.agreement, 1);
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'kar-benchmark-edge-'));
+  const write = (name, val) => { const f = path.join(dir, name); writeFileSync(f, JSON.stringify(val)); return f; };
+  try {
+    const decimalQuote = 'Clause carries authority 2.5 in review.';
+    const intQuote = 'Clause carries authority 2.';
+    const pktDecimal = write('pkt-dec.json', {
+      format: 'kar-annotation-packet-1',
+      documentId: 'doc-1',
+      domain: 'contracts',
+      blocks: [
+        { evidenceId: 'b1', text: decimalQuote },
+        { evidenceId: 'b2', text: intQuote },
+      ],
+    });
+    const baseItem = {
+      action: 'label',
+      relation: 'requires',
+      from: 'agreement',
+      fromKind: 'agreement',
+      to: 'pay-fee',
+      toKind: 'payment',
+      requirements: ['payment-duty'],
+      authority: 2,
+    };
+
+    const fractional = run([
+      'kar', 'benchmark', 'annotate',
+      '--packet', pktDecimal,
+      '--decisions', write('dec-frac.json', { items: [{ ...baseItem, evidenceId: 'b1', quote: decimalQuote }] }),
+      '--out', path.join(dir, 'frac-out.json'),
+      '--role', 'human',
+      '--reviewer-id', 'alice',
+    ]);
+    assert.notEqual(fractional.status, 0);
+    assert.match(fractional.stderr, /Numeric authority/);
+
+    const sentenceEnd = run([
+      'kar', 'benchmark', 'annotate',
+      '--packet', pktDecimal,
+      '--decisions', write('dec-int.json', { items: [{ ...baseItem, evidenceId: 'b2', quote: intQuote }] }),
+      '--out', path.join(dir, 'int-out.json'),
+      '--role', 'human',
+      '--reviewer-id', 'alice',
+    ]);
+    assert.equal(sentenceEnd.status, 0, sentenceEnd.stderr);
+
+    const wrongDomainPass = write('wrong-domain.json', {
+      format: 'kar-annotation-pass-1',
+      documentId: 'doc-1',
+      domain: 'policy',
+      role: 'human',
+      reviewerId: 'alice',
+      human: true,
+      items: [],
+    });
+    const okPass = write('ok-domain.json', {
+      format: 'kar-annotation-pass-1',
+      documentId: 'doc-1',
+      domain: 'contracts',
+      role: 'human',
+      reviewerId: 'bob',
+      human: true,
+      items: [],
+    });
+    const mismatch = run([
+      'kar', 'benchmark', 'adjudicate',
+      '--packet', pktDecimal,
+      '--a', wrongDomainPass,
+      '--b', okPass,
+      '--decisions', write('adj-empty.json', { items: [] }),
+      '--out', path.join(dir, 'mismatch-out.json'),
+      '--role', 'human-adjudicator',
+      '--reviewer-id', 'judge-1',
+    ]);
+    assert.notEqual(mismatch.status, 0);
+    assert.match(mismatch.stderr, /same domain/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

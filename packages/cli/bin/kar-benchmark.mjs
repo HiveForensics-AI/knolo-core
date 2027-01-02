@@ -102,6 +102,12 @@ function adjudicate(flags) {
   if (left.documentId !== packet.documentId || right.documentId !== packet.documentId) {
     throw new Error('Annotation passes and the packet must name the same document.');
   }
+  if (
+    (Object.hasOwn(left, 'domain') && left.domain !== undefined && left.domain !== packet.domain)
+    || (Object.hasOwn(right, 'domain') && right.domain !== undefined && right.domain !== packet.domain)
+  ) {
+    throw new Error('Annotation passes and the packet must use the same domain.');
+  }
   const role = roleOf(flags);
   const reviewerId = required(flags, 'reviewer-id');
   assertRole(role, reviewerId);
@@ -251,7 +257,7 @@ function keyOf(item, fields) {
   return JSON.stringify(fields.map((field) => {
     if (field === 'requirements') {
       const reqs = Object.hasOwn(item, 'requirements') && Array.isArray(item.requirements) ? item.requirements : [];
-      return [...reqs].sort();
+      return [...new Set(reqs)].sort();
     }
     const raw = Object.hasOwn(item, field) ? item[field] : undefined;
     return raw === undefined || raw === null ? '' : String(raw);
@@ -320,7 +326,7 @@ function authorityInQuote(value, quote) {
     Number.isSafeInteger(value)
     && value >= 0
     && !Object.is(value, -0)
-    && new RegExp(`(?:^|[^a-z0-9_])authority\\s+${value}(?!\\d)`, 'i').test(quote)
+    && new RegExp(`(?:^|[^a-z0-9_])authority\\s+${value}(?!\\d|\\.\\d)`, 'i').test(quote)
   );
 }
 
