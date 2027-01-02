@@ -22,7 +22,10 @@ build a second image.
 
 `node examples/anythingllm/smoke.mjs` writes an absolute config for that
 image and starts the workspace server with the same `--config` shape. It
-does not call `npx` and it does not listen on a port.
+drives `initialize`, `tools/list`, `knolo_status`, and `knolo_search`,
+checks that a `qr_` receipt is written to the audit directory, checks that
+a missing config fails closed, and exits. It does not call `npx` and it
+does not listen on a port. The root `npm test` runs it too.
 
 ## Docker
 
