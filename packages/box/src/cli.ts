@@ -181,7 +181,12 @@ function flags(argv: readonly string[], name: string): string[] {
   for (let index = 0; index < argv.length; index += 1) {
     if (argv[index] !== name) continue;
     const value = argv[index + 1];
-    if (!value || value.startsWith('--')) {
+    if (
+      typeof value !== 'string' ||
+      !value.trim() ||
+      value.includes('\0') ||
+      value.startsWith('--')
+    ) {
       throw new BoxError('BOX_CONFIG', `${name} needs a path.`);
     }
     values.push(value);
@@ -197,13 +202,20 @@ function msFlag(argv: readonly string[], name: string): number | undefined {
     throw new BoxError('BOX_CONFIG', `${name} accepts one value.`);
   }
   const value = argv[index + 1];
-  if (!value || !/^\d+$/u.test(value)) {
+  if (typeof value !== 'string' || !/^\d+$/u.test(value)) {
     throw new BoxError(
       'BOX_CONFIG',
       `${name} needs a whole number of milliseconds.`
     );
   }
-  return Number(value);
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `${name} needs a whole number of milliseconds.`
+    );
+  }
+  return parsed;
 }
 
 function formatExportFailure(report: BoxExportReport): string {
@@ -229,6 +241,7 @@ function formatExportFailure(report: BoxExportReport): string {
 }
 
 function optionalEnv(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
   return trimmed ? trimmed : undefined;
 }
