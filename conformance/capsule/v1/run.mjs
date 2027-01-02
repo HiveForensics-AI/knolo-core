@@ -90,6 +90,10 @@ export async function runCapsuleConformance() {
   const expected = JSON.parse(
     readFileSync(path.join(here, 'expected.json'), 'utf8')
   );
+  assert.ok(
+    Array.isArray(expected?.cases) && expected.cases.length > 0,
+    'expected.json must contain a non-empty cases array'
+  );
   assert.deepEqual([...done].sort(), [...expected.cases].sort());
 }
 
