@@ -334,6 +334,58 @@ test('V4 pack parser rejects unknown required sections but allows unknown option
   );
 });
 
+test('V4 pack parser and inspector reject a section schema or encoding they do not know', async () => {
+  const base = await sampleV4Bytes();
+  const rejects = (bytes, pattern, message) => {
+    for (const read of [parsePackV4, inspectPackV4]) {
+      assert.throws(() => read(toArrayBuffer(bytes)), pattern, message);
+    }
+  };
+
+  const names = ['metadata', 'lexicon', 'postings', 'chunks', 'manifest'];
+  for (const name of names) {
+    for (const change of [
+      { schema: 2 },
+      { schema: undefined },
+      { encoding: 'gzip' },
+      { encoding: name === 'postings' ? 'json' : 'raw' },
+    ]) {
+      const changed = rebuildV4Pack(base, {
+        mutateDirectory(directory) {
+          Object.assign(
+            directory.find((entry) => entry.name === name),
+            change
+          );
+        },
+      });
+      rejects(
+        changed,
+        new RegExp(`Unsupported v4 section schema or encoding: ${name}`),
+        `${name} ${JSON.stringify(change)}`
+      );
+    }
+  }
+
+  for (const offset of [10, 28]) {
+    const changed = base.slice();
+    changed[offset] = 1;
+    rejects(changed, /invalid v4 pack header/i, `header byte ${offset}`);
+  }
+
+  // A reader may still skip an optional section that it does not know.
+  const future = rebuildV4Pack(base, {
+    extraSections: [
+      {
+        name: 'vendor-note',
+        schema: 7,
+        encoding: 'zstd',
+        body: encoder.encode('x'),
+      },
+    ],
+  });
+  assert.equal(parsePackV4(toArrayBuffer(future)).blocks.length, 1);
+});
+
 test('inspectPackV4 and parsePackV4 fail closed on truncated, non-V4, and corrupted conformance packs', async () => {
   const verified = readFileSync('../../conformance/packs/verified-v4.knolo');
   const verifiedInfo = inspectPackV4(toArrayBuffer(verified));
