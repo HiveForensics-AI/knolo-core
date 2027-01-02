@@ -57,7 +57,7 @@ impl Json {
 }
 
 pub fn parse_json(input: &str) -> Result<Json, String> {
-    let mut parser = Parser { input, index: 0 };
+    let mut parser = Parser { input, index: 0, depth: 0 };
     parser.skip();
     let value = parser.value()?;
     parser.skip();
@@ -92,9 +92,15 @@ pub fn utf16_cmp(left: &str, right: &str) -> Ordering {
     left.encode_utf16().cmp(right.encode_utf16())
 }
 
+/// Arrays and objects open a recursive call each. KAR and KITE documents nest
+/// fewer than ten levels, so this only stops input built to exhaust the stack,
+/// which would abort the process instead of returning an error.
+const MAX_JSON_DEPTH: usize = 256;
+
 struct Parser<'a> {
     input: &'a str,
     index: usize,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -120,8 +126,15 @@ impl<'a> Parser<'a> {
             b't' => self.literal("true", Json::Bool(true)),
             b'f' => self.literal("false", Json::Bool(false)),
             b'"' => Ok(Json::String(self.string()?)),
-            b'[' => self.array(),
-            b'{' => self.object(),
+            b'[' | b'{' => {
+                if self.depth == MAX_JSON_DEPTH {
+                    return Err("JSON nesting exceeds the depth limit".into());
+                }
+                self.depth += 1;
+                let value = if byte == b'[' { self.array() } else { self.object() };
+                self.depth -= 1;
+                value
+            }
             b'-' | b'0'..=b'9' => self.number(),
             _ => Err("invalid JSON value".into()),
         }
