@@ -13,7 +13,7 @@ import { sha256Hex } from './utils/sha256.js';
 
 export const KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1 = 1024 * 1024;
 
-export const KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1 = [
+export const KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1 = Object.freeze([
   'verified',
   'digest-mismatch',
   'state-root-mismatch',
@@ -25,7 +25,7 @@ export const KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1 = [
   'mount-failed',
   'oversized',
   'interrupted',
-] as const;
+] as const);
 
 export type KnowledgeExchangeVerificationCodeV1 =
   (typeof KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1)[number];
@@ -827,115 +827,434 @@ function ownField(value: Record<string, unknown>, key: string): unknown {
   return hasOwn(value, key) ? value[key] : undefined;
 }
 
+const ARRAY_IS_ARRAY = Array.isArray;
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const OBJ_GET_OWN_PROPERTY_SYMBOLS = Object.getOwnPropertySymbols;
 const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_TO_STRING = Object.prototype.toString;
 const REFLECT_APPLY = Reflect.apply;
 const NOOP_BRAND = (): void => {};
-const WEAK_PROBE_BRAND: object = {};
-const ERROR_IS_ERROR_BRAND = (
-  Error as unknown as { isError?: (value: unknown) => boolean }
-).isError;
-const DATE_VALUE_OF_BRAND = Date.prototype.valueOf;
-const MAP_HAS_BRAND = Map.prototype.has;
-const SET_HAS_BRAND = Set.prototype.has;
-const WEAK_MAP_HAS_BRAND = WeakMap.prototype.has;
-const WEAK_SET_HAS_BRAND = WeakSet.prototype.has;
-const WEAK_REF_DEREF_BRAND =
-  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
-const FINALIZATION_REGISTRY_UNREGISTER_BRAND =
-  typeof FinalizationRegistry === 'function'
-    ? FinalizationRegistry.prototype.unregister
+const SENTINEL_TARGET: object = {};
+
+type NodeUtilTypes = {
+  isNativeError?: (v: unknown) => boolean;
+  isDate?: (v: unknown) => boolean;
+  isRegExp?: (v: unknown) => boolean;
+  isMap?: (v: unknown) => boolean;
+  isSet?: (v: unknown) => boolean;
+  isWeakMap?: (v: unknown) => boolean;
+  isWeakSet?: (v: unknown) => boolean;
+  isPromise?: (v: unknown) => boolean;
+  isAnyArrayBuffer?: (v: unknown) => boolean;
+  isArrayBufferView?: (v: unknown) => boolean;
+  isBoxedPrimitive?: (v: unknown) => boolean;
+  isArgumentsObject?: (v: unknown) => boolean;
+  isGeneratorObject?: (v: unknown) => boolean;
+  isAsyncFunction?: (v: unknown) => boolean;
+  isMapIterator?: (v: unknown) => boolean;
+  isSetIterator?: (v: unknown) => boolean;
+  isModuleNamespaceObject?: (v: unknown) => boolean;
+  isExternal?: (v: unknown) => boolean;
+  isCryptoKey?: (v: unknown) => boolean;
+  isKeyObject?: (v: unknown) => boolean;
+  isProxy?: (v: unknown) => boolean;
+};
+
+const NODE_UTIL_TYPES: NodeUtilTypes | undefined = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: {
+          getBuiltinModule?: (id: string) => { types?: NodeUtilTypes };
+        };
+      }
+    ).process;
+    return typeof proc?.getBuiltinModule === 'function'
+      ? proc.getBuiltinModule('node:util')?.types
+      : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
+function getGlobalCtor(name: string): { prototype?: object } | undefined {
+  const val = (globalThis as Record<string, unknown>)[name];
+  return typeof val === 'function'
+    ? (val as { prototype?: object })
     : undefined;
-const PROMISE_THEN_BRAND = Promise.prototype.then;
-const REGEXP_SOURCE_BRAND = Object.getOwnPropertyDescriptor(
-  RegExp.prototype,
-  'source'
-)?.get;
-const ARRAY_BUFFER_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get
+}
+
+function getProtoGetter(
+  ctor: { prototype?: object } | undefined,
+  prop: string
+): ((this: unknown) => unknown) | undefined {
+  if (!ctor?.prototype) return undefined;
+  const fn = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(ctor.prototype, prop)?.get;
+  return typeof fn === 'function'
+    ? (fn as (this: unknown) => unknown)
     : undefined;
-const DATA_VIEW_BYTE_LENGTH_BRAND = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'byteLength'
-)?.get;
-const TYPED_ARRAY_TAG_BRAND = Object.getOwnPropertyDescriptor(
+}
+
+function getProtoMethod(
+  ctor: { prototype?: object } | undefined,
+  prop: string
+): ((this: unknown, ...args: unknown[]) => unknown) | undefined {
+  if (!ctor?.prototype) return undefined;
+  const fn = (ctor.prototype as Record<string, unknown>)[prop];
+  return typeof fn === 'function'
+    ? (fn as (this: unknown, ...args: unknown[]) => unknown)
+    : undefined;
+}
+
+function collectProtoSymbolGetters(
+  ctor: { prototype?: object } | undefined
+): Array<(this: unknown) => unknown> {
+  if (!ctor?.prototype) return [];
+  const out: Array<(this: unknown) => unknown> = [];
+  for (const sym of OBJ_GET_OWN_PROPERTY_SYMBOLS(ctor.prototype)) {
+    const g = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(ctor.prototype, sym)?.get;
+    if (typeof g === 'function') out.push(g as (this: unknown) => unknown);
+  }
+  return out;
+}
+
+const HOST_BRAND_SYMBOLS: symbol[] = (() => {
+  const syms = new Set<symbol>();
+  const makers: Array<() => object> = [
+    () =>
+      new (
+        globalThis as unknown as { EventTarget: new () => object }
+      ).EventTarget(),
+    () =>
+      new (globalThis as unknown as { FormData: new () => object }).FormData(),
+    () =>
+      new (
+        globalThis as unknown as { Request: new (u: string) => object }
+      ).Request('https://example.invalid'),
+    () =>
+      new (
+        globalThis as unknown as { Response: new (b: string) => object }
+      ).Response(''),
+    () => {
+      const MC = (
+        globalThis as unknown as {
+          MessageChannel: new () => {
+            port1: object & { close: () => void };
+            port2: { close: () => void };
+          };
+        }
+      ).MessageChannel;
+      const mc = new MC();
+      try {
+        return mc.port1;
+      } finally {
+        mc.port1.close();
+        mc.port2.close();
+      }
+    },
+  ];
+  for (const make of makers) {
+    try {
+      for (const s of OBJ_GET_OWN_PROPERTY_SYMBOLS(make())) syms.add(s);
+    } catch {
+      /* unavailable */
+    }
+  }
+  return [...syms];
+})();
+
+function getIntlMethod(
+  name: string,
+  method: string
+): ((this: unknown) => unknown) | undefined {
+  const intlObj = (globalThis as { Intl?: Record<string, unknown> }).Intl;
+  const ctor = intlObj?.[name] as { prototype?: object } | undefined;
+  return getProtoMethod(ctor, method);
+}
+
+function getIntlGetter(
+  name: string,
+  prop: string
+): ((this: unknown) => unknown) | undefined {
+  const intlObj = (globalThis as { Intl?: Record<string, unknown> }).Intl;
+  const ctor = intlObj?.[name] as { prototype?: object } | undefined;
+  return getProtoGetter(ctor, prop);
+}
+
+const ALWAYS_BRAND_PROBES: Array<
+  [(this: unknown, ...args: unknown[]) => unknown, unknown[]]
+> = (() => {
+  const entries: Array<
+    [((this: unknown, ...args: unknown[]) => unknown) | undefined, unknown[]]
+  > = [
+    [getProtoMethod(getGlobalCtor('WeakRef'), 'deref'), []],
+    [
+      getProtoMethod(getGlobalCtor('FinalizationRegistry'), 'unregister'),
+      [SENTINEL_TARGET],
+    ],
+    [getProtoGetter(getGlobalCtor('URL'), 'href'), []],
+    [getProtoMethod(getGlobalCtor('URLSearchParams'), 'has'), ['x']],
+    [getProtoGetter(getGlobalCtor('AbortSignal'), 'aborted'), []],
+    [getProtoGetter(getGlobalCtor('AbortController'), 'signal'), []],
+    [getProtoGetter(getGlobalCtor('Blob'), 'size'), []],
+    [getProtoMethod(getGlobalCtor('Headers'), 'has'), ['x']],
+    [getProtoMethod(getGlobalCtor('FormData'), 'has'), ['x']],
+    [getProtoGetter(getGlobalCtor('Request'), 'url'), []],
+    [getProtoGetter(getGlobalCtor('Response'), 'status'), []],
+    [getProtoGetter(getGlobalCtor('TextEncoder'), 'encoding'), []],
+    [getProtoGetter(getGlobalCtor('TextDecoder'), 'encoding'), []],
+    [getProtoGetter(getGlobalCtor('DOMException'), 'name'), []],
+    [getProtoGetter(getGlobalCtor('ReadableStream'), 'locked'), []],
+    [getProtoGetter(getGlobalCtor('WritableStream'), 'locked'), []],
+    [getProtoGetter(getGlobalCtor('TransformStream'), 'readable'), []],
+    [getProtoGetter(getGlobalCtor('Event'), 'type'), []],
+    [getProtoGetter(getGlobalCtor('MessageChannel'), 'port1'), []],
+    [getProtoGetter(getGlobalCtor('BroadcastChannel'), 'name'), []],
+    [getIntlMethod('Collator', 'resolvedOptions'), []],
+    [getIntlMethod('DateTimeFormat', 'resolvedOptions'), []],
+    [getIntlMethod('DisplayNames', 'resolvedOptions'), []],
+    [getIntlMethod('DurationFormat', 'resolvedOptions'), []],
+    [getIntlMethod('ListFormat', 'resolvedOptions'), []],
+    [getIntlGetter('Locale', 'baseName'), []],
+    [getIntlMethod('NumberFormat', 'resolvedOptions'), []],
+    [getIntlMethod('PluralRules', 'resolvedOptions'), []],
+    [getIntlMethod('RelativeTimeFormat', 'resolvedOptions'), []],
+    [getIntlMethod('Segmenter', 'resolvedOptions'), []],
+    [
+      (
+        OBJ_GET_PROTOTYPE_OF([][Symbol.iterator]()) as {
+          next?: (this: unknown) => unknown;
+        } | null
+      )?.next,
+      [],
+    ],
+    [
+      (
+        OBJ_GET_PROTOTYPE_OF(''[Symbol.iterator]()) as {
+          next?: (this: unknown) => unknown;
+        } | null
+      )?.next,
+      [],
+    ],
+    [
+      (
+        OBJ_GET_PROTOTYPE_OF(''.matchAll(/a/g)) as {
+          next?: (this: unknown) => unknown;
+        } | null
+      )?.next,
+      [],
+    ],
+  ];
+  for (const getter of collectProtoSymbolGetters(getGlobalCtor('Headers'))) {
+    entries.push([getter, []]);
+  }
+  return entries.filter(
+    (
+      item
+    ): item is [(this: unknown, ...args: unknown[]) => unknown, unknown[]] =>
+      typeof item[0] === 'function'
+  );
+})();
+
+const FALLBACK_CORE_PROBES: Array<
+  [(this: unknown, ...args: unknown[]) => unknown, unknown[]]
+> = (() => {
+  const entries: Array<
+    [((this: unknown, ...args: unknown[]) => unknown) | undefined, unknown[]]
+  > = [
+    [getProtoMethod(Date, 'valueOf'), []],
+    [getProtoGetter(RegExp, 'source'), []],
+    [getProtoGetter(Map, 'size'), []],
+    [getProtoGetter(Set, 'size'), []],
+    [getProtoMethod(WeakMap, 'has'), [SENTINEL_TARGET]],
+    [getProtoMethod(WeakSet, 'has'), [SENTINEL_TARGET]],
+    [getProtoMethod(Promise, 'then'), [NOOP_BRAND, NOOP_BRAND]],
+    [getProtoGetter(ArrayBuffer, 'byteLength'), []],
+    [getProtoGetter(getGlobalCtor('SharedArrayBuffer'), 'byteLength'), []],
+    [getProtoGetter(DataView, 'byteLength'), []],
+    [getProtoMethod(Boolean, 'valueOf'), []],
+    [getProtoMethod(Number, 'valueOf'), []],
+    [getProtoMethod(String, 'valueOf'), []],
+    [getProtoMethod(Symbol, 'valueOf'), []],
+    [getProtoMethod(getGlobalCtor('BigInt'), 'valueOf'), []],
+    [
+      (
+        OBJ_GET_PROTOTYPE_OF(new Map()[Symbol.iterator]()) as {
+          next?: (this: unknown) => unknown;
+        } | null
+      )?.next,
+      [],
+    ],
+    [
+      (
+        OBJ_GET_PROTOTYPE_OF(new Set()[Symbol.iterator]()) as {
+          next?: (this: unknown) => unknown;
+        } | null
+      )?.next,
+      [],
+    ],
+    [
+      (
+        OBJ_GET_PROTOTYPE_OF((function* () {})()) as {
+          next?: (this: unknown) => unknown;
+        } | null
+      )?.next,
+      [],
+    ],
+  ];
+  return entries.filter(
+    (
+      item
+    ): item is [(this: unknown, ...args: unknown[]) => unknown, unknown[]] =>
+      typeof item[0] === 'function'
+  );
+})();
+
+const TYPED_ARRAY_TAG_BRAND = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
   Symbol.toStringTag
 )?.get;
-const BOOLEAN_VALUE_OF_BRAND = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF_BRAND = Number.prototype.valueOf;
-const STRING_VALUE_OF_BRAND = String.prototype.valueOf;
-const SYMBOL_VALUE_OF_BRAND = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF_BRAND =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
 
-function hasIntrinsicExoticBrand(value: object): boolean {
-  if (
-    typeof ERROR_IS_ERROR_BRAND === 'function' &&
-    ERROR_IS_ERROR_BRAND(value)
-  ) {
-    return true;
+const SLOT_CLEARED_OBJECTS = new WeakSet<object>();
+
+function withSuppressedStackTrace<T>(fn: () => T): T {
+  const desc = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(Error, 'stackTraceLimit');
+  if (!desc || desc.writable !== true || typeof desc.value !== 'number') {
+    return fn();
   }
-  if (REFLECT_APPLY(OBJ_HAS_OWN, value, [Symbol.toStringTag])) return true;
-  if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]')
-    return true;
-  if (ArrayBuffer.isView(value)) return true;
-  if (TYPED_ARRAY_TAG_BRAND) {
+  const prev = desc.value;
+  try {
+    (Error as { stackTraceLimit: number }).stackTraceLimit = 0;
+    return fn();
+  } finally {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TAG_BRAND, value, []) !== undefined)
-        return true;
+      (Error as { stackTraceLimit: number }).stackTraceLimit = prev;
     } catch {
-      /* not TypedArray */
+      /* ignore */
     }
   }
-  const calls: Array<[Function | undefined, unknown[]]> = [
-    [DATE_VALUE_OF_BRAND, []],
-    [MAP_HAS_BRAND, [undefined]],
-    [SET_HAS_BRAND, [undefined]],
-    [WEAK_MAP_HAS_BRAND, [WEAK_PROBE_BRAND]],
-    [WEAK_SET_HAS_BRAND, [WEAK_PROBE_BRAND]],
-    [WEAK_REF_DEREF_BRAND, []],
-    [FINALIZATION_REGISTRY_UNREGISTER_BRAND, [WEAK_PROBE_BRAND]],
-    [PROMISE_THEN_BRAND, [NOOP_BRAND, NOOP_BRAND]],
-    [REGEXP_SOURCE_BRAND, []],
-    [ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
-    [SHARED_ARRAY_BUFFER_BYTE_LENGTH_BRAND, []],
-    [DATA_VIEW_BYTE_LENGTH_BRAND, []],
-    [BOOLEAN_VALUE_OF_BRAND, []],
-    [NUMBER_VALUE_OF_BRAND, []],
-    [STRING_VALUE_OF_BRAND, []],
-    [SYMBOL_VALUE_OF_BRAND, []],
-    [BIGINT_VALUE_OF_BRAND, []],
-  ];
-  for (const [fn, args] of calls) {
-    if (!fn) continue;
-    try {
-      REFLECT_APPLY(fn, value, args);
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  try {
+    if (REFLECT_APPLY(OBJ_HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
       return true;
+    }
+  } catch {
+    return true;
+  }
+  const canCache =
+    NODE_UTIL_TYPES !== undefined && NODE_UTIL_TYPES.isProxy?.(value) === false;
+  if (canCache && SLOT_CLEARED_OBJECTS.has(value)) return false;
+
+  try {
+    for (let i = 0; i < HOST_BRAND_SYMBOLS.length; i += 1) {
+      if (REFLECT_APPLY(OBJ_HAS_OWN, value, [HOST_BRAND_SYMBOLS[i]])) {
+        return true;
+      }
+    }
+  } catch {
+    return true;
+  }
+
+  if (NODE_UTIL_TYPES !== undefined) {
+    try {
+      if (
+        NODE_UTIL_TYPES.isNativeError?.(value) ||
+        NODE_UTIL_TYPES.isDate?.(value) ||
+        NODE_UTIL_TYPES.isRegExp?.(value) ||
+        NODE_UTIL_TYPES.isMap?.(value) ||
+        NODE_UTIL_TYPES.isSet?.(value) ||
+        NODE_UTIL_TYPES.isWeakMap?.(value) ||
+        NODE_UTIL_TYPES.isWeakSet?.(value) ||
+        NODE_UTIL_TYPES.isPromise?.(value) ||
+        NODE_UTIL_TYPES.isAnyArrayBuffer?.(value) ||
+        NODE_UTIL_TYPES.isArrayBufferView?.(value) ||
+        NODE_UTIL_TYPES.isBoxedPrimitive?.(value) ||
+        NODE_UTIL_TYPES.isArgumentsObject?.(value) ||
+        NODE_UTIL_TYPES.isGeneratorObject?.(value) ||
+        NODE_UTIL_TYPES.isAsyncFunction?.(value) ||
+        NODE_UTIL_TYPES.isMapIterator?.(value) ||
+        NODE_UTIL_TYPES.isSetIterator?.(value) ||
+        NODE_UTIL_TYPES.isModuleNamespaceObject?.(value) ||
+        NODE_UTIL_TYPES.isExternal?.(value) ||
+        (OBJ_GET_OWN_PROPERTY_SYMBOLS(value).length > 0 &&
+          (NODE_UTIL_TYPES.isCryptoKey?.(value) ||
+            NODE_UTIL_TYPES.isKeyObject?.(value)))
+      ) {
+        return true;
+      }
     } catch {
-      /* not this built-in slot */
+      return true;
+    }
+  } else {
+    try {
+      if (value instanceof Error || ArrayBuffer.isView(value)) return true;
+    } catch {
+      return true;
+    }
+    if (TYPED_ARRAY_TAG_BRAND) {
+      try {
+        if (REFLECT_APPLY(TYPED_ARRAY_TAG_BRAND, value, []) !== undefined) {
+          return true;
+        }
+      } catch {
+        /* not TypedArray */
+      }
     }
   }
+
+  const matched = withSuppressedStackTrace(() => {
+    if (NODE_UTIL_TYPES === undefined) {
+      for (let i = 0; i < FALLBACK_CORE_PROBES.length; i += 1) {
+        const [fn, args] = FALLBACK_CORE_PROBES[i];
+        try {
+          REFLECT_APPLY(fn, value, args);
+          return true;
+        } catch {
+          /* not this built-in */
+        }
+      }
+    }
+    for (let i = 0; i < ALWAYS_BRAND_PROBES.length; i += 1) {
+      const [fn, args] = ALWAYS_BRAND_PROBES[i];
+      try {
+        REFLECT_APPLY(fn, value, args);
+        return true;
+      } catch {
+        /* not this built-in */
+      }
+    }
+    return false;
+  });
+  if (matched) return true;
+  if (canCache) SLOT_CLEARED_OBJECTS.add(value);
   return false;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object') return false;
+function isPlainObjectCore(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  let proto: object | null;
   try {
-    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
-    const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) return false;
-    return !hasIntrinsicExoticBrand(value);
+    if (ARRAY_IS_ARRAY(value)) return false;
+    proto = OBJ_GET_PROTOTYPE_OF(value) as object | null;
   } catch {
     return false;
   }
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !hasBuiltinBrand(value);
+}
+
+const typedArrayCopyWithin = (
+  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype) as {
+    copyWithin?: (target: number, start: number, end?: number) => unknown;
+  }
+).copyWithin;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return isPlainObjectCore(value);
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
@@ -988,8 +1307,11 @@ function assertAttachedArrayBuffer(buf: ArrayBuffer): void {
 function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
   if (!isUint8Array(value)) return null;
   try {
+    if (typeof typedArrayCopyWithin === 'function') {
+      REFLECT_APPLY(typedArrayCopyWithin, value, [0, 0, 0]);
+    }
     const buffer = typedArrayBufferGetter
-      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      ? (REFLECT_APPLY(typedArrayBufferGetter, value, []) as ArrayBufferLike)
       : value.buffer;
     if (isArrayBuffer(buffer)) {
       assertAttachedArrayBuffer(buffer);
@@ -997,10 +1319,10 @@ function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
       return null;
     }
     const byteOffset = typedArrayByteOffsetGetter
-      ? Number(typedArrayByteOffsetGetter.call(value))
+      ? Number(REFLECT_APPLY(typedArrayByteOffsetGetter, value, []))
       : value.byteOffset;
     const byteLength = typedArrayByteLengthGetter
-      ? Number(typedArrayByteLengthGetter.call(value))
+      ? Number(REFLECT_APPLY(typedArrayByteLengthGetter, value, []))
       : value.byteLength;
     const view = new Uint8Array(buffer, byteOffset, byteLength);
     const copy = new Uint8Array(byteLength);
@@ -1568,14 +1890,16 @@ async function verifyPreparedSignature(
   const key = copyNonDetachedUint8Array(
     options.resolveKey(principal, algorithm, keyId)
   );
+  const sigCopy = copyNonDetachedUint8Array(signature);
   if (
     !key ||
     key.length === 0 ||
+    !sigCopy ||
     (await options.verifySignature(
       algorithm,
       key,
       prepared.payload,
-      Uint8Array.from(signature)
+      sigCopy
     )) !== true
   ) {
     throw new Error(failure);
