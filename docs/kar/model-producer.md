@@ -46,7 +46,7 @@ Schema: [`producer-proposals-v1.schema.json`](../../schemas/experimental/kar/pro
 
 Every concept, relation, and binding names an evidence id. A quote or a span should identify the source text. When a catalog is supplied, a missing object is `CEG_EVIDENCE_NOT_FOUND`, a span that does not fit is `CEG_PRODUCER_OUTPUT_INVALID`, and a quote that is absent from the text is `CEG_PRODUCER_UNGROUNDED`. A relation type outside the selected Domain Pack is `CEG_PRODUCER_RELATION_UNKNOWN`.
 
-A date is copied onto a binding only when the quote contains that ISO date. Otherwise the field is omitted and the run warns `CEG_PRODUCER_INCOMPLETE_REFERENCE`. Authority is copied only when the quote contains the authority literal. Otherwise it is omitted and the run warns `CEG_PRODUCER_AUTHORITY_UNGROUNDED`. Model confidence stays on the proposal. Alias proposals stay on `run.aliases`.
+A date is copied onto a binding only when the quote contains that ISO date. Otherwise the field is omitted and the run warns `CEG_PRODUCER_INCOMPLETE_REFERENCE`. Authority is copied only when the quote contains that whole number; digits inside a date, a time, or a longer number do not count. Otherwise it is omitted and the run warns `CEG_PRODUCER_AUTHORITY_UNGROUNDED`. Model confidence stays on the proposal. Alias proposals stay on `run.aliases`.
 
 Every surviving proposal is `PROPOSED`. The run fragment is empty. `autoAcceptModelOutput` is false and is not a configuration switch in this phase. `knolo kar produce model --auto` refuses to run.
 
