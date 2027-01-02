@@ -202,6 +202,9 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
+- [Amazon Q Developer CLI](integrations/amazon-q.md) — a local stdio server
+  for Amazon Q Developer CLI. The server does not listen on a port.
+  `@knolo/mcp@0.2.6` is the published command. A missing config fails closed.
 - [LibreChat](integrations/librechat.md) — a stdio block in `librechat.yaml`.
   The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. One process is shared by every chat. A missing config fails closed.
