@@ -521,8 +521,9 @@ export function createCortex(
     throw new Error('Cortex options must be a plain object.');
   }
   const rawActor = ownField(opts, 'actor');
-  const rawNow = ownField(opts, 'now');
-  const rawLog = ownField(opts, 'log');
+  // A host passes what its store returned, and that is null on the first start.
+  const rawNow = ownField(opts, 'now') ?? undefined;
+  const rawLog = ownField(opts, 'log') ?? undefined;
   if (rawNow !== undefined && typeof rawNow !== 'function') {
     throw new Error('Cortex now option must be a function.');
   }
