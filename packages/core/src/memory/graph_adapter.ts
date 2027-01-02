@@ -4,26 +4,300 @@ import {
   normalizeClaimLabel,
 } from '../graph/claim_graph.js';
 import type { ClaimOp } from '../graph/log.js';
+import { hasBuiltInSlot } from '../utils/builtin_slots.js';
 import type { MemoryEngramV1, MemoryLinkV1 } from './engram.js';
 import { validateMemoryLabels } from './label.js';
 
 type ClaimNodeOp = Extract<ClaimOp, { op: 'upsert_node' }>;
 type ClaimEdgeOp = Extract<ClaimOp, { op: 'add_edge' }>;
 
+const MAX_MEMORY_ARRAY_LEN = 100_000;
+
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const WEAK_SET_ADD = WeakSet.prototype.add;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+
+const IS_GENERATOR_OBJECT: ((value: unknown) => boolean) | undefined = (() => {
+  try {
+    const host = globalThis as {
+      process?: {
+        getBuiltinModule?: (
+          id: string
+        ) => { isGeneratorObject?: (value: unknown) => boolean } | undefined;
+      };
+    };
+    const fn =
+      host.process?.getBuiltinModule?.('node:util/types')?.isGeneratorObject;
+    return typeof fn === 'function' ? fn : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
+const IS_PROXY: ((value: unknown) => boolean) | undefined = (() => {
+  try {
+    const host = globalThis as {
+      process?: {
+        getBuiltinModule?: (
+          id: string
+        ) => { isProxy?: (value: unknown) => boolean } | undefined;
+      };
+    };
+    const fn = host.process?.getBuiltinModule?.('node:util/types')?.isProxy;
+    return typeof fn === 'function' ? fn : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
+const DOM_EXCEPTION_GETTER: (() => unknown) | undefined = (() => {
+  try {
+    if (typeof DOMException !== 'function' || !DOMException.prototype) {
+      return undefined;
+    }
+    const nullSample = Object.setPrototypeOf(new DOMException(''), null);
+    const objSample = Object.setPrototypeOf(
+      new DOMException(''),
+      Object.prototype
+    );
+    for (const prop of ['name', 'message', 'code'] as const) {
+      const getter = Object.getOwnPropertyDescriptor(
+        DOMException.prototype,
+        prop
+      )?.get;
+      if (typeof getter !== 'function') continue;
+      let throwsOnPlain = false;
+      try {
+        REFLECT_APPLY(getter, {}, []);
+      } catch {
+        throwsOnPlain = true;
+      }
+      if (!throwsOnPlain) continue;
+      try {
+        REFLECT_APPLY(getter, nullSample, []);
+        REFLECT_APPLY(getter, objSample, []);
+        return getter;
+      } catch {
+        // getter cannot detect prototype-stripped DOMException
+      }
+    }
+  } catch {
+    // DOMException unavailable
+  }
+  return undefined;
+})();
+
+const DOM_EXCEPTION_BRAND_SYMBOLS: readonly symbol[] = (() => {
+  try {
+    if (typeof DOMException !== 'function') return [];
+    const wellKnown = new Set<symbol>();
+    for (const key of Object.getOwnPropertyNames(Symbol)) {
+      const sym = (Symbol as unknown as Record<string, unknown>)[key];
+      if (typeof sym === 'symbol') wellKnown.add(sym);
+    }
+    const sample = new DOMException('');
+    return Object.getOwnPropertySymbols(sample).filter(
+      (sym) => !wellKnown.has(sym)
+    );
+  } catch {
+    return [];
+  }
+})();
+
+const GENERATOR_RETURN = (() => {
+  try {
+    return (
+      (function* () {})() as unknown as {
+        return?: (...args: unknown[]) => unknown;
+      }
+    ).return;
+  } catch {
+    return undefined;
+  }
+})();
+
+type WebProbe = [Function | undefined, unknown[]];
+
+const WEB_PROBES: WebProbe[] = [
+  [
+    typeof URL === 'function'
+      ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+      : undefined,
+    [],
+  ],
+  [
+    typeof URLSearchParams === 'function'
+      ? URLSearchParams.prototype.has
+      : undefined,
+    [''],
+  ],
+  [
+    typeof AbortSignal === 'function'
+      ? Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')?.get
+      : undefined,
+    [],
+  ],
+  [
+    typeof AbortController === 'function'
+      ? Object.getOwnPropertyDescriptor(AbortController.prototype, 'signal')
+          ?.get
+      : undefined,
+    [],
+  ],
+  [
+    typeof Blob === 'function'
+      ? Object.getOwnPropertyDescriptor(Blob.prototype, 'size')?.get
+      : undefined,
+    [],
+  ],
+  [
+    typeof TextEncoder === 'function'
+      ? Object.getOwnPropertyDescriptor(TextEncoder.prototype, 'encoding')?.get
+      : undefined,
+    [],
+  ],
+  [
+    typeof TextDecoder === 'function'
+      ? Object.getOwnPropertyDescriptor(TextDecoder.prototype, 'encoding')?.get
+      : undefined,
+    [],
+  ],
+  [DOM_EXCEPTION_GETTER, []],
+  [GENERATOR_RETURN, []],
+];
+const CLEARED_WEB_SLOTS = new WeakSet<object>();
+
+function hasOwn(obj: object, key: PropertyKey): boolean {
+  return REFLECT_APPLY(HAS_OWN, obj, [key]);
+}
+
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function probeWebSlots(value: object): boolean {
+  for (let i = 0; i < DOM_EXCEPTION_BRAND_SYMBOLS.length; i += 1) {
+    try {
+      if (REFLECT_APPLY(HAS_OWN, value, [DOM_EXCEPTION_BRAND_SYMBOLS[i]])) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  for (let i = 0; i < WEB_PROBES.length; i += 1) {
+    const [method, args] = WEB_PROBES[i];
+    if (!method) continue;
+    try {
+      REFLECT_APPLY(method, value, args);
+      return true;
+    } catch {
+      // not this web built-in
+    }
+  }
+  return false;
+}
+
+function hasWebBuiltInSlot(value: object): boolean {
+  if (WEAK_SET_HAS.call(CLEARED_WEB_SLOTS, value)) return false;
+  const limit = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
+  let matched = false;
+  if (
+    limit &&
+    !REFLECT_APPLY(HAS_OWN, limit, ['get']) &&
+    !REFLECT_APPLY(HAS_OWN, limit, ['set']) &&
+    limit.writable === true
+  ) {
+    const target = Error as { stackTraceLimit?: unknown };
+    target.stackTraceLimit = 0;
+    try {
+      matched = probeWebSlots(value);
+    } finally {
+      target.stackTraceLimit = limit.value;
+    }
+  } else {
+    matched = probeWebSlots(value);
+  }
+  if (!matched && IS_PROXY !== undefined && !IS_PROXY(value)) {
+    WEAK_SET_ADD.call(CLEARED_WEB_SLOTS, value);
+  }
+  return matched;
+}
+
+function hasExoticBrand(value: object): boolean {
+  try {
+    if (value instanceof Error) return true;
+  } catch {
+    return true;
+  }
+  try {
+    if (hasOwn(value, Symbol.toStringTag)) return true;
+    if (REFLECT_APPLY(OBJECT_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+    if (IS_GENERATOR_OBJECT && IS_GENERATOR_OBJECT(value)) return true;
+    if (hasBuiltInSlot(value)) return true;
+    if (hasWebBuiltInSlot(value)) return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function readOwnField(
+  obj: Record<string, unknown>,
+  key: string,
+  errorMessage: string
+): unknown {
+  try {
+    return hasOwn(obj, key) ? obj[key] : undefined;
+  } catch {
+    throw new Error(errorMessage);
+  }
+}
+
 export function memoryToClaimOps(memory: MemoryEngramV1): ClaimOp[] {
   if (!isPlainObject(memory)) {
     throw new Error('Memory engram must be a plain object.');
   }
-  const rawVersion = ownField(memory, 'version');
+  const rawVersion = readOwnField(
+    memory,
+    'version',
+    'Memory version could not be read.'
+  );
   if (rawVersion !== undefined && rawVersion !== 1) {
     throw new Error('Memory version must be 1.');
   }
-  const rawId = ownField(memory, 'id');
+  const rawId = readOwnField(memory, 'id', 'Memory id could not be read.');
   const memoryLabel = memoryNodeLabel(rawId as string);
   if (!memoryLabel) {
     throw new Error('Memory id must be a non-empty string.');
   }
-  const rawTs = ownField(memory, 'ts');
+  const rawTs = readOwnField(
+    memory,
+    'ts',
+    'Memory timestamp could not be read.'
+  );
   if (
     typeof rawTs !== 'number' ||
     !Number.isFinite(rawTs) ||
@@ -31,15 +305,28 @@ export function memoryToClaimOps(memory: MemoryEngramV1): ClaimOp[] {
   ) {
     throw new Error('Memory timestamp must be a finite number.');
   }
-  const actor = ownField(memory, 'actor');
+  const actor = readOwnField(
+    memory,
+    'actor',
+    'Memory actor could not be read.'
+  );
   if (typeof actor !== 'string' || !actor.trim()) {
     throw new Error('Memory actor must be a non-empty string.');
   }
-  const links = ownField(memory, 'links');
-  if (!Array.isArray(links)) {
+  const links = readOwnField(
+    memory,
+    'links',
+    'Memory links could not be read.'
+  );
+  if (!safeIsArray(links)) {
     throw new Error('Memory links must be an array.');
   }
-  const labels = normalizeEngramLabels(ownField(memory, 'labels'));
+  const rawLabels = readOwnField(
+    memory,
+    'labels',
+    'Memory labels could not be read.'
+  );
+  const labels = normalizeEngramLabels(rawLabels);
 
   const nodeOps = new Map<string, ClaimNodeOp>();
   const edgeOps = new Map<string, ClaimEdgeOp>();
@@ -53,7 +340,7 @@ export function memoryToClaimOps(memory: MemoryEngramV1): ClaimOp[] {
     upsertEdge(edgeOps, memoryLabel, 'mentions', entityLabel, rawTs, actor);
   }
 
-  for (const link of sortedLinks(links)) {
+  for (const link of sortedLinks(links as ReadonlyArray<MemoryLinkV1>)) {
     const relation = normalizeClaimLabel(link.relation);
     if (!relation) continue;
 
@@ -138,217 +425,54 @@ function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-const NOOP = (): void => {};
-const HAS_OWN = Object.prototype.hasOwnProperty;
-const OBJECT_TO_STRING = Object.prototype.toString;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const REGEXP_EXEC = RegExp.prototype.exec;
-const PROMISE_THEN = Promise.prototype.then;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
-    : undefined;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'byteLength'
-)?.get;
-const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag
-)?.get;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const ERROR_IS_ERROR = (
-  Error as unknown as { isError?: (value: unknown) => boolean }
-).isError;
-const WEAK_REF_DEREF =
-  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
-const FINALIZATION_REGISTRY_UNREGISTER =
-  typeof FinalizationRegistry === 'function'
-    ? FinalizationRegistry.prototype.unregister
-    : undefined;
-const SENTINEL_TARGET = {};
-
-function hasOwn(obj: object, key: PropertyKey): boolean {
-  return HAS_OWN.call(obj, key);
-}
-
-function hasErrorBrand(value: object): boolean {
-  if (typeof ERROR_IS_ERROR === 'function') {
-    return ERROR_IS_ERROR(value);
+function readCheckedLength(arr: readonly unknown[], label: string): number {
+  let len: unknown;
+  try {
+    len = arr.length;
+  } catch {
+    throw new Error(`Memory ${label} array length could not be read.`);
   }
-  if (hasOwn(value, Symbol.toStringTag)) return false;
-  const proto = Object.getPrototypeOf(value);
   if (
-    proto !== null &&
-    proto !== Object.prototype &&
-    Symbol.toStringTag in value
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
   ) {
-    return false;
+    throw new Error(`Memory ${label} array length must be a valid integer.`);
   }
-  try {
-    return OBJECT_TO_STRING.call(value) === '[object Error]';
-  } catch {
-    return true;
+  if (len > MAX_MEMORY_ARRAY_LEN) {
+    throw new Error(`Memory ${label} array exceeds maximum length.`);
   }
+  if (len > 0) {
+    let hasFirst = false;
+    let hasLast = false;
+    try {
+      hasFirst = hasOwn(arr, 0);
+      hasLast = hasOwn(arr, len - 1);
+    } catch {
+      throw new Error(`Memory ${label} array could not be inspected.`);
+    }
+    if (!hasFirst || !hasLast) {
+      throw new Error(`Memory ${label} must not contain sparse holes.`);
+    }
+  }
+  return len;
 }
 
-function hasExoticBrand(value: object): boolean {
-  if (hasOwn(value, Symbol.toStringTag)) return true;
-  if (hasErrorBrand(value)) return true;
+function assertLengthUnchanged(
+  arr: readonly unknown[],
+  expected: number,
+  label: string
+): void {
+  let curLen: unknown;
   try {
-    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+    curLen = arr.length;
   } catch {
-    return true;
+    throw new Error(`Memory ${label} array length could not be read.`);
   }
-  if (TYPED_ARRAY_TAG) {
-    try {
-      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
-    } catch {
-      // Non-TypedArray throws or returns undefined.
-    }
+  if (!Object.is(curLen, expected)) {
+    throw new Error(`Memory ${label} array mutated during traversal.`);
   }
-  try {
-    DATE_VALUE_OF.call(value);
-    return true;
-  } catch {
-    /* not Date */
-  }
-  try {
-    MAP_HAS.call(value, undefined);
-    return true;
-  } catch {
-    /* not Map */
-  }
-  try {
-    SET_HAS.call(value, undefined);
-    return true;
-  } catch {
-    /* not Set */
-  }
-  try {
-    WEAK_MAP_HAS.call(value, value);
-    return true;
-  } catch {
-    /* not WeakMap */
-  }
-  try {
-    WEAK_SET_HAS.call(value, value);
-    return true;
-  } catch {
-    /* not WeakSet */
-  }
-  try {
-    REGEXP_EXEC.call(value, '');
-    return true;
-  } catch {
-    /* not RegExp */
-  }
-  try {
-    PROMISE_THEN.call(value, NOOP, NOOP);
-    return true;
-  } catch {
-    /* not Promise */
-  }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      ARRAY_BUFFER_BYTE_LENGTH.call(value);
-      return true;
-    } catch {
-      /* not ArrayBuffer */
-    }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
-      return true;
-    } catch {
-      /* not SharedArrayBuffer */
-    }
-  }
-  if (DATA_VIEW_BYTE_LENGTH) {
-    try {
-      DATA_VIEW_BYTE_LENGTH.call(value);
-      return true;
-    } catch {
-      /* not DataView */
-    }
-  }
-  try {
-    BOOLEAN_VALUE_OF.call(value);
-    return true;
-  } catch {
-    /* not Boolean */
-  }
-  try {
-    NUMBER_VALUE_OF.call(value);
-    return true;
-  } catch {
-    /* not Number */
-  }
-  try {
-    STRING_VALUE_OF.call(value);
-    return true;
-  } catch {
-    /* not String */
-  }
-  try {
-    SYMBOL_VALUE_OF.call(value);
-    return true;
-  } catch {
-    /* not Symbol */
-  }
-  if (BIGINT_VALUE_OF) {
-    try {
-      BIGINT_VALUE_OF.call(value);
-      return true;
-    } catch {
-      /* not BigInt */
-    }
-  }
-  if (WEAK_REF_DEREF) {
-    try {
-      WEAK_REF_DEREF.call(value);
-      return true;
-    } catch {
-      /* not WeakRef */
-    }
-  }
-  if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try {
-      FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET);
-      return true;
-    } catch {
-      /* not FinalizationRegistry */
-    }
-  }
-  return false;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return false;
-  return !hasExoticBrand(value);
-}
-
-function ownField(obj: Record<string, unknown>, key: string): unknown {
-  return hasOwn(obj, key) ? obj[key] : undefined;
 }
 
 function normalizeEngramLabels(rawLabels: unknown): string[] {
@@ -356,64 +480,98 @@ function normalizeEngramLabels(rawLabels: unknown): string[] {
   if (typeof rawLabels === 'string') {
     return validateMemoryLabels(rawLabels);
   }
-  if (!Array.isArray(rawLabels)) {
+  if (!safeIsArray(rawLabels)) {
     throw new Error('Memory labels must be a string or an array of strings.');
   }
-  const len = rawLabels.length;
+  const len = readCheckedLength(rawLabels, 'labels');
   const copy: string[] = [];
   for (let i = 0; i < len; i += 1) {
-    if (rawLabels.length !== len) {
-      throw new Error('Memory labels array mutated during traversal.');
+    assertLengthUnchanged(rawLabels, len, 'labels');
+    let hasIdx = false;
+    try {
+      hasIdx = hasOwn(rawLabels, i);
+    } catch {
+      throw new Error('Memory labels element could not be inspected.');
     }
-    if (!hasOwn(rawLabels, i)) {
+    if (!hasIdx) {
       throw new Error('Memory labels must not contain sparse holes.');
     }
-    const label = rawLabels[i];
-    if (rawLabels.length !== len) {
-      throw new Error('Memory labels array mutated during traversal.');
+    let label: unknown;
+    try {
+      label = rawLabels[i];
+    } catch {
+      throw new Error('Memory labels element could not be read.');
     }
+    assertLengthUnchanged(rawLabels, len, 'labels');
     if (typeof label !== 'string') {
       throw new Error('Memory labels must be strings.');
     }
     copy.push(label);
   }
-  if (rawLabels.length !== len) {
-    throw new Error('Memory labels array mutated during traversal.');
-  }
+  assertLengthUnchanged(rawLabels, len, 'labels');
   return validateMemoryLabels(copy);
 }
 
 function sortedLinks(memoryLinks: ReadonlyArray<MemoryLinkV1>): MemoryLinkV1[] {
-  const len = memoryLinks.length;
+  const len = readCheckedLength(memoryLinks, 'links');
   const copy: MemoryLinkV1[] = [];
   for (let i = 0; i < len; i += 1) {
-    if (memoryLinks.length !== len) {
-      throw new Error('Memory links array mutated during traversal.');
+    assertLengthUnchanged(memoryLinks, len, 'links');
+    let hasIdx = false;
+    try {
+      hasIdx = hasOwn(memoryLinks, i);
+    } catch {
+      throw new Error('Memory links element could not be inspected.');
     }
-    if (!hasOwn(memoryLinks, i)) {
+    if (!hasIdx) {
       throw new Error('Memory links must not contain sparse holes.');
     }
-    const link = memoryLinks[i];
-    if (memoryLinks.length !== len) {
-      throw new Error('Memory links array mutated during traversal.');
+    let link: unknown;
+    try {
+      link = memoryLinks[i];
+    } catch {
+      throw new Error('Memory links element could not be read.');
     }
+    assertLengthUnchanged(memoryLinks, len, 'links');
     if (!isPlainObject(link)) {
       throw new Error('Memory link must be a plain object.');
     }
-    const ts = ownField(link, 'ts');
+    const ts = readOwnField(
+      link,
+      'ts',
+      'Memory link timestamp could not be read.'
+    );
     if (typeof ts !== 'number' || !Number.isFinite(ts) || Object.is(ts, -0)) {
       throw new Error('Memory link timestamp must be a finite number.');
     }
-    const version = ownField(link, 'version');
-    const actor = ownField(link, 'actor');
-    const relation = ownField(link, 'relation');
-    const from = ownField(link, 'from');
-    const to = ownField(link, 'to');
-    const id = ownField(link, 'id');
-    const confidence = ownField(link, 'confidence');
-    if (memoryLinks.length !== len) {
-      throw new Error('Memory links array mutated during traversal.');
-    }
+    const version = readOwnField(
+      link,
+      'version',
+      'Memory link version could not be read.'
+    );
+    const actor = readOwnField(
+      link,
+      'actor',
+      'Memory link actor could not be read.'
+    );
+    const relation = readOwnField(
+      link,
+      'relation',
+      'Memory link relation could not be read.'
+    );
+    const from = readOwnField(
+      link,
+      'from',
+      'Memory link from could not be read.'
+    );
+    const to = readOwnField(link, 'to', 'Memory link to could not be read.');
+    const id = readOwnField(link, 'id', 'Memory link id could not be read.');
+    const confidence = readOwnField(
+      link,
+      'confidence',
+      'Memory link confidence could not be read.'
+    );
+    assertLengthUnchanged(memoryLinks, len, 'links');
     if (version !== undefined && version !== 1) {
       throw new Error('Memory link version must be 1.');
     }
@@ -454,12 +612,10 @@ function sortedLinks(memoryLinks: ReadonlyArray<MemoryLinkV1>): MemoryLinkV1[] {
       ...(confidence !== undefined ? { confidence } : {}),
     });
   }
-  if (memoryLinks.length !== len) {
-    throw new Error('Memory links array mutated during traversal.');
-  }
+  assertLengthUnchanged(memoryLinks, len, 'links');
   return copy.sort(
     (a, b) =>
-      a.ts - b.ts ||
+      (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0) ||
       compareCodeUnits(a.actor, b.actor) ||
       compareCodeUnits(a.relation, b.relation) ||
       compareCodeUnits(a.to, b.to) ||
