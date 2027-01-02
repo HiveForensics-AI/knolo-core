@@ -5,6 +5,8 @@ import type { VqfByteWriter } from './byte_writer.js';
  * Strictly increasing unsigned integers: first value plus one, then positive
  * deltas, with an explicit count. Bounds are checked before arithmetic.
  */
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
 export function writeIncreasingUIntList(
   values: number[],
   writer: VqfByteWriter
@@ -13,8 +15,11 @@ export function writeIncreasingUIntList(
   writer.writeUVarint(values.length);
   let previous = -1;
   for (let i = 0; i < values.length; i++) {
+    if (!HAS_OWN.call(values, i)) {
+      throw new RangeError('Invalid VQF integer list value.');
+    }
     const value = values[i];
-    if (!Number.isSafeInteger(value) || value < 0) {
+    if (!Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) {
       throw new RangeError('Invalid VQF integer list value.');
     }
     if (i === 0) {
@@ -36,12 +41,29 @@ export function readIncreasingUIntList(
   reader: VqfByteReader,
   options: { maxCount: number; maxValue: number }
 ): number[] {
-  const maxCount = options.maxCount;
-  const maxValue = options.maxValue;
-  if (!Number.isSafeInteger(maxCount) || maxCount < 0) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new RangeError('Invalid VQF integer list options.');
+  }
+  const maxCount = HAS_OWN.call(options, 'maxCount')
+    ? options.maxCount
+    : undefined;
+  const maxValue = HAS_OWN.call(options, 'maxValue')
+    ? options.maxValue
+    : undefined;
+  if (
+    typeof maxCount !== 'number' ||
+    !Number.isSafeInteger(maxCount) ||
+    maxCount < 0 ||
+    Object.is(maxCount, -0)
+  ) {
     throw new RangeError('Invalid VQF integer list count limit.');
   }
-  if (!Number.isSafeInteger(maxValue) || maxValue < 0) {
+  if (
+    typeof maxValue !== 'number' ||
+    !Number.isSafeInteger(maxValue) ||
+    maxValue < 0 ||
+    Object.is(maxValue, -0)
+  ) {
     throw new RangeError('Invalid VQF integer list value limit.');
   }
   const count = reader.readUVarintNumber(maxCount);
