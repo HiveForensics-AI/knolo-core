@@ -16,6 +16,9 @@ export function findLowestByteOffset(
   source: Uint8Array,
   target: Uint8Array
 ): number | undefined {
+  if (!(source instanceof Uint8Array) || !(target instanceof Uint8Array)) {
+    throw new TypeError('Expected VQF byte offset operands to be Uint8Array.');
+  }
   if (target.length > source.length) return undefined;
   outer: for (
     let offset = 0;
@@ -54,8 +57,24 @@ export class VqfByteStore {
     input: Iterable<Uint8Array>,
     options: VqfByteFactoringOptions = {}
   ): VqfByteStore {
+    if (
+      input === null ||
+      typeof input !== 'object' ||
+      typeof (input as Iterable<Uint8Array>)[Symbol.iterator] !== 'function'
+    ) {
+      throw new TypeError('Expected VQF byte store input to be an iterable collection.');
+    }
     const limits = tableLimits(options);
-    const hash = options.candidateHash ?? sha256Hex;
+    const ownCandidateHash =
+      options &&
+      typeof options === 'object' &&
+      Object.prototype.hasOwnProperty.call(options, 'candidateHash')
+        ? options.candidateHash
+        : undefined;
+    if (ownCandidateHash !== undefined && typeof ownCandidateHash !== 'function') {
+      throw new TypeError('VQF candidateHash option must be a function.');
+    }
+    const hash = ownCandidateHash ?? sha256Hex;
     const candidates = new Map<string, Uint8Array[]>();
     const references: Uint8Array[] = [];
     const unique: Uint8Array[] = [];
@@ -71,7 +90,7 @@ export class VqfByteStore {
       logicalBytes += inputBytes.length;
       // Own bytes before retaining; Buffer inputs must not alias their source.
       const bytes = Uint8Array.from(inputBytes);
-      const key = hash(options.candidateHash ? bytes.slice() : bytes);
+      const key = hash(ownCandidateHash ? bytes.slice() : bytes);
       const bucket = candidates.get(key) ?? [];
       let blob = bucket.find(
         (candidate) => compareBytes(candidate, bytes) === 0
