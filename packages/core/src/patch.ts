@@ -306,8 +306,13 @@ export function makeContextPatch(
   };
 }
 
+// Most languages put a space after the stop. Chinese and Japanese do not, but
+// their stop can also stand inside a quote (「行く。」と言った), which goes on.
+const FIRST_SENTENCE =
+  /^(.{10,200}?(?:[.!?।؟۔](?=\s)|[。！？｡](?![。！？｡」』）”’])))/;
+
 function firstSentence(text: string): string {
-  const m = text.match(/^(.{10,200}?[.!?])\s/);
+  const m = text.match(FIRST_SENTENCE);
   if (m) return m[1];
   return prefix(text, 160);
 }

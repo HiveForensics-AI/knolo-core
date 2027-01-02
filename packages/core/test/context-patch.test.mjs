@@ -28,6 +28,26 @@ test('background fallback keeps the 160-unit limit without adding an ellipsis', 
   assert.deepEqual(patch('Launch 🚀 today! More details.').background, ['Launch 🚀 today!']);
 });
 
+test('background ends at the first sentence in other scripts', () => {
+  for (const [first, rest] of [
+    ['返金は三日以内に行われます。', '領収書が必要です。'],
+    ['退款将在三个工作日内完成。', '请保留收据。'],
+    ['本当に三日で返金されますか？', 'はい、されます。'],
+    ['係員は「三日以内です。」と答えた。', '領収書が必要です。'],
+    ['まさか三日で返金されるとは！？', '驚きました。'],
+    ['환불은 3일 안에 됩니다.', ' 영수증이 필요합니다.'],
+    ['धनवापसी में तीन दिन लगते हैं।', ' रसीद रखें।'],
+    ['هل يستغرق رد المبلغ ثلاثة أيام؟', ' نعم.'],
+  ]) {
+    const text = first + rest.repeat(20);
+    assert.deepEqual(patch(text).background, [first]);
+    assert.deepEqual(patch(first).background, [first]);
+  }
+  // Without a stop in the first 200 characters, the 160-unit limit applies.
+  const long = '返金'.repeat(101) + '。';
+  assert.deepEqual(patch(long).background, ['返金'.repeat(80)]);
+});
+
 test('context patch uses the same text value it validated', () => {
   let reads = 0;
   const hit = {
