@@ -243,6 +243,9 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
   `~/.vibe/config.toml` or `.vibe/config.toml` for the Mistral Vibe CLI. The
   server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
+- [DeepSeek Harness](integrations/deepseek-harness.md) — a `mcp-knolo` entry in
+  the DeepSeek Harness profile patch. The server does not listen on a port.
+  `@knolo/mcp@0.2.6` is the published command. A missing config fails closed.
 - [Box](box/README.md) — pinned V5 images of skills, opted-in notes, private
   memory, and capped session text on a Grok Bot computer. `@knolo/box` starts
   the existing read-only MCP server in one process. npm `latest` is `0.1.4`
