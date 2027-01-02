@@ -1,0 +1,64 @@
+{
+  "recordedWith": {
+    "mcp": "2.4.1"
+  },
+  "observations": {
+    "launch-command-missing": {
+      "error": "FileNotFoundError",
+      "message": "[Errno 2] No such file or directory: 'mcp-lab-no-such-command'"
+    },
+    "launch-exits-early": {
+      "error": "ConnectionClosedError",
+      "message": "Connection closed",
+      "code": -32000
+    },
+    "stdio-healthy": {
+      "connected": "2026-07-28"
+    },
+    "stdio-stdout-line": {
+      "connected": "2026-07-28"
+    },
+    "stdio-stdout-fragment": {
+      "connected": "2025-11-25"
+    },
+    "stdio-pretty-json": {
+      "error": "RequestTimeoutError",
+      "message": "Request 'initialize' timed out",
+      "code": -32001
+    },
+    "stdio-silent": {
+      "error": "RequestTimeoutError",
+      "message": "Request 'initialize' timed out",
+      "code": -32001
+    },
+    "era-default-client-modern-server": {
+      "connected": "2026-07-28"
+    },
+    "era-default-client-legacy-server": {
+      "connected": "2025-11-25"
+    },
+    "era-legacy-client-modern-server": {
+      "error": "MCPError",
+      "message": "Unsupported protocol version: 2025-11-25",
+      "code": -32022
+    },
+    "tool-unknown": {
+      "error": "MCPError",
+      "message": "Tool no_such_tool not found",
+      "code": -32602
+    },
+    "tool-invalid-arguments": {
+      "is_error": true,
+      "text": "Input validation error: Invalid arguments for tool echo: text: Invalid input: expected string, received number"
+    },
+    "tool-handler-throws": {
+      "is_error": true,
+      "text": "backend unavailable"
+    },
+    "tool-timeout": {
+      "error": "RequestTimeoutError",
+      "message": "Request 'tools/call' timed out",
+      "code": -32001
+    }
+  }
+}
