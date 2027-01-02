@@ -48,7 +48,7 @@ export async function POST(request) {
     title: kb.headings?.[hit.blockId] || hit.source || `Block ${hit.blockId}`,
     path: kb.docIds?.[hit.blockId] || hit.source,
     score: hit.score,
-    snippet: truncateSnippet(hit.text, 220),
+    snippet: truncateSnippet(relevantPart(hit.text, message, 220), 220),
   }));
 
   const answer =
@@ -59,4 +59,48 @@ export async function POST(request) {
       : 'I could not find relevant passages in /docs yet. Add docs and rebuild the pack.';
 
   return Response.json({ answer, hits });
+}
+
+// The pack has one block per file. Start at the part of the file with the most
+// different words of the question, where a long word counts more than "the".
+function relevantPart(text, question, maxUnits) {
+  if (text.replace(/\s+/g, ' ').length <= maxUnits) return text;
+  const wordsOf = (value) =>
+    [...value.matchAll(/[\p{L}\p{M}\p{N}]+/gu)].map((match) => ({
+      word: match[0]
+        .normalize('NFKD')
+        .replace(/\p{M}+/gu, '')
+        .toLowerCase(),
+      start: match.index,
+      end: match.index + match[0].length,
+    }));
+  const asked = new Set(wordsOf(question).map(({ word }) => word));
+  const found = wordsOf(text).filter(({ word }) => asked.has(word));
+
+  let best = { start: 0, end: 0, score: 0 };
+  for (let i = 0; i < found.length; i++) {
+    const { start } = found[i];
+    const seen = new Set();
+    let score = 0;
+    let end = start;
+    for (let j = i; j < found.length; j++) {
+      const match = found[j];
+      if (match.end - start > maxUnits) break;
+      if (seen.has(match.word)) continue;
+      seen.add(match.word);
+      score += Math.min(match.word.length, 8);
+      end = match.end;
+    }
+    // The same words from a later start: more room for the text behind them.
+    const tighter = score === best.score && end === best.end;
+    if (score > best.score || tighter) best = { start, end, score };
+  }
+
+  // Go back to the start of the line or sentence while the words still fit.
+  const earliest = Math.max(0, best.end - maxUnits);
+  const lead = text.slice(earliest, best.start);
+  const sentence = [...lead.matchAll(/\n\s*|[.!?]\s+/g)].at(-1);
+  if (sentence)
+    return text.slice(earliest + sentence.index + sentence[0].length);
+  return text.slice(earliest === 0 ? 0 : best.start);
 }
