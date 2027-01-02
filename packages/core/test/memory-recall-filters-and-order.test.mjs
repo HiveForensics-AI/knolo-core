@@ -63,6 +63,36 @@ test('recall returns empty results when only blank or empty filters are supplied
   assert.deepEqual(recall(cortex, '', { labels: [] }), []);
 });
 
+test('recall keeps the query when kind, label, namespace, or source filters are set', () => {
+  const cortex = makeCortexWithMemories();
+  const texts = (query, opts) =>
+    recall(cortex, query, opts).map((hit) => hit.text);
+
+  // Every filter lets both memories through.
+  for (const filter of [
+    { kind: 'note' },
+    { labels: 'ops' },
+    { namespace: 'team' },
+    { source: ['runbook', 'report'] },
+    { kind: 'note', labels: 'ops', namespace: 'team' },
+  ]) {
+    assert.deepEqual(texts('checklist', filter), [
+      'Alpha deployment checklist',
+    ]);
+    assert.deepEqual(texts('vacation', filter), []);
+    // Without a query the filter alone lists the memories.
+    assert.equal(texts('', filter).length, 2);
+  }
+
+  // A query can still match only the metadata of the filtered field.
+  assert.deepEqual(texts('runbook', { source: ['runbook', 'report'] }), [
+    'Alpha deployment checklist',
+  ]);
+  assert.deepEqual(texts('beta', { namespace: 'team' }), [
+    'Beta incident timeline',
+  ]);
+});
+
 test('recall orders tie-break IDs by UTF-16 code units rather than host locale', () => {
   const memories = [
     {
