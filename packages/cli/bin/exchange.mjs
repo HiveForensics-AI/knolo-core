@@ -185,13 +185,19 @@ export async function runExchangeCli(argv) {
         'Usage: knolo exchange discover <handle> [--registry <url>]'
       );
     const registry = resolveRegistryUrl({ value: flags.registry });
-    const response = await fetch(
-      registryApiUrl(registry, ['publishers', handle]),
-      {
+    const url = registryApiUrl(registry, ['publishers', handle]);
+    let response;
+    try {
+      response = await fetch(url, {
         redirect: 'error',
         signal: AbortSignal.timeout(DISCOVER_TIMEOUT_MS),
-      }
-    );
+      });
+    } catch (error) {
+      throw new Error(
+        `V5 exchange discover could not reach ${url.href}: ${fetchFailureReason(error)}.`,
+        { cause: error }
+      );
+    }
     if (!response.ok) {
       await response.body?.cancel?.().catch(() => {});
       throw new Error(
@@ -267,6 +273,25 @@ function isPlainRecord(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+// fetch rejects with only "fetch failed"; the network error is its cause.
+// Each read has its own try: a Proxy or a getter on the error can throw too.
+function fetchFailureReason(error) {
+  for (const read of [
+    () => error.cause.code,
+    () => error.cause.message,
+    () => error.message,
+    () => String(error),
+  ]) {
+    try {
+      const reason = read();
+      if (typeof reason === 'string' && reason) return reason;
+    } catch {
+      // Try the next, less specific text.
+    }
+  }
+  return 'unknown error';
 }
 
 function isValidAdvertisementUrl(value) {
