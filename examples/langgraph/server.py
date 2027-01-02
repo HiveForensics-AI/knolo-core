@@ -15,8 +15,8 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.sessions import StdioConnection
 
 PUBLISHED_PACKAGE = "@knolo/mcp@0.2.7"
-SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
-STATE_ROOT = re.compile(r"^sha256-[0-9a-f]{64}$")
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+STATE_ROOT = re.compile(r"sha256-[0-9a-f]{64}")
 
 
 def mcp_config_path() -> Path | None:
@@ -58,9 +58,9 @@ def pinned_mounts(config_path: Path) -> list[dict]:
             raise ValueError("knolo-mcp mount must be an object.")
         sha256 = mount.get("sha256")
         state_root = mount.get("stateRoot")
-        if not isinstance(sha256, str) or not SHA256_HEX.match(sha256):
+        if not isinstance(sha256, str) or not SHA256_HEX.fullmatch(sha256):
             raise ValueError("knolo-mcp mount must pin a sha256 digest.")
-        if not isinstance(state_root, str) or not STATE_ROOT.match(state_root):
+        if not isinstance(state_root, str) or not STATE_ROOT.fullmatch(state_root):
             raise ValueError("knolo-mcp mount must pin a sha256- stateRoot.")
         pins.append(
             {"id": mount.get("id"), "sha256": sha256, "stateRoot": state_root}

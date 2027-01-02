@@ -59,12 +59,18 @@ def build_graph(tools: list[BaseTool], pinned_state_roots: set[str]):
         )
         hits = body.get("hits")
         receipts = body.get("receipts")
-        if not isinstance(hits, list) or len(hits) != 1:
+        if not isinstance(hits, list) or not hits:
             raise ValueError(f"hits {hits!r}")
+        # Any number of hits is fine, but every hit must come from a
+        # pinned image; one unpinned hit fails the whole search.
+        for hit in hits:
+            if not isinstance(hit, dict):
+                raise ValueError(f"hit {hit!r}")
+            hit_root = hit.get("stateRoot")
+            if hit_root not in pinned_state_roots:
+                raise ValueError(f"hit stateRoot {hit_root!r} is not pinned")
         hit = hits[0]
         state_root = hit.get("stateRoot")
-        if state_root not in pinned_state_roots:
-            raise ValueError(f"hit stateRoot {state_root!r} is not pinned")
         if not isinstance(receipts, list) or not receipts:
             raise ValueError("missing receipt")
         receipt_id = receipts[0].get("receiptId")
