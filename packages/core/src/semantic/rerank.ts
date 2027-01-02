@@ -188,7 +188,13 @@ function minMax(values: number[]): number[] {
   if (values.length === 0) return values;
   const { min, max } = minMaxRange(values);
   if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return values.map(() => 1);
-  return values.map((v) => Math.min(1, Math.max(0, (v - min) / (max - min))));
+  const span = max - min;
+  if (Number.isFinite(span)) {
+    return values.map((v) => Math.min(1, Math.max(0, (v - min) / span)));
+  }
+  const halfMin = min * 0.5;
+  const halfSpan = max * 0.5 - halfMin;
+  return values.map((v) => Math.min(1, Math.max(0, (v * 0.5 - halfMin) / halfSpan)));
 }
 
 // Math.min(...values) passes every value as an argument and overflows the
