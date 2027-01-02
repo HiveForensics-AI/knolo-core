@@ -290,6 +290,27 @@ test('Markdown fences close only on a matching run with optional whitespace', ()
   }
 });
 
+test('Markdown headings inside supported HTML blocks do not split citations', () => {
+  for (const [lines, expected] of [
+    [
+      ['<!--', '# comment text', '-->', '# Outside', 'Following text'],
+      [
+        [1, 3],
+        [4, 5],
+      ],
+    ],
+    [
+      ['<div>', '# internal', '</div>', '', '# Outside', 'Following text'],
+      [
+        [1, 4],
+        [5, 6],
+      ],
+    ],
+  ]) {
+    assert.deepEqual(markdownRanges(lines), expected);
+  }
+});
+
 test('Markdown fence lookalikes do not swallow later headings', () => {
   for (const line of ['    ```', '~~', '```bad`info', 'inline ```']) {
     assert.deepEqual(markdownRanges([line, '## Heading']), [
