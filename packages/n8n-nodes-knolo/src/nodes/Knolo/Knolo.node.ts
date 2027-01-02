@@ -1,8 +1,20 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+  type BigIntStats,
+} from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
+import { types } from 'node:util';
 import type {
   KnoloCaller,
   KnoloOpenClawService as KnoloService,
@@ -17,6 +29,28 @@ import type {
   NodeOperationError as NodeOperationErrorType,
 } from 'n8n-workflow';
 
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+const MANIFEST_READ_CHUNK_BYTES = 65536;
+const KAR_GRAPH_READ_CHUNK_BYTES = 65536;
+const MAX_PLAN_DEPTH = 32;
+const MAX_PLAN_NODES = 10_000;
+const MAX_PLAN_KEYS = 2_000;
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
+const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+$/iu;
+
+const REFLECT_APPLY = Reflect.apply;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const WEAK_REF_DEREF = WeakRef.prototype.deref;
+const FINALIZATION_UNREGISTER = FinalizationRegistry.prototype.unregister;
+const URL_HREF_GET = Object.getOwnPropertyDescriptor(
+  URL.prototype,
+  'href'
+)?.get;
+const URL_SEARCH_PARAMS_HAS = URLSearchParams.prototype.has;
+const PROBE_TOKEN = Object.freeze({});
+
 const nodeRequire = createRequire(__filename);
 // n8n instantiates community nodes with require(). n8n-workflow's ESM build
 // uses extensionless imports, so this file loads the CommonJS entry.
@@ -27,8 +61,12 @@ const { NodeConnectionTypes, NodeOperationError } = nodeRequire(
 // named by its import export. require() of that file is on by default in
 // Node 22.12+ and 20.19+. Node 22.0 through 22.11 still throw ERR_REQUIRE_ESM.
 assertCanRequireKnoloModules();
-const { KNOLO_SEARCH_DESCRIPTION, KnoloOpenClawService, KnoloPluginError } =
-  nodeRequire(packageEntry('@knolo/tools')) as typeof import('@knolo/tools');
+const {
+  DEFAULT_MAX_IMAGE_BYTES,
+  KNOLO_SEARCH_DESCRIPTION,
+  KnoloOpenClawService,
+  KnoloPluginError,
+} = nodeRequire(packageEntry('@knolo/tools')) as typeof import('@knolo/tools');
 const karApi = nodeRequire(packageEntry('@knolo/core', 'kar')) as KarApi;
 const cortexApi = nodeRequire(
   packageEntry('@knolo/core', 'cortex')
@@ -501,6 +539,149 @@ function readConfig(tools: IExecuteFunctions): NodeSettings {
   };
 }
 
+function isPluginErrorValue(
+  error: unknown
+): error is InstanceType<typeof KnoloPluginError> {
+  try {
+    return error instanceof KnoloPluginError;
+  } catch {
+    return false;
+  }
+}
+
+function errnoCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  try {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeErrorMessage(error: unknown): string {
+  try {
+    if (error instanceof Error && typeof error.message === 'string') {
+      return error.message;
+    }
+  } catch {
+    return 'unknown error';
+  }
+  return 'unknown error';
+}
+
+async function readKarGraphBounded(
+  karGraphPath: string,
+  mountId: string,
+  maxBytes: number
+): Promise<Uint8Array> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    const preStat = await lstat(karGraphPath, { bigint: true });
+    if (preStat.isSymbolicLink()) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `KAR graph for ${mountId} must not be a symbolic link.`
+      );
+    }
+    if (!preStat.isFile()) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `KAR graph for ${mountId} must be a regular file.`
+      );
+    }
+    if (preStat.size > BigInt(maxBytes)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `KAR graph for ${mountId} exceeds ${maxBytes} bytes.`
+      );
+    }
+    const openFlags =
+      fsConstants.O_RDONLY |
+      (fsConstants.O_NOFOLLOW ?? 0) |
+      (fsConstants.O_NONBLOCK ?? 0);
+    try {
+      handle = await open(karGraphPath, openFlags);
+    } catch (error) {
+      if (errnoCode(error) === 'ELOOP') {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          `KAR graph for ${mountId} must not be a symbolic link.`
+        );
+      }
+      throw error;
+    }
+    const fdStat = await handle.stat({ bigint: true });
+    if (!fdStat.isFile()) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `KAR graph for ${mountId} must be a regular file.`
+      );
+    }
+    if (fdStat.dev !== preStat.dev || fdStat.ino !== preStat.ino) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `KAR graph for ${mountId} changed during open.`
+      );
+    }
+    if (fdStat.size > BigInt(maxBytes)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `KAR graph for ${mountId} exceeds ${maxBytes} bytes.`
+      );
+    }
+    if (!fsConstants.O_NOFOLLOW) {
+      const postStat = await lstat(karGraphPath, { bigint: true });
+      if (
+        postStat.isSymbolicLink() ||
+        !postStat.isFile() ||
+        postStat.dev !== fdStat.dev ||
+        postStat.ino !== fdStat.ino
+      ) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          `KAR graph for ${mountId} must not be a symbolic link or change during open.`
+        );
+      }
+    }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (true) {
+      const remaining = maxBytes - total + 1;
+      const want = Math.min(KAR_GRAPH_READ_CHUNK_BYTES, remaining);
+      const chunk = Buffer.alloc(want);
+      const { bytesRead } = await handle.read(chunk, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          `KAR graph for ${mountId} exceeds ${maxBytes} bytes.`
+        );
+      }
+      chunks.push(
+        bytesRead === chunk.length
+          ? chunk
+          : Buffer.from(chunk.subarray(0, bytesRead))
+      );
+    }
+    const combined = Buffer.concat(chunks, total);
+    return new Uint8Array(
+      combined.buffer,
+      combined.byteOffset,
+      combined.byteLength
+    );
+  } catch (error) {
+    if (isPluginErrorValue(error)) throw error;
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `Could not read KAR graph for ${mountId}: ${safeErrorMessage(error)}`
+    );
+  } finally {
+    await handle?.close();
+  }
+}
+
 async function pinKarGraph(
   service: KnoloService,
   settings: NodeSettings
@@ -513,18 +694,21 @@ async function pinKarGraph(
       `KAR graph for ${mountId} needs both a path and a SHA-256 pin.`
     );
   }
-  const authorized = service.readAuthorizedMount(mountId, { agentId });
-  let bytes: Uint8Array;
-  try {
-    bytes = new Uint8Array(await readFile(karGraphPath));
-  } catch (error) {
+  if (karGraphPath.includes('\0')) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      `Could not read KAR graph for ${mountId}: ${
-        error instanceof Error ? error.message : 'unknown error'
-      }`
+      `KAR graph path for ${mountId} must not contain NUL bytes.`
     );
   }
+  if (!path.isAbsolute(karGraphPath)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `KAR graph path for ${mountId} must be absolute.`
+    );
+  }
+  const authorized = service.readAuthorizedMount(mountId, { agentId });
+  const maxBytes = settings.plugin.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES;
+  const bytes = await readKarGraphBounded(karGraphPath, mountId, maxBytes);
   const graphSha256 = createHash('sha256').update(bytes).digest('hex');
   if (graphSha256 !== karGraphSha256) {
     throw new KnoloPluginError(
@@ -534,7 +718,7 @@ async function pinKarGraph(
   }
   let graph: unknown;
   try {
-    graph = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    graph = JSON.parse(UTF8_FATAL.decode(bytes)) as unknown;
   } catch {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
@@ -857,41 +1041,296 @@ function questionOf(answer: unknown, supplied: string): string {
   return '';
 }
 
-function requirePlan(plan: unknown): Record<string, unknown> {
-  if (!isRecord(plan)) {
-    throw new KnoloPluginError(
-      'QUERY_INVALID',
-      'KAR plan must be a JSON object.'
-    );
+function hasBuiltinBrand(value: object): boolean {
+  try {
+    if (ARRAY_IS_ARRAY(value)) return true;
+    if (ArrayBuffer.isView(value)) return true;
+    if (
+      types.isNativeError(value) ||
+      types.isDate(value) ||
+      types.isMap(value) ||
+      types.isSet(value) ||
+      types.isRegExp(value) ||
+      types.isPromise(value) ||
+      types.isWeakMap(value) ||
+      types.isWeakSet(value) ||
+      types.isBoxedPrimitive(value) ||
+      types.isAnyArrayBuffer(value) ||
+      types.isArrayBufferView(value) ||
+      types.isArgumentsObject(value) ||
+      types.isGeneratorObject(value) ||
+      types.isMapIterator(value) ||
+      types.isSetIterator(value) ||
+      types.isModuleNamespaceObject(value) ||
+      types.isCryptoKey(value) ||
+      types.isKeyObject(value) ||
+      types.isExternal(value)
+    ) {
+      return true;
+    }
+    if (value instanceof Error) return true;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
   }
-  assertPlanSize(plan);
-  return plan;
+  try {
+    REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+    return true;
+  } catch {
+    // Not a WeakRef.
+  }
+  try {
+    REFLECT_APPLY(FINALIZATION_UNREGISTER, value, [PROBE_TOKEN]);
+    return true;
+  } catch {
+    // Not a FinalizationRegistry.
+  }
+  if (URL_HREF_GET) {
+    try {
+      REFLECT_APPLY(URL_HREF_GET, value, []);
+      return true;
+    } catch {
+      // Not a URL.
+    }
+  }
+  try {
+    REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['']);
+    return true;
+  } catch {
+    // Not a URLSearchParams.
+  }
+  return false;
 }
 
-function assertPlanSize(plan: unknown): void {
+function invalidPlanError(): InstanceType<typeof KnoloPluginError> {
+  return new KnoloPluginError(
+    'QUERY_INVALID',
+    'KAR plan must be a JSON object.'
+  );
+}
+
+function planSizeError(): InstanceType<typeof KnoloPluginError> {
+  return new KnoloPluginError(
+    'QUERY_INVALID',
+    `KAR plan exceeds ${MAX_KAR_PLAN_BYTES} UTF-8 bytes.`
+  );
+}
+
+function chargePlanBytes(
+  budget: { bytes: number; nodes: number },
+  delta: number
+): void {
+  budget.bytes += delta;
+  if (budget.bytes > MAX_KAR_PLAN_BYTES) {
+    throw planSizeError();
+  }
+}
+
+function sanitizePlanValue(
+  value: unknown,
+  ancestors: Set<object>,
+  depth: number,
+  budget: { bytes: number; nodes: number }
+): unknown {
+  if (value === null) {
+    chargePlanBytes(budget, 4);
+    return null;
+  }
+  if (typeof value === 'boolean') {
+    chargePlanBytes(budget, value ? 4 : 5);
+    return value;
+  }
+  if (typeof value === 'string') {
+    chargePlanBytes(budget, Buffer.byteLength(value, 'utf8') + 2);
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || Object.is(value, -0)) {
+      throw invalidPlanError();
+    }
+    chargePlanBytes(budget, String(value).length);
+    return value;
+  }
+  if (typeof value !== 'object') {
+    throw invalidPlanError();
+  }
+  if (depth > MAX_PLAN_DEPTH) {
+    throw invalidPlanError();
+  }
+  budget.nodes += 1;
+  if (budget.nodes > MAX_PLAN_NODES) {
+    throw planSizeError();
+  }
+  if (ancestors.has(value)) {
+    throw invalidPlanError();
+  }
+
+  let isArr: boolean;
+  try {
+    isArr = ARRAY_IS_ARRAY(value);
+  } catch {
+    throw invalidPlanError();
+  }
+
+  ancestors.add(value);
+  try {
+    if (isArr) {
+      let proto: unknown;
+      let hasProtoOwn = false;
+      let hasToJsonOwn = false;
+      let hasTagOwn = false;
+      let len: unknown;
+      try {
+        proto = Object.getPrototypeOf(value);
+        hasProtoOwn = REFLECT_APPLY(HAS_OWN, value, ['__proto__']);
+        hasToJsonOwn = REFLECT_APPLY(HAS_OWN, value, ['toJSON']);
+        hasTagOwn = REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag]);
+        len = (value as unknown[]).length;
+      } catch {
+        throw invalidPlanError();
+      }
+      if (
+        proto !== Array.prototype ||
+        hasProtoOwn ||
+        hasToJsonOwn ||
+        hasTagOwn
+      ) {
+        throw invalidPlanError();
+      }
+      if (
+        typeof len !== 'number' ||
+        !Number.isSafeInteger(len) ||
+        len < 0 ||
+        Object.is(len, -0)
+      ) {
+        throw invalidPlanError();
+      }
+      if (len * 2 + 2 > MAX_KAR_PLAN_BYTES) {
+        throw planSizeError();
+      }
+      chargePlanBytes(budget, 2);
+      const out: unknown[] = [];
+      for (let index = 0; index < len; index += 1) {
+        if (index > 0) chargePlanBytes(budget, 1);
+        let present: boolean;
+        let item: unknown;
+        try {
+          present = REFLECT_APPLY(HAS_OWN, value, [index]);
+          item = present ? (value as unknown[])[index] : undefined;
+        } catch {
+          throw invalidPlanError();
+        }
+        if (!present) {
+          throw invalidPlanError();
+        }
+        out.push(sanitizePlanValue(item, ancestors, depth + 1, budget));
+      }
+      let endLen: unknown;
+      try {
+        endLen = (value as unknown[]).length;
+      } catch {
+        throw invalidPlanError();
+      }
+      if (!Object.is(endLen, len)) {
+        throw invalidPlanError();
+      }
+      return out;
+    }
+
+    let proto: unknown;
+    let hasProtoOwn = false;
+    let hasToJsonOwn = false;
+    try {
+      proto = Object.getPrototypeOf(value);
+      hasProtoOwn = REFLECT_APPLY(HAS_OWN, value, ['__proto__']);
+      hasToJsonOwn = REFLECT_APPLY(HAS_OWN, value, ['toJSON']);
+    } catch {
+      throw invalidPlanError();
+    }
+    if (proto !== Object.prototype && proto !== null) {
+      throw invalidPlanError();
+    }
+    if (hasProtoOwn || hasToJsonOwn || hasBuiltinBrand(value)) {
+      throw invalidPlanError();
+    }
+
+    let keys: string[];
+    try {
+      keys = Object.keys(value);
+    } catch {
+      throw invalidPlanError();
+    }
+    if (keys.length > MAX_PLAN_KEYS) {
+      throw planSizeError();
+    }
+    chargePlanBytes(budget, 2);
+    const out: Record<string, unknown> = {};
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      if (key === '__proto__' || key === 'toJSON') {
+        throw invalidPlanError();
+      }
+      if (index > 0) chargePlanBytes(budget, 1);
+      chargePlanBytes(budget, Buffer.byteLength(key, 'utf8') + 3);
+      let prop: unknown;
+      try {
+        prop = (value as Record<string, unknown>)[key];
+      } catch {
+        throw invalidPlanError();
+      }
+      const cloned = sanitizePlanValue(prop, ancestors, depth + 1, budget);
+      Object.defineProperty(out, key, {
+        value: cloned,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+function requirePlan(plan: unknown): Record<string, unknown> {
+  return assertPlanSize(plan);
+}
+
+function assertPlanSize(plan: unknown): Record<string, unknown> {
+  if (plan === null || typeof plan !== 'object') {
+    throw invalidPlanError();
+  }
+  let isArr: boolean;
+  try {
+    isArr = ARRAY_IS_ARRAY(plan);
+  } catch {
+    throw invalidPlanError();
+  }
+  if (isArr) {
+    throw invalidPlanError();
+  }
+  const sanitized = sanitizePlanValue(plan, new Set<object>(), 0, {
+    bytes: 0,
+    nodes: 0,
+  }) as Record<string, unknown>;
   let encoded: string;
   try {
-    const serialized = JSON.stringify(plan);
+    const serialized = JSON.stringify(sanitized);
     if (typeof serialized !== 'string') {
-      throw new KnoloPluginError(
-        'QUERY_INVALID',
-        'KAR plan must be a JSON object.'
-      );
+      throw invalidPlanError();
     }
     encoded = serialized;
   } catch (error) {
-    if (error instanceof KnoloPluginError) throw error;
-    throw new KnoloPluginError(
-      'QUERY_INVALID',
-      'KAR plan must be a JSON object.'
-    );
+    if (isPluginErrorValue(error)) throw error;
+    throw invalidPlanError();
   }
-  if (new TextEncoder().encode(encoded).length > MAX_KAR_PLAN_BYTES) {
-    throw new KnoloPluginError(
-      'QUERY_INVALID',
-      `KAR plan exceeds ${MAX_KAR_PLAN_BYTES} UTF-8 bytes.`
-    );
+  if (Buffer.byteLength(encoded, 'utf8') > MAX_KAR_PLAN_BYTES) {
+    throw planSizeError();
   }
+  return sanitized;
 }
 
 function dossierInput(value: unknown): KarDossierInput | undefined {
@@ -932,8 +1371,12 @@ function traceInput(tools: IExecuteFunctions, index: number): unknown {
 }
 
 function asKarQuery(error: unknown): unknown {
-  if (error instanceof karApi.KarError) {
-    return new KnoloPluginError('QUERY_INVALID', error.message);
+  try {
+    if (error instanceof karApi.KarError) {
+      return new KnoloPluginError('QUERY_INVALID', error.message);
+    }
+  } catch {
+    return new KnoloPluginError('QUERY_INVALID', 'KAR query failed.');
   }
   return error;
 }
@@ -980,8 +1423,12 @@ function itemValue(
 ): unknown {
   const json = tools.getInputData()[index]?.json;
   if (!json || typeof json !== 'object') return undefined;
-  if (!Object.hasOwn(json, name)) return undefined;
-  return json[name];
+  try {
+    if (!REFLECT_APPLY(HAS_OWN, json, [name])) return undefined;
+    return json[name];
+  } catch {
+    throw new KnoloPluginError('QUERY_INVALID', `${name} is not accessible.`);
+  }
 }
 
 function isProvided(value: unknown): boolean {
@@ -1000,7 +1447,12 @@ function parseJson(value: unknown, name: string): unknown {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
 }
 
 // Older saved workflows do not have these optional parameters. Leave an
@@ -1074,9 +1526,17 @@ function loadErrors(
 }
 
 function errorText(error: unknown): string {
-  if (error instanceof KnoloPluginError)
+  if (isPluginErrorValue(error)) {
     return `${error.code}: ${error.message}`;
-  return error instanceof Error ? error.message : String(error);
+  }
+  try {
+    if (error instanceof Error && typeof error.message === 'string') {
+      return error.message;
+    }
+    return String(error);
+  } catch {
+    return 'unknown error';
+  }
 }
 
 /** True when this Node can require() an ES module without a flag. */
@@ -1112,33 +1572,182 @@ function asNodeError(
   return wrapped;
 }
 
-function packageEntry(packageName: string, subpath = '.'): string {
-  const manifestPath = findManifest(packageName);
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
-    exports?: Record<string, { import?: string } | string | undefined>;
-  };
+function isStrictlyInside(parentDir: string, childPath: string): boolean {
+  const rel = path.relative(parentDir, childPath);
+  return (
+    rel !== '' &&
+    rel !== '..' &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(rel)
+  );
+}
+
+function isPlainManifestObject(
+  value: unknown
+): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
+}
+
+function readRegularFileSyncBounded(
+  filePath: string,
+  expected: BigIntStats,
+  maxBytes: number,
+  label: string
+): Buffer {
+  const openFlags =
+    fsConstants.O_RDONLY |
+    (fsConstants.O_NOFOLLOW ?? 0) |
+    (fsConstants.O_NONBLOCK ?? 0);
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, openFlags);
+    const fdStat = fstatSync(fd, { bigint: true });
+    if (!fdStat.isFile()) {
+      throw new Error(`${label} must be a regular file.`);
+    }
+    if (fdStat.dev !== expected.dev || fdStat.ino !== expected.ino) {
+      throw new Error(`${label} changed during open.`);
+    }
+    if (fdStat.size > BigInt(maxBytes)) {
+      throw new Error(`${label} exceeds ${maxBytes} bytes.`);
+    }
+    if (!fsConstants.O_NOFOLLOW) {
+      const postStat = lstatSync(filePath, { bigint: true });
+      if (
+        postStat.isSymbolicLink() ||
+        !postStat.isFile() ||
+        postStat.dev !== fdStat.dev ||
+        postStat.ino !== fdStat.ino
+      ) {
+        throw new Error(`${label} must be a regular file.`);
+      }
+    }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (true) {
+      const remaining = maxBytes - total + 1;
+      const want = Math.min(MANIFEST_READ_CHUNK_BYTES, remaining);
+      const chunk = Buffer.alloc(want);
+      const bytesRead = readSync(fd, chunk, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new Error(`${label} exceeds ${maxBytes} bytes.`);
+      }
+      chunks.push(
+        bytesRead === chunk.length
+          ? chunk
+          : Buffer.from(chunk.subarray(0, bytesRead))
+      );
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+export function resolvePackageEntry(
+  packageName: string,
+  subpath = '.',
+  searchFrom = __dirname
+): string {
+  if (
+    typeof packageName !== 'string' ||
+    packageName.includes('\0') ||
+    !PACKAGE_NAME_PATTERN.test(packageName)
+  ) {
+    throw new Error('Invalid package name.');
+  }
+  const segments = packageName.split('/');
+  if (segments.some((seg) => seg === '.' || seg === '..' || seg === '')) {
+    throw new Error(`Invalid package name: ${packageName}.`);
+  }
+  if (typeof subpath !== 'string' || subpath.includes('\0')) {
+    throw new Error(`Invalid package subpath for ${packageName}.`);
+  }
+  if (typeof searchFrom !== 'string' || searchFrom.includes('\0')) {
+    throw new Error(`Invalid search root for ${packageName}.`);
+  }
+  const manifestPath = findManifest(packageName, searchFrom);
+  const root = path.dirname(manifestPath);
+  const realRoot = realpathSync(root);
+  const manifestLstat = lstatSync(manifestPath, { bigint: true });
+  if (manifestLstat.isSymbolicLink() || !manifestLstat.isFile()) {
+    throw new Error(`${packageName} package manifest must be a regular file.`);
+  }
+  const realManifest = realpathSync(manifestPath);
+  if (!isStrictlyInside(realRoot, realManifest)) {
+    throw new Error(`${packageName} package manifest escapes the package.`);
+  }
+  const manifestBytes = readRegularFileSyncBounded(
+    manifestPath,
+    manifestLstat,
+    MAX_MANIFEST_BYTES,
+    `${packageName} package manifest`
+  );
+  const manifest = JSON.parse(UTF8_FATAL.decode(manifestBytes)) as unknown;
+  if (!isPlainManifestObject(manifest)) {
+    throw new Error(`${packageName} package manifest is invalid.`);
+  }
+  const exportsField = REFLECT_APPLY(HAS_OWN, manifest, ['exports'])
+    ? manifest.exports
+    : undefined;
   const key = subpath === '.' ? '.' : `./${subpath.replace(/^\.\//u, '')}`;
-  const exported = manifest.exports?.[key];
+  const exported =
+    isPlainManifestObject(exportsField) &&
+    REFLECT_APPLY(HAS_OWN, exportsField, [key])
+      ? exportsField[key]
+      : undefined;
   const relative =
     typeof exported === 'string'
       ? exported
-      : exported && typeof exported.import === 'string'
+      : isPlainManifestObject(exported) &&
+          REFLECT_APPLY(HAS_OWN, exported, ['import']) &&
+          typeof exported.import === 'string'
         ? exported.import
         : '';
   if (relative.length === 0) {
     throw new Error(`${packageName} has no import entry for ${key}.`);
   }
-  const root = path.dirname(manifestPath);
-  const entry = path.resolve(root, relative);
-  if (entry !== root && !entry.startsWith(`${root}${path.sep}`)) {
+  if (relative.includes('\0')) {
+    throw new Error(`${packageName} import entry must not contain NUL bytes.`);
+  }
+  if (path.isAbsolute(relative)) {
     throw new Error(`${packageName} import entry escapes the package.`);
   }
-  return entry;
+  const lexicalEntry = path.resolve(realRoot, relative);
+  if (!isStrictlyInside(realRoot, lexicalEntry)) {
+    throw new Error(`${packageName} import entry escapes the package.`);
+  }
+  let realEntry: string;
+  try {
+    realEntry = realpathSync(lexicalEntry);
+  } catch {
+    throw new Error(`${packageName} import entry cannot be resolved.`);
+  }
+  if (!isStrictlyInside(realRoot, realEntry)) {
+    throw new Error(`${packageName} import entry escapes the package.`);
+  }
+  if (!statSync(realEntry).isFile()) {
+    throw new Error(`${packageName} import entry must be a regular file.`);
+  }
+  return realEntry;
 }
 
-function findManifest(packageName: string): string {
+function packageEntry(packageName: string, subpath = '.'): string {
+  return resolvePackageEntry(packageName, subpath, __dirname);
+}
+
+function findManifest(packageName: string, searchFrom = __dirname): string {
   const segments = packageName.split('/');
-  let dir = __dirname;
+  let dir = searchFrom;
   while (true) {
     const candidate = path.join(
       dir,
