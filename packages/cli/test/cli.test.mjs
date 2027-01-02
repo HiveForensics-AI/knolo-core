@@ -2929,6 +2929,57 @@ test('query rejects missing flag values before using the default pack', (t) => {
   assert.equal(existsSync(path.join(cwd, '--json')), false);
 });
 
+test('query names the words that the pack does not have', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-unknown-words-'));
+  runCli(['init'], cwd);
+  writeFileSync(
+    path.join(cwd, 'docs/login.md'),
+    'Authentication and authorization for the Café team. Cache the session.'
+  );
+  runCli(['build'], cwd);
+  const lines = (question) => runCli(['query', question], cwd).split('\n');
+
+  assert.deepEqual(lines('Authentification?'), [
+    'No hits found.',
+    'The pack has no word "authentification". Close words: authentication',
+    '',
+  ]);
+  // A letter too few, one too many, a wrong one, and two swapped ones.
+  for (const [typed, close] of [
+    ['athentication', 'authentication'],
+    ['sesssion', 'session'],
+    ['authorisation', 'authorization'],
+    ['sessoin', 'session'],
+  ])
+    assert.ok(lines(typed)[1].endsWith(`Close words: ${close}`), typed);
+
+  // Short words and numbers get no guess. Accents do not count.
+  assert.deepEqual(lines('cash zebra 2027'), [
+    'No hits found.',
+    'Not in the pack: cash, zebra, 2027',
+    '',
+  ]);
+  assert.match(lines('cafe').join('\n'), /source: docs\/login\.md/);
+
+  // With hits, only a word that looks mistyped is worth a line.
+  const found = lines('please show the autorization cache');
+  assert.match(found[0], /^Top \d+ hit/);
+  assert.deepEqual(found.slice(-3), [
+    '',
+    'The pack has no word "autorization". Close words: authorization',
+    '',
+  ]);
+  assert.doesNotMatch(lines('the cache').join('\n'), /in the pack|no word/);
+
+  const json = (question) =>
+    JSON.parse(runCli(['query', question, '--json'], cwd)).unknownWords;
+  assert.deepEqual(json('zebra authentification'), [
+    { word: 'zebra', close: [] },
+    { word: 'authentification', close: ['authentication'] },
+  ]);
+  assert.deepEqual(json('the cache'), []);
+});
+
 test('query returns hit from sample doc', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-'));
   runCli(['init'], cwd);
