@@ -73,8 +73,11 @@ export const KNOWLEDGE_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSe
       // A bare TOKEN suffix also names tokenizer special tokens and token
       // counts (PAD_TOKEN = "<pad>", EOS_TOKEN, MAX_TOKEN = 512), which are
       // common in ML code samples and are not credentials.
+      // The lookahead skips a line that holds no secret itself: empty quotes,
+      // or only a read of an environment variable in shell or Python, such as
+      // $API_KEY, "${API_KEY:-}", os.getenv("API_KEY") or os.environ["API_KEY"].
       pattern:
-        /^[ \t]*(?:export[ \t]+)?(?:[A-Z][A-Z0-9]*_)*(?:SECRET|SECRET_KEY|API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_TOKEN|ACCESS_KEY|PRIVATE_KEY|(?<!(?:^|[ \t_])(?:PAD|UNK|BOS|EOS|SOS|EOT|SEP|CLS|MASK|START|END|STOP|SPECIAL|MAX|MIN|NUM)_)TOKEN|PASSWORD|PASSWD)[ \t]*=[ \t]*\S+|^[ \t]*(?:export[ \t]+)?DATABASE_URL[ \t]*=[ \t]*\S+/mu,
+        /^[ \t]*(?:export[ \t]+)?(?:(?:[A-Z][A-Z0-9]*_)*(?:SECRET|SECRET_KEY|API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_TOKEN|ACCESS_KEY|PRIVATE_KEY|(?<!(?:^|[ \t_])(?:PAD|UNK|BOS|EOS|SOS|EOT|SEP|CLS|MASK|START|END|STOP|SPECIAL|MAX|MIN|NUM)_)TOKEN|PASSWORD|PASSWD)|DATABASE_URL)[ \t]*=[ \t]*(?!(?:""|''|"?\$(?:[A-Z][A-Z0-9_]*|\{[A-Z][A-Z0-9_]*(?::?-)?\})"?|(?:os\.)?(?:getenv\(|environ\.get\(|environ\[)["'][A-Z][A-Z0-9_]*["'](?:,[ \t]*(?:""|''|None))?[)\]])[ \t]*(?:;[ \t]*)?$)\S+/mu,
     },
   ];
 

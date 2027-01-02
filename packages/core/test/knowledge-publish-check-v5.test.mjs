@@ -133,6 +133,45 @@ test('tokenizer and token-count constants in code samples are not secrets', () =
   }
 });
 
+test('a secret variable set to an empty string or read from the environment is not a finding', () => {
+  const lines = [
+    '```bash',
+    'API_KEY=""',
+    "export GITHUB_TOKEN=''",
+    'API_KEY=$OPENAI_API_KEY',
+    'OPENAI_API_KEY="${OPENAI_API_KEY:-}"',
+    '```',
+    '```python',
+    'OPENAI_API_KEY = os.environ["OPENAI_API_KEY"]',
+    "API_KEY = os.environ.get('API_KEY')",
+    'DATABASE_URL = os.getenv("DATABASE_URL", "")',
+    '```',
+  ];
+  for (const line of lines) {
+    assert.deepEqual(matchKnowledgePublishSecretsV5(line), [], line);
+  }
+  const report = check(image({ text: lines.join('\r\n') }));
+  assert.equal(report.ok, true);
+  assert.equal(report.findings.length, 0);
+  for (const sample of [
+    'API_KEY="abc123def456"',
+    'API_KEY=${API_KEY:-abc123def456}',
+    'API_KEY = os.getenv("API_KEY", "abc123def456")',
+    'API_KEY = os.getenv("abc123def456")',
+    'DB_PASSWORD=$ecret123',
+    'DATABASE_URL="postgres://$DB_USER:abc123@localhost/db"',
+    'API_KEY=""\nDB_PASSWORD=abc123def456',
+    // Takes milliseconds. It would be minutes if the spaces could match twice.
+    `API_KEY=""${' '.repeat(200_000)}x`,
+  ]) {
+    assert.deepEqual(
+      matchKnowledgePublishSecretsV5(sample),
+      ['env-secret'],
+      sample.slice(0, 80)
+    );
+  }
+});
+
 test('an email or home path in the chunk body is allowed', () => {
   const report = check(
     image({
