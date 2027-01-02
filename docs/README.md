@@ -248,6 +248,10 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
   the existing read-only MCP server in one process. npm `latest` is `0.1.4`
   and includes `export`. `0.1.1` includes `ensure-fresh` and has no `export`
   command. This tree is `0.1.4`.
+- [opcode](integrations/opcode.md) — an `mcpServers.knolo` entry that
+  opcode's MCP Manager imports from Claude Desktop configuration or adds
+  manually. The server does not listen on a port. `@knolo/mcp@0.2.6` is the
+  published command. A missing config fails closed.
 
 Architecture sources, future-version specifications, and internal planning
 records are kept local and are not part of the public repository. The
