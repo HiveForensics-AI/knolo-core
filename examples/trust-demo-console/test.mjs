@@ -48,6 +48,11 @@ test('trust demo passes, fails on answer or receipt edits, and resets', async (t
   assert.match(html, /does not prove that the content is true/);
   assert.doesNotMatch(html, /<script>alert/);
 
+  assert.match(
+    html,
+    /<textarea id="question">How long do we keep closed matter files\?<\/textarea>/
+  );
+
   const asked = await fetch(new URL('/api/ask', demo.url), {
     method: 'POST',
     headers: {
@@ -69,15 +74,41 @@ test('trust demo passes, fails on answer or receipt edits, and resets', async (t
   const edited = await fetch(new URL('/api/edit-answer', demo.url), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      answer: pass.answer.replace('seven', 'eight'),
-    }),
+    body: JSON.stringify({ changeWord: true }),
   });
   const editedBody = await edited.json();
+  assert.notEqual(editedBody.answer, pass.answer);
   assert.equal(editedBody.answerVerification?.ok, false);
   assert.match(editedBody.answerVerification?.reason ?? '', /digest|match/i);
 
   await fetch(new URL('/api/reset', demo.url), { method: 'POST' });
+  const secondQuestion = await fetch(new URL('/api/ask', demo.url), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      question: 'Who runs a conflict check before opening a matter?',
+    }),
+  });
+  const secondPass = await secondQuestion.json();
+  assert.match(secondPass.answer, /conflicts analyst/u);
+  const secondEdit = await fetch(new URL('/api/edit-answer', demo.url), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ changeWord: true }),
+  });
+  const secondEditBody = await secondEdit.json();
+  assert.notEqual(secondEditBody.answer, secondPass.answer);
+  assert.equal(secondEditBody.answerVerification?.ok, false);
+  const secondReset = await fetch(new URL('/api/reset', demo.url), {
+    method: 'POST',
+  });
+  assert.equal((await secondReset.json()).answerVerification?.ok, true);
+
+  const manual = await demo.editAnswer('A conflicts manager runs the check.');
+  assert.equal(manual.answer, 'A conflicts manager runs the check.');
+  assert.equal(manual.answerVerification?.ok, false);
+  await demo.reset();
+
   const tampered = await fetch(new URL('/api/tamper-receipt', demo.url), {
     method: 'POST',
   });
@@ -99,4 +130,41 @@ test('trust demo passes, fails on answer or receipt edits, and resets', async (t
     .update(readFileSync(packPath))
     .digest('hex');
   assert.equal(after, before);
+});
+
+test('custom packs stay extractive and no-answer states stay disabled', async (t) => {
+  const clinicPack = path.resolve(
+    here,
+    '../clinic-starter-pack/verification/skills.v5'
+  );
+  const demo = await startTrustDemo({ pack: clinicPack, port: 0 });
+  t.after(() => demo.close());
+
+  const page = await fetch(demo.url);
+  const html = await page.text();
+  assert.match(html, /No prepared questions for this pack/u);
+  assert.doesNotMatch(html, /closed matter files/u);
+  const state = await (await fetch(new URL('/api/state', demo.url))).json();
+  assert.deepEqual(state.lockHistory.packs, {});
+  const custom = await demo.ask('How long do we keep closed matter files?');
+  assert.equal(custom.mode, 'extractive');
+  assert.doesNotMatch(custom.answer, /seven years/u);
+  assert.ok(custom.answer);
+  assert.ok(custom.citation.includes(custom.answer));
+  assert.match(custom.citation, /source: skills\//u);
+  assert.doesNotMatch(custom.answer, /^(source|locator): /mu);
+  assert.equal(custom.answerVerification?.ok, true);
+
+  const abstain = await demo.ask(
+    'xylophonequasar nebulaflux treaty withholding'
+  );
+  assert.equal(abstain.mode, 'abstain');
+  assert.equal(abstain.answer, '');
+  assert.equal(abstain.citation, '');
+  assert.equal(abstain.canEdit, false);
+  assert.equal(abstain.answerVerification, null);
+  await assert.rejects(demo.changeAnswerWord(), /No answer is available/u);
+  const reset = await demo.reset();
+  assert.equal(reset.mode, 'abstain');
+  assert.equal(reset.verification?.ok, true);
 });

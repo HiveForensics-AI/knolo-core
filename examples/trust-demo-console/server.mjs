@@ -70,29 +70,33 @@ export async function startTrustDemo(options = {}) {
   const pathById = new Map(
     image.objects.map((object) => [object.id, object.meta?.path ?? ''])
   );
-  const questions = existsSync(defaultQuestions)
-    ? JSON.parse(readFileSync(defaultQuestions, 'utf8')).questions
-    : [];
+  const useDefaultPack = packPath === defaultPack;
+  const questions =
+    useDefaultPack && existsSync(defaultQuestions)
+      ? JSON.parse(readFileSync(defaultQuestions, 'utf8')).questions
+      : [];
   const lockPath = path.join(workDir, 'knolo.lock.json');
   writeFileSync(
     lockPath,
     `${JSON.stringify(
       {
         registry: 'https://hub.knolo.dev',
-        packs: {
-          'hiveforensicsai/legal-starter': {
-            version: '1.0.0',
-            sha256: byteSha256,
-            stateRoot: image.stateRoot,
-            history: [
-              {
-                version: '0.9.0',
-                sha256: '0'.repeat(64),
-                replacedAt: '2026-12-15T00:00:00.000Z',
+        packs: useDefaultPack
+          ? {
+              'hiveforensicsai/legal-starter': {
+                version: '1.0.0',
+                sha256: byteSha256,
+                stateRoot: image.stateRoot,
+                history: [
+                  {
+                    version: '0.9.0',
+                    sha256: '0'.repeat(64),
+                    replacedAt: '2026-12-15T00:00:00.000Z',
+                  },
+                ],
               },
-            ],
-          },
-        },
+            }
+          : {},
       },
       null,
       2
@@ -141,8 +145,13 @@ export async function startTrustDemo(options = {}) {
       sample && !sample.abstain
         ? (sample.acceptedAnswers?.[0] ?? sample.expectedAnswer)
         : '';
-    const answer = prepared || hit?.excerpt || '';
-    const mode = prepared ? 'prepared' : hit ? 'extractive' : 'abstain';
+    // Box prepends the source and locator to the passage. Keep them in the citation.
+    const passage = (hit?.excerpt ?? '').replace(
+      /^source: .+\nlocator: .+\n(?:when: .+\n)?(?:agent: .+\n)?\n/u,
+      ''
+    );
+    const answer = prepared || passage;
+    const mode = prepared ? 'prepared' : passage ? 'extractive' : 'abstain';
     const receiptId = search.receipts?.[0]?.receiptId ?? hit?.receiptId ?? '';
     state.question = text;
     state.answer = answer;
@@ -199,13 +208,19 @@ export async function startTrustDemo(options = {}) {
   }
 
   async function editAnswer(nextAnswer) {
-    if (!state.verifiedAnswerPath) {
-      throw new Error('Ask a question first.');
+    if (!state.answerPath || !state.verifiedAnswerPath) {
+      throw new Error('No answer is available to edit.');
     }
-    state.answer = String(nextAnswer ?? '');
+    const answer = String(nextAnswer ?? '');
+    if (!answer.trim()) throw new Error('An edited answer cannot be empty.');
+    state.answer = answer;
     writeFileSync(state.answerPath, `${state.answer}\n`);
     await refreshVerification();
     return snapshot();
+  }
+
+  async function changeAnswerWord() {
+    return editAnswer(changeOneWord(state.answer));
   }
 
   async function tamperReceipt() {
@@ -373,6 +388,9 @@ export async function startTrustDemo(options = {}) {
       pack: { byteSha256, stateRoot: image.stateRoot },
       verification: state.verification,
       answerVerification: state.answerVerification,
+      canEdit: Boolean(
+        state.answer && state.answerPath && state.verifiedAnswerPath
+      ),
       note: 'Verification shows that the answer and evidence match what was recorded. It does not prove that the content is true.',
     };
   }
@@ -410,7 +428,12 @@ export async function startTrustDemo(options = {}) {
       }
       if (req.method === 'POST' && url.pathname === '/api/edit-answer') {
         const body = await readBody(req);
-        json(res, await editAnswer(body.answer));
+        json(
+          res,
+          body.changeWord === true
+            ? await changeAnswerWord()
+            : await editAnswer(body.answer)
+        );
         return;
       }
       if (req.method === 'POST' && url.pathname === '/api/tamper-receipt') {
@@ -476,6 +499,7 @@ export async function startTrustDemo(options = {}) {
     close,
     ask,
     editAnswer,
+    changeAnswerWord,
     tamperReceipt,
     reset,
     snapshot,
@@ -494,13 +518,16 @@ function allowedOrigin(origin, port) {
 }
 
 function renderPage(questions, state) {
-  const options = questions
-    .filter((item) => !item.abstain)
+  const samples = questions.filter((item) => !item.abstain);
+  const initialQuestion = state.question || samples[0]?.question || '';
+  const options = samples
     .map(
       (item) =>
-        `<option value="${escapeHtml(item.question)}">${escapeHtml(item.question)}</option>`
+        `<option value="${escapeHtml(item.question)}"${item.question === initialQuestion ? ' selected' : ''}>${escapeHtml(item.question)}</option>`
     )
     .join('');
+  const sampleOptions =
+    options || '<option value="">No prepared questions for this pack</option>';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -517,15 +544,16 @@ function renderPage(questions, state) {
   <h1>Knolo trust demo</h1>
   <p class="note">Verification shows that the answer and evidence match what was recorded. It does not prove that the content is true.</p>
   <label>Sample question
-    <select id="sample">${options}</select>
+    <select id="sample"${options ? '' : ' disabled'}>${sampleOptions}</select>
   </label>
   <label>Question
-    <textarea id="question">${escapeHtml(state.question)}</textarea>
+    <textarea id="question">${escapeHtml(initialQuestion)}</textarea>
   </label>
   <button id="ask" type="button">Ask</button>
   <h2>Answer <span id="mode"></span></h2>
-  <textarea id="answer">${escapeHtml(state.answer)}</textarea>
-  <button id="edit" type="button">Change one word of the answer</button>
+  <p>Edit a word yourself or use the button to change one automatically.</p>
+  <textarea id="answer"${state.canEdit ? '' : ' readonly'}>${escapeHtml(state.answer)}</textarea>
+  <button id="edit" type="button"${state.canEdit ? '' : ' disabled'}>Change one word of the answer</button>
   <button id="tamper" type="button">Change one byte of the receipt</button>
   <button id="reset" type="button">Reset</button>
   <p><a href="/api/report">Download evidence report</a></p>
@@ -544,16 +572,20 @@ function renderPage(questions, state) {
         body: JSON.stringify(body ?? {}),
       });
       const data = await response.json();
-      answer.value = data.answer ?? answer.value;
-      document.getElementById('mode').textContent = data.mode ? '(' + data.mode + ')' : '';
       status.textContent = JSON.stringify(data, null, 2);
+      if (!response.ok) return;
+      answer.value = data.answer;
+      answer.defaultValue = data.answer;
+      answer.readOnly = !data.canEdit;
+      document.getElementById('edit').disabled = !data.canEdit;
+      document.getElementById('mode').textContent = data.mode ? '(' + data.mode + ')' : '';
     }
     document.getElementById('ask').addEventListener('click', () => post('/api/ask', { question: question.value }));
-    document.getElementById('edit').addEventListener('click', () => {
-      const next = answer.value.replace(/seven/, 'eight') || (answer.value + ' changed');
-      answer.value = next;
-      post('/api/edit-answer', { answer: next });
-    });
+    document.getElementById('edit').addEventListener('click', () =>
+      post('/api/edit-answer', answer.value === answer.defaultValue
+        ? { changeWord: true }
+        : { answer: answer.value })
+    );
     document.getElementById('tamper').addEventListener('click', () => post('/api/tamper-receipt'));
     document.getElementById('reset').addEventListener('click', () => post('/api/reset'));
   </script>
@@ -596,6 +628,16 @@ function readBody(req) {
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+function changeOneWord(answer) {
+  const edited = answer.replace(/\bseven\b/u, 'eight');
+  if (edited !== answer) return edited;
+  const match = /\p{L}[\p{L}\p{N}'’-]*/u.exec(answer);
+  if (!match) return `${answer} altered`;
+  const replacement =
+    match[0].toLowerCase() === 'altered' ? 'changed' : 'altered';
+  return answer.replace(match[0], replacement);
 }
 
 function escapeHtml(value) {
