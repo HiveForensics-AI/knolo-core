@@ -1,8 +1,5 @@
-import {
-  mountKnowledgeImageV5,
-  query,
-  queryKnowledgeImageV5,
-} from '@knolo/core';
+import { mountKnowledgeImageV5, query } from '@knolo/core';
+import { searchV5Passages } from './v5-search.js';
 
 export class Document {
   constructor({ pageContent, metadata = {} }) {
@@ -80,12 +77,11 @@ export class KnoLoRetriever {
     const topK = validateTopK(this.topK);
     if (!queryText.trim()) return [];
     const image = await this._getImage();
-    const result = queryKnowledgeImageV5(
-      image,
-      `FROM * SEARCH "${escapeEqlString(queryText)}" LIMIT ${Math.min(topK, 1000)}`
-    );
+    // Migrated images also hold a source copy of each chunk and raw JSON
+    // objects. Only chunks are passages.
+    const passages = searchV5Passages(image, queryText, Math.min(topK, 1000));
     const objects = new Map(image.objects.map((object) => [object.id, object]));
-    return result.hits.map((hit) => {
+    return passages.map(({ hit, result, match }) => {
       const object = objects.get(hit.objectId);
       return new Document({
         pageContent: object ? new TextDecoder().decode(object.bytes) : '',
@@ -96,6 +92,7 @@ export class KnoLoRetriever {
           source: null,
           namespace: null,
           compatibility: 'knowledge-image-v5',
+          match,
           v5Query: {
             version: result.version,
             stateRoot: result.stateRoot,
@@ -113,8 +110,4 @@ function validateTopK(topK) {
     throw new RangeError('KnoLoRetriever topK must be a positive safe integer.');
   }
   return topK;
-}
-
-function escapeEqlString(value) {
-  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 }
