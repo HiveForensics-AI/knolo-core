@@ -344,6 +344,84 @@ function policyRuleKey(rule: KnowledgePolicyRuleV1): string {
   return `${rule.effect}\0${rule.action}\0${rule.principal ?? ''}\0${rule.kind?.toLowerCase() ?? ''}`;
 }
 
+/**
+ * Encode a new object for its id. The encoder does not know which object it was
+ * given, so on failure the error names the object, the field and the value.
+ */
+function encodeNewObject(body: CborValue, index: number): Uint8Array {
+  try {
+    return canonicalCbor(body);
+  } catch (error) {
+    let message: string | undefined;
+    try {
+      // Metadata can hold a getter that throws anything: only an encoder error
+      // is explained.
+      const reason = error instanceof Error ? error.message : '';
+      if (reason.includes('V5 CBOR'))
+        message = explainEncodingError(body, `objects[${index}]`, reason);
+    } catch {
+      // The error or the value cannot be read again: pass the error on.
+    }
+    throw message === undefined ? error : new Error(message);
+  }
+}
+
+/**
+ * Go down from a value that cannot be encoded to the innermost one. The caller
+ * catches everything that reading a foreign value throws here.
+ */
+function explainEncodingError(
+  value: unknown,
+  path: string,
+  reason: string,
+  seen = new Set<unknown>()
+): string {
+  if (!seen.has(value)) {
+    seen.add(value);
+    for (const [step, child] of childValues(value)) {
+      try {
+        canonicalCbor(child as CborValue);
+      } catch (error) {
+        return explainEncodingError(
+          child,
+          path + step,
+          (error as Error).message,
+          seen
+        );
+      }
+    }
+  }
+  return `${path} (${nameValue(value)}) cannot be stored: ${reason}`;
+}
+
+/** One value at a time: a sparse array can have a length of 4 billion. */
+function* childValues(value: unknown): Generator<[string, unknown]> {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      // The encoder refuses the array for this hole.
+      if (!Object.prototype.hasOwnProperty.call(value, i)) return;
+      yield [`[${i}]`, value[i]];
+    }
+    return;
+  }
+  if (typeof value !== 'object' || value === null) return;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return;
+  for (const [key, item] of Object.entries(value))
+    yield [
+      /^[A-Za-z_$][\w$]*$/.test(key) ? `.${key}` : `[${JSON.stringify(key)}]`,
+      item,
+    ];
+}
+
+function nameValue(value: unknown): string {
+  if (typeof value === 'number')
+    return Object.is(value, -0) ? '-0' : String(value);
+  if (typeof value !== 'object' || value === null) return typeof value;
+  const name = (value.constructor as { name?: unknown } | undefined)?.name;
+  return typeof name === 'string' && name !== '' ? name : 'object';
+}
+
 export type KnowledgeImageVerification = {
   valid: true;
   stateRoot: Digest;
@@ -366,6 +444,8 @@ export function createKnowledgeImageV5(
   options: CreateKnowledgeImageOptions
 ): KnowledgeImageV5 {
   const base = options.baseImage;
+  // The place in options.objects, for an error about one of them.
+  let position = 0;
   const actor =
     options.actor ?? (base ? 'knolo-transaction' : 'knolo-migration');
   const parents = options.parents
@@ -380,9 +460,11 @@ export function createKnowledgeImageV5(
       bytes,
       meta: input.meta as unknown as CborValue,
     } as CborValue;
-    const id = input.id ?? digestDomain('object', canonicalCbor(body));
-    if (id !== digestDomain('object', canonicalCbor(body)))
+    const id =
+      input.id ?? digestDomain('object', encodeNewObject(body, position));
+    if (id !== digestDomain('object', encodeNewObject(body, position)))
       throw new Error('Object id does not match canonical payload.');
+    position += 1;
     return {
       id,
       kind: input.kind,
