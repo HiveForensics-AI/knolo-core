@@ -5,7 +5,11 @@ import {
   type CborValue,
   type Digest,
 } from './knowledge_image_v5.js';
-import { verifyKnowledgeRunV1, type KnowledgeRunV1 } from './knowledge_run_v5.js';
+import {
+  deserializeKnowledgeRunV1,
+  serializeKnowledgeRunV1,
+  type KnowledgeRunV1,
+} from './knowledge_run_v5.js';
 
 export type KnowledgeRunAuthorityEnvelopeV1 = {
   version: 1;
@@ -56,30 +60,82 @@ export function runAuthorityRootV1(envelope: KnowledgeRunAuthorityEnvelopeV1): D
 
 export function verifyKnowledgeRunAuthorityV5(run: KnowledgeRunV1, envelope: KnowledgeRunAuthorityEnvelopeV1, options: KnowledgeRunAuthorityVerificationOptionsV1): KnowledgeRunAuthorityVerificationV1 {
   const verifiedOptions = validateOptions(options);
-  verifyKnowledgeRunV1(run);
+  const verifiedRun = snapshotVerifiedRun(run);
   const snapshot = validateAndSnapshotEnvelope(envelope, verifiedOptions.now);
-  assertBinding(run, snapshot, verifiedOptions.expectedKeyringRoot);
-  const key = verifiedOptions.resolveKey(snapshot.issuer, snapshot.algorithm, snapshot.keyId);
-  if (!(key instanceof Uint8Array) || key.length === 0) throw new Error('V5 run authority signature verification failed.');
+  assertBinding(verifiedRun, snapshot, verifiedOptions.expectedKeyringRoot);
+  const key = copyNonDetachedUint8Array(verifiedOptions.resolveKey(snapshot.issuer, snapshot.algorithm, snapshot.keyId));
+  if (!key || key.length === 0) throw new Error('V5 run authority signature verification failed.');
   const payload = runAuthorityPayloadV1(snapshot);
   const verifiedResult = result(snapshot);
-  const verified = verifiedOptions.verifySignature(snapshot.algorithm, new Uint8Array(key), payload, new Uint8Array(snapshot.signature));
+  const verified = verifiedOptions.verifySignature(snapshot.algorithm, key, payload, new Uint8Array(snapshot.signature));
   if (verified !== true) throw new Error('V5 run authority signature verification failed.');
   return verifiedResult;
 }
 
 export async function verifyKnowledgeRunAuthorityV5Async(run: KnowledgeRunV1, envelope: KnowledgeRunAuthorityEnvelopeV1, options: KnowledgeRunAuthorityAsyncVerificationOptionsV1): Promise<KnowledgeRunAuthorityVerificationV1> {
   const verifiedOptions = validateOptions(options);
-  verifyKnowledgeRunV1(run);
+  const verifiedRun = snapshotVerifiedRun(run);
   const snapshot = validateAndSnapshotEnvelope(envelope, verifiedOptions.now);
-  assertBinding(run, snapshot, verifiedOptions.expectedKeyringRoot);
-  const key = verifiedOptions.resolveKey(snapshot.issuer, snapshot.algorithm, snapshot.keyId);
-  if (!(key instanceof Uint8Array) || key.length === 0) throw new Error('V5 run authority signature verification failed.');
+  assertBinding(verifiedRun, snapshot, verifiedOptions.expectedKeyringRoot);
+  const key = copyNonDetachedUint8Array(verifiedOptions.resolveKey(snapshot.issuer, snapshot.algorithm, snapshot.keyId));
+  if (!key || key.length === 0) throw new Error('V5 run authority signature verification failed.');
   const payload = runAuthorityPayloadV1(snapshot);
   const verifiedResult = result(snapshot);
-  const verified = await verifiedOptions.verifySignature(snapshot.algorithm, new Uint8Array(key), payload, new Uint8Array(snapshot.signature));
+  const verified = await verifiedOptions.verifySignature(snapshot.algorithm, key, payload, new Uint8Array(snapshot.signature));
   if (verified !== true) throw new Error('V5 run authority signature verification failed.');
   return verifiedResult;
+}
+
+function snapshotVerifiedRun(run: KnowledgeRunV1): KnowledgeRunV1 {
+  return deserializeKnowledgeRunV1(serializeKnowledgeRunV1(run));
+}
+
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object') return null;
+  try {
+    if (!ArrayBuffer.isView(value)) return null;
+    if (TYPED_ARRAY_TAG_BRAND && REFLECT_APPLY(TYPED_ARRAY_TAG_BRAND, value, []) !== 'Uint8Array') {
+      return null;
+    }
+    const buffer = TYPED_ARRAY_BUFFER_GETTER
+      ? (REFLECT_APPLY(TYPED_ARRAY_BUFFER_GETTER, value, []) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (ARRAY_BUFFER_DETACHED_GETTER) {
+      try {
+        if (REFLECT_APPLY(ARRAY_BUFFER_DETACHED_GETTER, buffer, []) === true) return null;
+      } catch {
+        /* SharedArrayBuffer */
+      }
+    }
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+      ? Number(REFLECT_APPLY(TYPED_ARRAY_BYTE_OFFSET_GETTER, value, []))
+      : (value as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
+      ? Number(REFLECT_APPLY(TYPED_ARRAY_BYTE_LENGTH_GETTER, value, []))
+      : (value as Uint8Array).byteLength;
+    const copy = new Uint8Array(byteLength);
+    copy.set(new Uint8Array(buffer, byteOffset, byteLength));
+    return copy;
+  } catch {
+    return null;
+  }
 }
 
 function hasOwn(value: object, key: string): boolean {
@@ -210,36 +266,69 @@ function validateOptions<T extends KnowledgeRunAuthorityVerificationOptionsV1 | 
   verifySignature: T['verifySignature'];
   expectedKeyringRoot?: Digest;
 } {
-  if (!isPlainRecord(options) || !hasOwn(options, 'now') || !hasOwn(options, 'resolveKey') || typeof options.resolveKey !== 'function' || !hasOwn(options, 'verifySignature') || typeof options.verifySignature !== 'function') {
+  if (!isPlainRecord(options)) {
     throw new Error('Malformed V5 run authority verification options.');
   }
-  const expectedKeyringRoot = ownField(options, 'expectedKeyringRoot');
+  let hasNow: boolean;
+  let now: unknown;
+  let resolveKey: unknown;
+  let verifySignature: unknown;
+  let expectedKeyringRoot: unknown;
+  try {
+    hasNow = hasOwn(options, 'now');
+    now = hasNow ? options.now : undefined;
+    resolveKey = ownField(options, 'resolveKey');
+    verifySignature = ownField(options, 'verifySignature');
+    expectedKeyringRoot = ownField(options, 'expectedKeyringRoot');
+  } catch {
+    throw new Error('Malformed V5 run authority verification options.');
+  }
+  if (!hasNow || typeof resolveKey !== 'function' || typeof verifySignature !== 'function') {
+    throw new Error('Malformed V5 run authority verification options.');
+  }
   if (expectedKeyringRoot !== undefined && !isDigest(expectedKeyringRoot)) {
     throw new Error('Malformed V5 run authority verification options.');
   }
   return {
-    now: options.now as number,
-    resolveKey: options.resolveKey as T['resolveKey'],
-    verifySignature: options.verifySignature as T['verifySignature'],
+    now: now as number,
+    resolveKey: resolveKey as T['resolveKey'],
+    verifySignature: verifySignature as T['verifySignature'],
     expectedKeyringRoot,
   };
 }
 
 function validateAndSnapshotEnvelope(envelope: KnowledgeRunAuthorityEnvelopeV1, now: number): KnowledgeRunAuthorityEnvelopeV1 {
   if (!isPlainRecord(envelope)) throw new Error('Malformed or expired V5 run authority envelope.');
-  const version = ownField(envelope, 'version');
-  const issuer = ownField(envelope, 'issuer');
-  const subject = ownField(envelope, 'subject');
-  const algorithm = ownField(envelope, 'algorithm');
-  const runId = ownField(envelope, 'runId');
-  const runRoot = ownField(envelope, 'runRoot');
-  const imageStateRoot = ownField(envelope, 'imageStateRoot');
-  const keyringRoot = ownField(envelope, 'keyringRoot');
-  const keyId = ownField(envelope, 'keyId');
-  const signature = ownField(envelope, 'signature');
-  const issuedAt = ownField(envelope, 'issuedAt');
-  const expiresAt = ownField(envelope, 'expiresAt');
-  if (version !== 1 || !isNonBlankString(issuer) || !isNonBlankString(subject) || !isNonBlankString(algorithm) || !isDigest(runId) || !isDigest(runRoot) || !isDigest(imageStateRoot) || (keyringRoot !== undefined && !isDigest(keyringRoot)) || (keyId !== undefined && !isNonBlankString(keyId)) || !(signature instanceof Uint8Array) || signature.length === 0 || !isNonNegativeSafeInt(now) || !isNonNegativeSafeInt(issuedAt) || !isNonNegativeSafeInt(expiresAt) || issuedAt > now || now >= expiresAt) throw new Error('Malformed or expired V5 run authority envelope.');
+  let version: unknown;
+  let issuer: unknown;
+  let subject: unknown;
+  let algorithm: unknown;
+  let runId: unknown;
+  let runRoot: unknown;
+  let imageStateRoot: unknown;
+  let keyringRoot: unknown;
+  let keyId: unknown;
+  let rawSignature: unknown;
+  let issuedAt: unknown;
+  let expiresAt: unknown;
+  try {
+    version = ownField(envelope, 'version');
+    issuer = ownField(envelope, 'issuer');
+    subject = ownField(envelope, 'subject');
+    algorithm = ownField(envelope, 'algorithm');
+    runId = ownField(envelope, 'runId');
+    runRoot = ownField(envelope, 'runRoot');
+    imageStateRoot = ownField(envelope, 'imageStateRoot');
+    keyringRoot = ownField(envelope, 'keyringRoot');
+    keyId = ownField(envelope, 'keyId');
+    rawSignature = ownField(envelope, 'signature');
+    issuedAt = ownField(envelope, 'issuedAt');
+    expiresAt = ownField(envelope, 'expiresAt');
+  } catch {
+    throw new Error('Malformed or expired V5 run authority envelope.');
+  }
+  const signature = copyNonDetachedUint8Array(rawSignature);
+  if (version !== 1 || !isNonBlankString(issuer) || !isNonBlankString(subject) || !isNonBlankString(algorithm) || !isDigest(runId) || !isDigest(runRoot) || !isDigest(imageStateRoot) || (keyringRoot !== undefined && !isDigest(keyringRoot)) || (keyId !== undefined && !isNonBlankString(keyId)) || !signature || signature.length === 0 || !isNonNegativeSafeInt(now) || !isNonNegativeSafeInt(issuedAt) || !isNonNegativeSafeInt(expiresAt) || issuedAt > now || now >= expiresAt) throw new Error('Malformed or expired V5 run authority envelope.');
   return {
     version: 1,
     issuer,
@@ -252,7 +341,7 @@ function validateAndSnapshotEnvelope(envelope: KnowledgeRunAuthorityEnvelopeV1, 
     expiresAt,
     algorithm,
     ...(keyId === undefined ? {} : { keyId }),
-    signature: new Uint8Array(signature),
+    signature,
   };
 }
 
