@@ -2789,6 +2789,49 @@ test('v5 query uses the verified EQL contract through both CLI entry points', as
   assert.equal(explained.contract, 'v5-knowledge-image');
 });
 
+test('query answers a plain question from a V5 image', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-words-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const docs = {
+    'docker.md': '# Deploy with Docker\n\nBuild an image and deploy it.',
+    'billing.md': '# Billing\n\nRefunds for annual plans take 30 days.',
+    'plans.md': '# Plans\n\nEvery plan has a trial.',
+  };
+  const image = core.createKnowledgeImageV5({
+    objects: Object.entries(docs).map(([source, text]) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: { source },
+    })),
+  });
+  writeFileSync(path.join(cwd, 'docs.v5'), image.bytes);
+  const query = (...args) =>
+    JSON.parse(runCli(['query', ...args, '--pack', 'docs.v5', '--json'], cwd));
+  const sources = (result) => result.hits.map((hit) => hit.source);
+
+  assert.deepEqual(sources(query('How do I deploy Docker?')), ['docker.md']);
+  // No chunk has all three words, so the closest one comes first.
+  const partial = query('annual refunds docker', '--receipt', 'result.json');
+  assert.deepEqual(sources(partial), ['billing.md', 'docker.md']);
+  const explained = JSON.parse(
+    runCli(['explain', 'result.json', '--pack', 'docs.v5'], cwd)
+  );
+  assert.equal(explained.verified, true);
+
+  assert.equal(query('docker OR billing').hits.length, 2);
+  assert.equal(query('docker OR billing', '--k', '1').hits.length, 1);
+  assert.equal(query('from chunk limit 2').hits.length, 2);
+  assert.throws(
+    () => query('from chunk limit 2', '--k', '1'),
+    /V5 queries use EQL LIMIT/
+  );
+  assert.throws(() => query('how do I'), /no word to search for/);
+  assert.throws(() => query('an "open phrase'), /missing its closing quote/);
+});
+
 test('inspect and verify recognize V5 images without mounting them as V4 packs', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-verify-'));
   const core = await import(
