@@ -22,6 +22,6 @@ in force.
 
 Legacy queries omit the new optional plan fields and retain their existing
 plan and result roots. Join results add ordered joined identities to the result
-root. Execution scans verified snapshots and builds no persistent index; query
-indexes, mutation, embedded expressions, and authority evaluation remain
-subsequent work.
+root. Execution scans verified snapshots and builds no persistent index. A
+caller can narrow the scan with the query index of KIP-0021. Mutation, embedded
+expressions, and authority evaluation remain subsequent work.

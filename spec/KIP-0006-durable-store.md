@@ -11,8 +11,9 @@ React Native APIs.
 `DurableKnowledgeImageStoreV5.open(path, initial?)` creates an exclusive
 `path.lock` file before reading or creating the image. The lock contains the
 writer process id for diagnostics. A second open fails closed while the lock
-exists. `close()` releases the lock. Stale-lock recovery and lease expiry are
-intentionally outside this foundation release.
+exists. `close()` releases the lock. The store never removes a stale lock on its
+own. Lease expiry and stale-writer recovery are an opt-in lease mode, see
+[`docs/V5_COORDINATION.md`](../docs/V5_COORDINATION.md).
 
 An existing file is mounted and fully verified before `open()` returns. A
 missing file requires `initial`; that initial image is verified by the normal
@@ -39,6 +40,6 @@ This adapter is exported only from `@knolo/core/node`. The portable entry point
 continues to have no Node filesystem imports. Browser and React Native callers
 can use `KnowledgeImageStoreV5` with an application-provided persistence layer.
 
-Durable multi-process coordination, stale-lock recovery, sync, transactions
-spanning multiple files, and crash fault-injection tooling remain subsequent
-work.
+The lease mode coordinates writers on one machine. Synchronization is defined
+from KIP-0012 on. Transactions spanning multiple files and crash
+fault-injection tooling remain subsequent work.
