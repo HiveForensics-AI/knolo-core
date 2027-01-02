@@ -56,14 +56,31 @@ function isNonNegativeFinite(value: unknown): value is number {
   );
 }
 
+type ScoredBlock = { blockId: number; score: number };
+
+function bestFirst(a: ScoredBlock, b: ScoredBlock): number {
+  return b.score - a.score || a.blockId - b.blockId;
+}
+
+// Compact in weakest-first order. When later blocks keep improving on the
+// earlier scores, a batch is already in that order and needs no sort.
+function trimBatch(batch: ScoredBlock[], keep: number): ScoredBlock {
+  let i = 1;
+  while (i < batch.length && bestFirst(batch[i], batch[i - 1]) < 0) i++;
+  if (i < batch.length) batch.sort((a, b) => bestFirst(b, a));
+  batch.splice(0, keep);
+  return batch[0];
+}
+
 export function rankBM25L(
   candidates: Map<number, { tf: Map<number, number>; pos?: Map<number, number[]>; hasPhrase?: boolean; headingScore?: number; fieldScore?: number }>,
   avgLen: number,
   docCount: number,
   dfs: Map<number, number>,
   blockTokenLens?: number[],
-  opts: RankOptions = {}
-): Array<{ blockId: number; score: number }> {
+  opts: RankOptions = {},
+  limit = Infinity
+): ScoredBlock[] {
   const safeOpts = isPlainRecord(opts) ? opts : undefined;
   const rawK1 = ownOption(safeOpts, 'k1');
   const rawB = ownOption(safeOpts, 'b');
@@ -86,7 +103,9 @@ export function rankBM25L(
   const safeAvgLen = Number.isFinite(avgLen) && avgLen > 0 ? avgLen : 1;
   const safeDocCount = Number.isFinite(docCount) && docCount > 0 ? docCount : 0;
 
-  const results: Array<{ blockId: number; score: number }> = [];
+  const keep = Number.isSafeInteger(limit) && limit > 0 ? limit : Infinity;
+  const results: ScoredBlock[] = [];
+  let cutoff: ScoredBlock | undefined;
   for (const [bid, data] of candidates) {
     const rawLen = blockTokenLens?.[bid];
     let len: number;
@@ -140,8 +159,14 @@ export function rankBM25L(
     }
 
     const finalScore = Number.isFinite(score) ? (score === 0 ? 0 : score) : 0;
-    results.push({ blockId: bid, score: finalScore });
+    const hit = { blockId: bid, score: finalScore };
+    if (cutoff && bestFirst(hit, cutoff) >= 0) continue;
+    results.push(hit);
+    // The retained blocks outrank all discarded blocks. The cutoff can only
+    // improve, and a late tie with a lower block ID can still enter the prefix.
+    if (results.length === 2 * keep) cutoff = trimBatch(results, keep);
   }
-  results.sort((a, b2) => b2.score - a.score || a.blockId - b2.blockId);
+  results.sort(bestFirst);
+  if (results.length > keep) results.length = keep;
   return results;
 }
