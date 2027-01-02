@@ -127,8 +127,14 @@ const cases = [
   };
 });
 
+const cliArgs = process.argv.slice(2);
+const unknownArgs = cliArgs.filter((arg) => arg !== '--check');
+if (unknownArgs.length > 0) {
+  console.error(`Unknown emit-kite-fixtures.mjs arguments: ${unknownArgs.join(' ')}`);
+  process.exit(1);
+}
 const body = `${JSON.stringify({ format: 'kite-replay-v1', cases }, null, 2)}\n`;
-if (process.argv.includes('--check')) {
+if (cliArgs.includes('--check')) {
   const current = readFileSync(outPath, 'utf8');
   if (current !== body) {
     throw new Error(
