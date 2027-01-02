@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_HITS, type KnoloSearchRequest } from '@knolo/tools';
 import { defineToolPlugin } from 'openclaw/plugin-sdk/tool-plugin';
 import { Type } from 'typebox';
 import { KnoloOpenClawService, type KnoloCaller } from './index.js';
@@ -68,7 +69,11 @@ export default defineToolPlugin({
           config: api.pluginConfig,
           toolContext,
           operation: (service, parameters, caller, assertCurrent) =>
-            service.search(parameters as never, caller, assertCurrent),
+            service.search(
+              searchRequest(parameters, api.pluginConfig),
+              caller,
+              assertCurrent
+            ),
         });
       },
     }),
@@ -150,6 +155,23 @@ export default defineToolPlugin({
     }),
   ],
 });
+
+/**
+ * A limit above maxHits is lowered to maxHits, as in @knolo/mcp and the AI
+ * SDK, Mastra, and OpenAI Agents adapters. The service rejects a larger
+ * limit, so passing it through would fail a search that can return hits.
+ */
+function searchRequest(
+  parameters: unknown,
+  config: unknown
+): KnoloSearchRequest {
+  const request = parameters as KnoloSearchRequest;
+  if (typeof request?.limit !== 'number') return request;
+  const configured = (config as { maxHits?: unknown } | undefined)?.maxHits;
+  const maxHits =
+    typeof configured === 'number' ? configured : DEFAULT_MAX_HITS;
+  return { ...request, limit: Math.min(request.limit, maxHits) };
+}
 
 function createAuthorizedTool({
   name,
