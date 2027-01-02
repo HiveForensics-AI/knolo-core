@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   access,
@@ -68,6 +69,124 @@ async function writeImage(dir, image, policy = boxPolicy) {
   await writeFile(policyPath, `${JSON.stringify(policy)}\n`);
   return { imagePath, policyPath, digest: sha256(image.bytes) };
 }
+
+test('knolo build --mcp turns files into an image that an agent can search', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const long = `오늘은 비가 옵니다. ${'가나다라마바사😀'.repeat(400)} The end.`;
+    const files = {
+      'docs/returns.md': `# Returns\r\n\r\n## Refunds\n${'The shop is open.\n\n'.repeat(120)}The money comes after 30 days.\n${'The shop is closed.\n'.repeat(120)}`,
+      'docs/code.md': `# Code\n\n- a\n  - b\n\n    def f(x):\r\n        return x\r\n`,
+      'docs/notes.txt': `# not a heading\n\n${long}\n\nLast line`,
+      'docs/data.json': `{"text":"${'a b '.repeat(1_000)}"}`,
+    };
+    await mkdir(path.join(cwd, 'docs'));
+    for (const [name, text] of Object.entries(files))
+      await writeFile(path.join(cwd, name), text);
+    const project = JSON.stringify({
+      version: 1,
+      sources: [{ name: 'docs', path: './docs' }],
+      output: { path: './dist/my docs.knolo' },
+    });
+    await writeFile(path.join(cwd, 'knolo.config.json'), project);
+    const cli = fileURLToPath(new URL('../bin/knolo.mjs', import.meta.url));
+    const build = (...args) =>
+      execFileSync(process.execPath, [cli, 'build', ...args], {
+        cwd,
+        encoding: 'utf8',
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+      });
+    const configPath = path.join(cwd, 'dist', 'knolo-mcp.json');
+    const pack = path.join(cwd, 'dist', 'my docs.knolo');
+
+    const plain = build();
+    assert.doesNotMatch(plain, /v5|mcp/);
+    await assert.rejects(access(configPath));
+    const packBytes = await readFile(pack);
+
+    assert.ok(build('--mcp').includes('npx -y @knolo/mcp --config "'));
+    assert.deepEqual(await readFile(pack), packBytes);
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    const [mount] = config.mounts;
+    const bytes = await readFile(mount.path);
+    core.verifyKnowledgeImageV5(bytes);
+    const image = core.mountKnowledgeImageV5(bytes);
+    assert.equal(config.agentId, 'mcp');
+    assert.equal(mount.id, 'my-docs');
+    assert.equal(mount.sha256, sha256(bytes));
+    assert.equal(mount.stateRoot, image.stateRoot);
+    assert.equal(mount.principal, 'docs:reader');
+    assert.equal(
+      core.knowledgePolicyRootV5(
+        JSON.parse(await readFile(mount.policyPath, 'utf8'))
+      ),
+      image.commit.policyRoot
+    );
+
+    // Each passage is short, names its lines, and holds only their text.
+    const words = (text) => text.replace(/\s+/gu, '');
+    const found = Object.fromEntries(Object.keys(files).map((k) => [k, '']));
+    const passages = image.objects.map((object) => {
+      assert.ok(object.bytes.length <= 1_600, `${object.bytes.length} bytes`);
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(
+        object.bytes
+      );
+      const [, name, from, to, part, section, body] =
+        /^source: ([^\n]+)\nlocator: lines (\d+)-(\d+)(?:, part (\d+))?\n(?:section: ([^\n]+)\n)?\n(.+)$/su.exec(
+          text
+        );
+      const lines = files[name].split('\n').slice(from - 1, Number(to));
+      assert.ok(words(lines.join('\n')).includes(words(body)), text);
+      if (!part) assert.equal(words(lines.join('\n')), words(body));
+      return {
+        name,
+        from: Number(from),
+        part: Number(part ?? 0),
+        section,
+        body,
+      };
+    });
+    passages.sort((a, b) => a.from - b.from || a.part - b.part);
+    for (const { name, body } of passages) found[name] += words(body);
+    assert.deepEqual(
+      found,
+      Object.fromEntries(Object.entries(files).map(([k, v]) => [k, words(v)]))
+    );
+    assert.equal(
+      passages.find(({ name }) => name === 'docs/code.md').body,
+      '# Code\n\n- a\n  - b\n\n    def f(x):\n        return x'
+    );
+    const answer = passages.find(({ body }) => body.includes('30 days'));
+    assert.equal(answer.section, 'Returns > Refunds');
+    assert.ok(answer.from > 100);
+
+    // A project folder as source holds the output too. It does not change it.
+    const root = { version: 1, sources: [{ name: 'all', path: '.' }] };
+    root.output = { path: './out/all.knolo' };
+    await writeFile(path.join(cwd, 'knolo.config.json'), JSON.stringify(root));
+    build('--mcp');
+    const all = await readFile(path.join(cwd, 'out', 'all.v5'));
+    const receipts = path.join(cwd, 'out', 'knolo-receipts', 'mcp');
+    await mkdir(receipts, { recursive: true });
+    await writeFile(path.join(receipts, 'a.json'), '{"a":1}');
+    build('--mcp');
+    assert.deepEqual(await readFile(path.join(cwd, 'out', 'all.v5')), all);
+    await writeFile(path.join(cwd, 'knolo.config.json'), project);
+
+    // A new build moves the pin and keeps the settings of the user.
+    await writeFile(configPath, JSON.stringify({ ...config, maxHits: 3 }));
+    await writeFile(path.join(cwd, 'docs/returns.md'), 'No returns.');
+    build('--mcp');
+    const next = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.equal(next.maxHits, 3);
+    assert.equal(next.mounts.length, 1);
+    assert.equal(next.mounts[0].sha256, sha256(await readFile(mount.path)));
+    assert.notEqual(next.mounts[0].sha256, mount.sha256);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 test('sha256 and a path write one mount and do not call add', async () => {
   const { cwd, home } = await layout();
