@@ -90,6 +90,95 @@ const dossierSchema = guardProto(
   })
 );
 
+const OBJECT_PROTO = Object.prototype;
+const DATE_GET_TIME = Date.prototype.getTime;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== OBJECT_PROTO && proto !== null) return false;
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+  try {
+    DATE_GET_TIME.call(value);
+    return false;
+  } catch {}
+  try {
+    REGEXP_EXEC.call(value, '');
+    return false;
+  } catch {}
+  if (MAP_SIZE) {
+    try {
+      MAP_SIZE.call(value);
+      return false;
+    } catch {}
+  }
+  if (SET_SIZE) {
+    try {
+      SET_SIZE.call(value);
+      return false;
+    } catch {}
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return false;
+    } catch {}
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return false;
+    } catch {}
+  }
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return false;
+  } catch {}
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return false;
+  } catch {}
+  try {
+    PROMISE_THEN.call(value);
+    return false;
+  } catch {}
+  return true;
+}
+
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const MAP_GET = Map.prototype.get;
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return HAS_OWN.call(record, key) ? record[key] : undefined;
+}
+
+function isMapLike(
+  value: unknown
+): value is ReadonlyMap<string, PinnedKarGraph> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    MAP_GET.call(value, '');
+    return true;
+  } catch {
+    return typeof (value as { get?: unknown }).get === 'function';
+  }
+}
+
 function asToolError(error: unknown): unknown {
   if (error instanceof KarError) {
     return new KnoloPluginError('QUERY_INVALID', error.message);
@@ -180,7 +269,54 @@ export function registerKarTools(
     refresh?: ImageRefresh;
   }
 ): void {
-  const { service, agentId, sessionId, graphs, refresh } = options;
+  if (
+    !server ||
+    typeof server !== 'object' ||
+    typeof server.registerTool !== 'function'
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KAR tool registration requires an MCP server.'
+    );
+  }
+  if (!isPlainRecord(options)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KAR tool registration options must be a plain object.'
+    );
+  }
+  const service = ownField(options, 'service') as KnoloOpenClawService;
+  if (!service || typeof service !== 'object') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KAR tool registration requires a valid service.'
+    );
+  }
+  const agentId = ownField(options, 'agentId');
+  if (typeof agentId !== 'string' || !agentId.trim()) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KAR tool registration requires a non-empty agentId.'
+    );
+  }
+  const sessionId = ownField(options, 'sessionId') as string | undefined;
+  if (sessionId !== undefined && typeof sessionId !== 'string') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KAR tool registration sessionId must be a string when present.'
+    );
+  }
+  const graphs = ownField(options, 'graphs') as ReadonlyMap<
+    string,
+    PinnedKarGraph
+  >;
+  if (!isMapLike(graphs)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KAR tool registration requires a pinned graphs map.'
+    );
+  }
+  const refresh = ownField(options, 'refresh') as ImageRefresh | undefined;
 
   server.registerTool(
     'knolo_kar_evaluate',
