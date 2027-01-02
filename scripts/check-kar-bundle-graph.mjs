@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'packages/core/dist');
-const nodeImport = /from\s+['"](node:[^'"]+|fs|path|crypto|os|child_process)['"]/g;
+const nodeImport = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"](node:[^'"]+|fs|path|crypto|os|child_process|module|worker_threads|stream|url)['"]/g;
 
 function walk(entry, seen = new Set()) {
   const absolute = path.resolve(entry);
@@ -17,7 +17,7 @@ function walk(entry, seen = new Set()) {
   const text = readFileSync(absolute, 'utf8');
   const hits = [];
   for (const match of text.matchAll(nodeImport)) hits.push(`${path.relative(dist, absolute)} -> ${match[1]}`);
-  const specifier = /from\s+['"](\.[^'"]+)['"]/g;
+  const specifier = /(?:from\s+|import\s+)['"](\.[^'"]+)['"]/g;
   for (const match of text.matchAll(specifier)) {
     let next = path.resolve(path.dirname(absolute), match[1]);
     if (!next.endsWith('.js')) next += '.js';
