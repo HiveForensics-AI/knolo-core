@@ -49,7 +49,8 @@ function isTraceInvalid(error) {
 
 test('a sparse rounds array is rejected', async () => {
   const trace = await makeTrace();
-  const sparse = reseal({ ...trace, rounds: [trace.rounds[0], ,] });
+  const resealed = reseal({ ...trace, rounds: [trace.rounds[0], null] });
+  const sparse = { ...resealed, rounds: [trace.rounds[0], ,] };
   assert.throws(() => validateCortexTrace(sparse), isTraceInvalid);
 });
 
@@ -71,7 +72,10 @@ test('an array query receipt is rejected', async () => {
   const trace = await makeTrace();
   const receipt = [];
   Object.assign(receipt, trace.rounds[0].queryReceipt);
-  const tampered = reseal({ ...trace, rounds: [{ ...trace.rounds[0], queryReceipt: receipt }] });
+  const tampered = reseal({
+    ...trace,
+    rounds: [{ ...trace.rounds[0], queryReceipt: receipt }],
+  });
   assert.throws(
     () => validateCortexTrace(tampered),
     (error) => error?.code === 'CORTEX_RECEIPT_MISMATCH'
