@@ -440,6 +440,117 @@ test('structure signatures omit class and arrow bodies', async () => {
   assert.equal(classChunk.text.includes('class-body-marker'), true);
 });
 
+test('a test title retrieves just its callback and replays the original lines', async () => {
+  const dir = await mkdirTemp();
+  const file = 'routes.test.mjs';
+  const target = [
+    "test('retries amberquartz once', { timeout: 2000 }, async () => {",
+    '  await retryRequest();',
+    '});',
+  ].join('\n');
+  await writeFile(
+    path.join(dir, file),
+    [
+      "import test from 'node:test';",
+      target,
+      "test('unrelated', () => check('" +
+        'x'.repeat(code.MAX_RESPONSE_BYTES) +
+        "'));",
+    ].join('\n')
+  );
+  const pin = await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'amberquartz',
+    type: 'function',
+    path: file,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  assert.equal(result.chunks.length, 1);
+  const [hit] = result.chunks;
+  assert.equal(
+    hit.id,
+    'chunk/routes.test.mjs#L2-L4/function/retries_amberquartz_once'
+  );
+  assert.equal(hit.text, target);
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.packDigest, pin.packDigest);
+  assert.equal(expanded.chunks[0].text, target);
+  const outline = await code.codeImageStructure(file, dir);
+  assert.equal(outline.ok, true);
+  assert.match(outline.chunks[0].text, /retries amberquartz once/);
+  assert.doesNotMatch(outline.chunks[0].text, /retryRequest|check\(/);
+});
+
+test('each tables yield one expandable registration and stay out of the outline', async () => {
+  const dir = await mkdirTemp();
+  const file = 'prices.test.ts';
+  const table = [
+    'it.each<[string, number]>([',
+    "  ['bronze', 5],",
+    "  ['silver', 10],",
+    "])('prices %s correctly', (name, cost) => {",
+    '  assertPrice(name, cost);',
+    '});',
+  ].join('\n');
+  const tagged =
+    "test.skip.each`tier | cost\ngold | 20`('quotes $tier', () => run());";
+  await writeFile(
+    path.join(dir, file),
+    [
+      table,
+      tagged,
+      "suite.each(rows)('not a case', () => run());",
+      "it.map(rows)('not a table', () => run());",
+      'test.each(rows)(dynamicName, () => run());',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const cases = chunks.filter((chunk) => chunk.kind === 'function');
+  assert.deepEqual(
+    cases.map(({ start, end, text }) => [start, end, text]),
+    [
+      [1, 6, table],
+      [7, 8, tagged],
+    ]
+  );
+  const outline = chunks.find((chunk) => chunk.kind === 'structure').text;
+  assert.match(outline, /prices %s correctly/);
+  assert.match(outline, /quotes \$tier/);
+  assert.doesNotMatch(outline, /bronze|silver|gold|assertPrice|run\(/);
+});
+
+test('only standalone named cases with inline callbacks in test files are indexed', async () => {
+  const dir = await mkdirTemp();
+  const source = [
+    "describe('checkout', () => {",
+    '  it(`applies coupon`, function () { verify(); });',
+    "  test.skip('uses cached data', () => load());",
+    "  test.only('keeps totals', async () => run());",
+    '  test(`case ${index}`, () => run());',
+    "  test('no body', sharedHandler);",
+    "  test.todo('later');",
+    "  matcher.test('value', () => check());",
+    "  const value = test('ordinary call', () => 1);",
+    '});',
+  ].join('\n');
+  await writeFile(path.join(dir, 'cart.spec.ts'), source);
+  await writeFile(path.join(dir, 'cart.ts'), source);
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks
+      .filter((chunk) => chunk.kind !== 'structure')
+      .map((chunk) => chunk.id),
+    [
+      'chunk/cart.spec.ts#L2-L2/function/applies_coupon',
+      'chunk/cart.spec.ts#L3-L3/function/uses_cached_data',
+      'chunk/cart.spec.ts#L4-L4/function/keeps_totals',
+    ]
+  );
+});
+
 test('a default arrow is searchable without its body in the structure', async () => {
   const dir = await mkdirTemp();
   const source = [

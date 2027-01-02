@@ -65,6 +65,18 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 
 Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
 
+In JavaScript and TypeScript files named `*.test.*` or `*.spec.*`, try searching
+for words from a failing test title with `--type function`. Each hit covers
+the registration and its inline callback, so you can expand just that case.
+The outline omits the callback body. The scanner recognizes standalone
+`test(...)` and `it(...)` calls, including `.only` and `.skip`, with a literal
+title and an optional options object before the callback. A parameterized
+case like `it.each(rows)('prices %s', item => check(item))` counts as one
+registration. The outline shows the literal title. Expand the chunk to see
+the original call, including any inline table and callback. The scanner
+never runs tests or substitutes row values into titles. The existing
+per-file chunk limit applies.
+
 ## Fixture savings
 
 `examples/sample` is four TypeScript files: `types.ts`, `store.ts`, `routes.ts`, and `handler.ts`. The package test builds that tree, reads the structure of `routes.ts`, and queries `addRouteHandler`.
