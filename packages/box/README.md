@@ -99,6 +99,10 @@ that output, and preserve a copy of the output directory. If publication was
 interrupted, restore the `.prev` files over their corresponding live files;
 they are the backups from the interrupted build. Remove leftover `.next` files
 and the empty `.build.lock` directory only while all writers remain stopped.
+Staging files are created exclusively; a pre-existing `.next` entry blocks
+the build without overwriting or following it. This includes ordinary files
+left over from an earlier interruption. Previously installed artifacts are
+unchanged when staging fails. Use the recovery procedure above before retrying.
 Verify image hashes against `pins.json` and the MCP mount pins before serving
 the recovered files. If they cannot be verified, build into a new empty output
 directory and use its generated MCP config. Restart writers after recovery.

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { fork, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  link,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -238,6 +240,85 @@ test(
     await consistent(config.output);
   }
 );
+
+test('publication refuses pre-existing staging files and aliases without changing their contents', async (t) => {
+  const { home, config, note } = await fixture(t);
+  const victim = path.join(home, 'unrelated.txt');
+  const original = 'Unrelated user data.\n';
+  await writeFile(victim, original);
+  const liveFiles = [
+    'policy.json',
+    'files.v5',
+    'pins.json',
+    'knolo-mcp.json',
+    'knolo-mcp-shared.json',
+  ];
+  const before = await Promise.all(
+    liveFiles.map((name) => readFile(path.join(config.output, name)))
+  );
+  const stage = path.join(config.output, 'pins.json.next');
+  await writeFile(note, 'Updated synthetic knowledge.\n');
+
+  for (const kind of ['hardlink', 'symlink', 'regular']) {
+    try {
+      if (kind === 'hardlink') await link(victim, stage);
+      else if (kind === 'symlink') await symlink(victim, stage, 'file');
+      else await writeFile(stage, original);
+    } catch (error) {
+      if (
+        kind === 'symlink' &&
+        process.platform === 'win32' &&
+        ['EPERM', 'EACCES'].includes(error.code)
+      ) {
+        t.diagnostic(
+          'file symlink privilege unavailable; hardlink case still tested'
+        );
+        continue;
+      }
+      throw error;
+    }
+    const result = await buildBox(config).then(
+      () => null,
+      (error) => error
+    );
+    assert.equal(await readFile(victim, 'utf8'), original, kind);
+    assert.equal(result?.code, 'EEXIST', kind);
+    assert.equal(await readFile(stage, 'utf8'), original, kind);
+    assert.deepEqual(
+      await Promise.all(
+        liveFiles.map((name) => readFile(path.join(config.output, name)))
+      ),
+      before
+    );
+    assert.equal((await lstat(stage)).isSymbolicLink(), kind === 'symlink');
+    assert.deepEqual(
+      (await readdir(config.output)).filter((name) =>
+        /\.(next|prev)$|^\.build.lock$/.test(name)
+      ),
+      ['pins.json.next']
+    );
+    // Simulate manual recovery with the writer stopped after rejection.
+    await rm(stage);
+  }
+
+  await buildBox(config);
+  await consistent(config.output);
+});
+
+test('a write failure cleans only staging files created by this build', async (t) => {
+  const { config, note } = await fixture(t);
+  const before = await consistent(config.output);
+  await writeFile(note, 'Updated synthetic knowledge.\n');
+  const failed = await start(t, {
+    config,
+    failStageWrite: 'pins.json.next',
+  }).result();
+  assert.equal(failed.error.code, 'ENOSPC');
+  assert.deepEqual(await consistent(config.output), before);
+  await buildBox(config);
+  const after = await consistent(config.output);
+  assert.notEqual(after.scopes.files.sha256, before.scopes.files.sha256);
+});
 
 test('publication failure restores the previous generation and releases exclusion', async (t) => {
   const { config, note } = await fixture(t);

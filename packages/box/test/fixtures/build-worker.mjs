@@ -7,7 +7,7 @@ import path from 'node:path';
 const spec = JSON.parse(process.argv[2]);
 const rename = fs.rename;
 const mkdir = fs.mkdir;
-const writeFile = fs.writeFile;
+const open = fs.open;
 const rmdir = fs.rmdir;
 let paused = false;
 let contended = false;
@@ -49,14 +49,27 @@ async function pause() {
     process.send({ event: 'paused' });
   });
 }
-fs.writeFile = async (...args) => {
+fs.open = async (...args) => {
   if (
     spec.pauseStage &&
     !paused &&
     String(args[0]) === path.join(spec.config.output, spec.pauseStage)
   )
     await pause();
-  return writeFile(...args);
+  const handle = await open(...args);
+  if (
+    spec.failStageWrite &&
+    String(args[0]) === path.join(spec.config.output, spec.failStageWrite)
+  ) {
+    const write = handle.writeFile.bind(handle);
+    handle.writeFile = async (data) => {
+      await write(data.slice(0, 4));
+      throw Object.assign(new Error('injected partial staging write'), {
+        code: 'ENOSPC',
+      });
+    };
+  }
+  return handle;
 };
 fs.mkdir = async (...args) => {
   const isLock = path.basename(String(args[0])) === '.build.lock';
