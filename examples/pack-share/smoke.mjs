@@ -34,7 +34,7 @@ function kind(body) {
 }
 
 function runBash(body, env) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const child = spawn('bash', ['--noprofile', '--norc', '-c', body], {
       cwd: repoRoot,
       env,
@@ -50,17 +50,24 @@ function runBash(body, env) {
     child.stderr.on('data', (chunk) => {
       stderr += chunk;
     });
-    child.on('exit', (code) => {
+    child.on('error', reject);
+    child.on('close', (code) => {
       resolve({ code, stdout, stderr });
     });
   });
 }
 
 function jsonLines(text) {
-  return text
-    .split('\n')
-    .filter((line) => line.startsWith('{'))
-    .map((line) => JSON.parse(line));
+  const parsed = [];
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('{')) continue;
+    try {
+      parsed.push(JSON.parse(line));
+    } catch {
+      // Ignore incomplete line chunks until stdout flushes the full frame.
+    }
+  }
+  return parsed;
 }
 
 function waitFor(read, ready, timeoutMs) {
