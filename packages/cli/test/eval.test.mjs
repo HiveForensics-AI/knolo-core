@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -226,6 +227,90 @@ test('eval run and compare write a deterministic report and reject mismatched se
       ),
     /Question set digest does not match/
   );
+});
+
+test('eval compare includes missing questions in accuracy but excludes ungraded', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'knolo-eval-accuracy-'));
+  t.after(async () => {
+    const { rm } = await import('node:fs/promises');
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  // Alphabetical key order matches the question-set canonical JSON format.
+  const questions = {
+    questions: [
+      { abstain: true, id: 'q1', question: 'No answer?' },
+      { abstain: false, expectedAnswer: 'two', id: 'q2', question: 'Second?' },
+      { abstain: false, expectedAnswer: 'three', id: 'q3', question: 'Third?' },
+    ],
+    version: 'knolo-eval-questions-v1',
+  };
+  const questionSetSha256 = createHash('sha256')
+    .update(JSON.stringify(questions))
+    .digest('hex');
+  await writeFile(path.join(dir, 'questions.json'), JSON.stringify(questions));
+  const compare = async (before, after, out) => {
+    for (const [name, results] of [
+      ['before.json', before],
+      ['after.json', after],
+    ]) {
+      await writeFile(
+        path.join(dir, name),
+        JSON.stringify({
+          version: 'knolo-eval-results-v1',
+          questionSetSha256,
+          results,
+        })
+      );
+    }
+    return runEvalCli(
+      [
+        'compare',
+        '--questions',
+        'questions.json',
+        '--before',
+        'before.json',
+        '--after',
+        'after.json',
+        '--out',
+        out,
+      ],
+      { cwd: dir, print: () => {} }
+    );
+  };
+  const abstention = { id: 'q1', answer: '', abstained: true };
+  const ungraded = {
+    id: 'q3',
+    answer: 'uncertain',
+    abstained: false,
+    ungraded: true,
+  };
+  const comparison = await compare(
+    [abstention, ungraded],
+    [abstention, { id: 'q2', answer: 'two', abstained: false }, ungraded],
+    'report'
+  );
+  assert.equal(comparison.before.accuracy, 0.5);
+  assert.equal(comparison.before.missing, 1);
+  assert.equal(comparison.before.ungraded, 1);
+  assert.equal(comparison.before.correctAbstentions, 1);
+  assert.equal(comparison.after.accuracy, 1);
+  assert.equal(comparison.after.missing, 0);
+  assert.equal(comparison.after.ungraded, 1);
+  assert.equal(comparison.after.correctAbstentions, 1);
+  assert.deepEqual(comparison.changes.improved, ['q2']);
+  const html = await readFile(path.join(dir, 'report/comparison.html'), 'utf8');
+  assert.match(html, /Before accuracy: 0\.5\. After accuracy: 1\./);
+
+  const empty = await compare(
+    [],
+    questions.questions.map(({ id }) => ({ ...ungraded, id })),
+    'empty-report'
+  );
+  assert.equal(empty.before.accuracy, 0);
+  assert.equal(empty.before.missing, 3);
+  assert.equal(empty.after.accuracy, 0);
+  assert.equal(empty.after.ungraded, 3);
 });
 
 test('knolo eval --help is not required; unknown eval action prints usage', () => {

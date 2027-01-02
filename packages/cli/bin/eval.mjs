@@ -265,9 +265,9 @@ function buildComparison(questions, before, after, judgments) {
 
 function summarizeSide(record, rows, side) {
   const grades = rows.map((row) => row[side].grade);
-  const graded = grades.filter(
-    (grade) => grade !== 'ungraded' && grade !== 'missing'
-  );
+  // Missing results are failures to answer the fixed question set.
+  // Only explicitly ungraded answers are outside the accuracy denominator.
+  const graded = grades.filter((grade) => grade !== 'ungraded');
   const correct = graded.filter(
     (grade) => grade === 'correct' || grade === 'correct-abstention'
   ).length;
