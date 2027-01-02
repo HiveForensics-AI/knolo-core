@@ -143,6 +143,50 @@ test('pre-pack folder audit catches expired discount and missing refund owner, t
   assert.equal(verified.replayedImage, false);
 });
 
+for (const [scenario, expiredPath, target] of [
+  ['nested source in a folder', 'docs/old.json', '.'],
+  ['literal POSIX backslash in a folder scan', 'docs\\page.json', '.'],
+  ['literal POSIX backslash in a file', 'docs\\page.json', 'docs\\page.json'],
+]) {
+  const skip = process.platform === 'win32' && expiredPath.includes('\\');
+  test(`freshness identifies the expired path: ${scenario}`, { skip }, (t) => {
+    const cwd = withTempDir(t, 'knolo-freshness-path-');
+    mkdirSync(path.join(cwd, 'docs'));
+    const claim = { owner: 'editor', source: 'public guide' };
+    writeFileSync(
+      path.join(cwd, 'docs', 'page.json'),
+      JSON.stringify({ ...claim, review_by: '2027-12-01' })
+    );
+    writeFileSync(
+      path.join(cwd, expiredPath),
+      JSON.stringify({ ...claim, review_by: '2026-01-01' })
+    );
+
+    const args = ['freshness', target, '--as-of', '2027-01-01'];
+    const run = runCli([...args, '--json'], cwd);
+    assert.equal(run.status, 1);
+    const receipt = JSON.parse(run.stdout);
+    assert.equal(receipt.summary.checked, target === '.' ? 2 : 1);
+    assert.deepEqual(
+      receipt.findings.map(({ code, subjectId }) => [code, subjectId]),
+      [['expired', expiredPath]]
+    );
+    const expired = receipt.entries.find((entry) => entry.status === 'expired');
+    assert.equal(expired.path, expiredPath);
+    assert.equal(expired.subjectId, expiredPath);
+    if (target === '.') {
+      const fresh = receipt.entries.find((entry) => entry.status === 'fresh');
+      assert.equal(fresh.path, 'docs/page.json');
+      assert.equal(fresh.subjectId, 'docs/page.json');
+    }
+
+    const text = runCli(args, cwd);
+    assert.equal(text.status, 1);
+    assert.ok(text.stdout.includes(expiredPath));
+    assert.ok(!text.stdout.includes('docs/page.json'));
+  });
+}
+
 test('repeated folder audits exclude only their valid output receipt and refuse to replace a source', (t) => {
   const cwd = withTempDir(t, 'knolo-freshness-output-folder-');
   const docsDir = path.join(cwd, 'docs');

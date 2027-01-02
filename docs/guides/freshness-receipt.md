@@ -26,6 +26,8 @@ knolo freshness ./docs --as-of 2026-12-20 --out receipts/freshness.json --json
 
 When no path is given, `knolo freshness` reads configured sources from `knolo.config.json`.
 
+Reports use `/` for directory separators. On POSIX, a literal backslash in a filename is preserved, so `docs\page.json` and `docs/page.json` have distinct paths and subject IDs.
+
 When `--out` is inside the scanned source tree, a valid receipt already at that exact output path is excluded from the next scan. An existing source file at the output path is never overwritten.
 
 Useful CI gate options:

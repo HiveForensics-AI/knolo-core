@@ -249,7 +249,7 @@ async function walkSourceDir(dir) {
 
 function collectEntriesFromFiles(files, rootDir) {
   const ordered = files.map((filePath) => {
-    const rel = path.relative(rootDir, filePath).replace(/\\/g, '/');
+    const rel = path.relative(rootDir, filePath).split(path.sep).join('/');
     return { filePath, rel, key: Buffer.from(rel, 'utf8') };
   });
   ordered.sort((a, b) => Buffer.compare(a.key, b.key));
@@ -261,7 +261,7 @@ function collectEntriesFromFiles(files, rootDir) {
 }
 
 function collectEntriesFromFile(filePath, rootDir) {
-  const rel = path.relative(rootDir, filePath).replace(/\\/g, '/');
+  const rel = path.relative(rootDir, filePath).split(path.sep).join('/');
   return entriesFromFile(filePath, rel);
 }
 
