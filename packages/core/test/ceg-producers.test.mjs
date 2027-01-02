@@ -81,6 +81,41 @@ test('exact phrases skip excluded lines before counting matches', () => {
   assert.ok(overflow.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'));
 });
 
+test('exact phrases do not match inside a word with accented letters', () => {
+  const found = (pattern, text) => {
+    const interpreted = interpretDomainPack({
+      format: 'ceg-domain-1',
+      id: 'accents',
+      version: 1,
+      conceptKinds: [{ id: 'record' }],
+      concepts: [{ name: 'record', kind: 'record' }],
+      relations: [],
+      rules: [{ id: 'record.v1', autoAccept: true, concept: 'record', kind: 'phrase', pattern }],
+      planTemplates: {},
+    });
+    const image = imageFrom('ceg-producers', [{ source: 'doc.md', text }]).bytes;
+    return runRuleProducer({ pack: interpreted.pack, image }).run.observations.map((item) => item.span.start);
+  };
+
+  assert.deepEqual(found('altera', 'A alteração altera o contrato.'), [12]);
+  assert.deepEqual(found('tat', 'état, tat.'), [6]);
+  // The same words with separate accents, as in text from macOS or a PDF.
+  assert.deepEqual(found('resume', 'resume\u0301, resume.'), [9]);
+  assert.deepEqual(found('tat', 'e\u0301tat, tat.'), [7]);
+
+  // A phrase with accents, or next to other signs, still matches.
+  assert.deepEqual(found('alteração', '(alteração)'), [1]);
+  assert.deepEqual(found('artigo 5', 'artigo 5º'), [0]);
+  // These scripts join words, so a phrase may touch the next letters.
+  assert.deepEqual(found('영수증', '영수증이 필요합니다.'), [0]);
+  assert.deepEqual(found('API', 'API를 씁니다.'), [0]);
+  assert.deepEqual(found('收据', '请保留收据。'), [3]);
+  assert.deepEqual(found('領収書', '領収書が必要です。'), [0]);
+  assert.deepEqual(found('株式会社', '株式会社Ａ'), [0]);
+  assert.deepEqual(found('договор', 'по договору'), [3]);
+  assert.deepEqual(found('العقد', 'والعقد'), [1]);
+});
+
 test('an exact rule over its match cap fails the run instead of truncating', () => {
   const pack = (count) => interpretDomainPack({
     format: 'ceg-domain-1',
