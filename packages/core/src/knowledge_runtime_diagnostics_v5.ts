@@ -125,6 +125,11 @@ const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
 )?.get;
+const TYPED_ARRAY_COPY_WITHIN = TYPED_ARRAY_PROTO.copyWithin as
+  Function | undefined;
+const MAX_ARRAY_LENGTH = 0xffff_ffff;
+const DENSE_SCAN_THRESHOLD = 256;
+const MAX_ARTIFACT_NODES = 200_000;
 const AB_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
@@ -142,13 +147,20 @@ const SAB_BYTE_LENGTH =
 export function inspectKnowledgeRuntimeV5(
   input: KnowledgeRuntimeDiagnosticsInputV1
 ): KnowledgeRuntimeDiagnosticsV1 {
-  if (!isPlainRecord(input) || !hasOwn(input, 'image')) {
+  if (!isPlainRecord(input)) {
     throw new Error('Malformed V5 runtime diagnostics input.');
   }
+  let hasImage = false;
   let unknown: string | undefined;
   try {
-    unknown = Object.keys(input).find((key) => !INPUT_KEYS.includes(key));
+    hasImage = hasOwn(input, 'image');
+    if (hasImage) {
+      unknown = Object.keys(input).find((key) => !INPUT_KEYS.includes(key));
+    }
   } catch {
+    throw new Error('Malformed V5 runtime diagnostics input.');
+  }
+  if (!hasImage) {
     throw new Error('Malformed V5 runtime diagnostics input.');
   }
   if (unknown !== undefined) {
@@ -156,11 +168,31 @@ export function inspectKnowledgeRuntimeV5(
       `Malformed V5 runtime diagnostics input. Unknown field ${JSON.stringify(unknown)}. Known fields: ${INPUT_KEYS.join(', ')}.`
     );
   }
-  const rawImage = input.image;
-  const rawQueryIndex = ownProp(input, 'queryIndex');
-  const rawQueryHistory = ownProp(input, 'queryHistory');
-  const rawRun = ownProp(input, 'run');
-  const rawReplayState = ownProp(input, 'replayState');
+  const rawImage = ownProp(
+    input,
+    'image',
+    'Malformed V5 runtime diagnostics input.'
+  ) as KnowledgeRuntimeDiagnosticsInputV1['image'];
+  const rawQueryIndex = ownProp(
+    input,
+    'queryIndex',
+    'Malformed V5 runtime diagnostics input.'
+  );
+  const rawQueryHistory = ownProp(
+    input,
+    'queryHistory',
+    'Malformed V5 runtime diagnostics input.'
+  );
+  const rawRun = ownProp(
+    input,
+    'run',
+    'Malformed V5 runtime diagnostics input.'
+  );
+  const rawReplayState = ownProp(
+    input,
+    'replayState',
+    'Malformed V5 runtime diagnostics input.'
+  );
 
   const image = resolveVerifiedImage(rawImage);
   const imageInspection = inspectKnowledgeImageV5(image.bytes);
@@ -271,18 +303,19 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
 }
 
 function snapshotDiagnostics(raw: unknown): KnowledgeRuntimeDiagnosticsV1 {
+  const errMsg = 'Malformed V5 runtime diagnostics.';
   assertExactEnumerableRecord(raw, DIAG_REQUIRED_KEYS, DIAG_OPTIONAL_KEYS);
-  const version = raw.version;
-  const valid = raw.valid;
-  const rawImage = raw.image;
-  const rawRoot = raw.diagnosticsRoot;
+  const version = ownProp(raw, 'version', errMsg);
+  const valid = ownProp(raw, 'valid', errMsg);
+  const rawImage = ownProp(raw, 'image', errMsg);
+  const rawRoot = ownProp(raw, 'diagnosticsRoot', errMsg);
   if (
     version !== 1 ||
     valid !== true ||
     typeof rawRoot !== 'string' ||
     !STRICT_DIGEST_RE.test(rawRoot)
   ) {
-    throw new Error('Malformed V5 runtime diagnostics.');
+    throw new Error(errMsg);
   }
   const snapped: KnowledgeRuntimeDiagnosticsV1 = {
     version: 1,
@@ -290,48 +323,72 @@ function snapshotDiagnostics(raw: unknown): KnowledgeRuntimeDiagnosticsV1 {
     image: snapshotDiagnosticsImage(rawImage),
     diagnosticsRoot: rawRoot,
   };
-  if (hasOwn(raw, 'queryIndex')) {
-    const section = raw.queryIndex;
+  let hasQI = false;
+  let hasQH = false;
+  let hasRun = false;
+  let hasReplay = false;
+  try {
+    hasQI = hasOwn(raw, 'queryIndex');
+    hasQH = hasOwn(raw, 'queryHistory');
+    hasRun = hasOwn(raw, 'run');
+    hasReplay = hasOwn(raw, 'replay');
+  } catch {
+    throw new Error(errMsg);
+  }
+  if (hasQI) {
+    const section = ownProp(raw, 'queryIndex', errMsg);
     assertExactEnumerableRecord(section, DIAG_INDEX_KEYS, EMPTY_KEYS);
     snapped.queryIndex = {
-      stateRoot: assertDiagnosticsDigest(section.stateRoot),
-      indexRoot: assertDiagnosticsDigest(section.indexRoot),
-      objectCount: assertDiagnosticsCount(section.objectCount),
+      stateRoot: assertDiagnosticsDigest(ownProp(section, 'stateRoot', errMsg)),
+      indexRoot: assertDiagnosticsDigest(ownProp(section, 'indexRoot', errMsg)),
+      objectCount: assertDiagnosticsCount(
+        ownProp(section, 'objectCount', errMsg)
+      ),
     };
   }
-  if (hasOwn(raw, 'queryHistory')) {
-    const section = raw.queryHistory;
+  if (hasQH) {
+    const section = ownProp(raw, 'queryHistory', errMsg);
     assertExactEnumerableRecord(section, DIAG_HISTORY_KEYS, EMPTY_KEYS);
     snapped.queryHistory = {
-      historyRoot: assertDiagnosticsDigest(section.historyRoot),
-      entryCount: assertDiagnosticsCount(section.entryCount),
+      historyRoot: assertDiagnosticsDigest(
+        ownProp(section, 'historyRoot', errMsg)
+      ),
+      entryCount: assertDiagnosticsCount(
+        ownProp(section, 'entryCount', errMsg)
+      ),
     };
   }
-  if (hasOwn(raw, 'run')) {
-    const section = raw.run;
+  if (hasRun) {
+    const section = ownProp(raw, 'run', errMsg);
     assertExactEnumerableRecord(section, DIAG_RUN_KEYS, EMPTY_KEYS);
-    const status = section.status;
+    const status = ownProp(section, 'status', errMsg);
     if (
       typeof status !== 'string' ||
       !RUN_STATUSES.has(status as KnowledgeRunStatusV1)
     ) {
-      throw new Error('Malformed V5 runtime diagnostics.');
+      throw new Error(errMsg);
     }
     snapped.run = {
-      runId: assertDiagnosticsDigest(section.runId),
-      runRoot: assertDiagnosticsDigest(section.runRoot),
-      imageStateRoot: assertDiagnosticsDigest(section.imageStateRoot),
+      runId: assertDiagnosticsDigest(ownProp(section, 'runId', errMsg)),
+      runRoot: assertDiagnosticsDigest(ownProp(section, 'runRoot', errMsg)),
+      imageStateRoot: assertDiagnosticsDigest(
+        ownProp(section, 'imageStateRoot', errMsg)
+      ),
       status: status as KnowledgeRunStatusV1,
-      sequence: assertDiagnosticsCount(section.sequence),
+      sequence: assertDiagnosticsCount(ownProp(section, 'sequence', errMsg)),
     };
   }
-  if (hasOwn(raw, 'replay')) {
-    const section = raw.replay;
+  if (hasReplay) {
+    const section = ownProp(raw, 'replay', errMsg);
     assertExactEnumerableRecord(section, DIAG_REPLAY_KEYS, EMPTY_KEYS);
     snapped.replay = {
-      cacheRoot: assertDiagnosticsDigest(section.cacheRoot),
-      entryCount: assertDiagnosticsCount(section.entryCount),
-      maxEntries: assertDiagnosticsCount(section.maxEntries),
+      cacheRoot: assertDiagnosticsDigest(ownProp(section, 'cacheRoot', errMsg)),
+      entryCount: assertDiagnosticsCount(
+        ownProp(section, 'entryCount', errMsg)
+      ),
+      maxEntries: assertDiagnosticsCount(
+        ownProp(section, 'maxEntries', errMsg)
+      ),
     };
   }
   return snapped;
@@ -340,18 +397,19 @@ function snapshotDiagnostics(raw: unknown): KnowledgeRuntimeDiagnosticsV1 {
 function snapshotDiagnosticsImage(
   raw: unknown
 ): KnowledgeRuntimeDiagnosticsV1['image'] {
+  const errMsg = 'Malformed V5 runtime diagnostics.';
   assertExactEnumerableRecord(raw, DIAG_IMAGE_KEYS, EMPTY_KEYS);
-  const activeSuperblock = raw.activeSuperblock;
+  const activeSuperblock = ownProp(raw, 'activeSuperblock', errMsg);
   if (activeSuperblock !== 'A' && activeSuperblock !== 'B') {
-    throw new Error('Malformed V5 runtime diagnostics.');
+    throw new Error(errMsg);
   }
   return {
-    stateRoot: assertDiagnosticsDigest(raw.stateRoot),
-    commitDigest: assertDiagnosticsDigest(raw.commitDigest),
-    sequence: assertDiagnosticsCount(raw.sequence),
-    objectCount: assertDiagnosticsCount(raw.objectCount),
-    eventCount: assertDiagnosticsCount(raw.eventCount),
-    segmentCount: assertDiagnosticsCount(raw.segmentCount),
+    stateRoot: assertDiagnosticsDigest(ownProp(raw, 'stateRoot', errMsg)),
+    commitDigest: assertDiagnosticsDigest(ownProp(raw, 'commitDigest', errMsg)),
+    sequence: assertDiagnosticsCount(ownProp(raw, 'sequence', errMsg)),
+    objectCount: assertDiagnosticsCount(ownProp(raw, 'objectCount', errMsg)),
+    eventCount: assertDiagnosticsCount(ownProp(raw, 'eventCount', errMsg)),
+    segmentCount: assertDiagnosticsCount(ownProp(raw, 'segmentCount', errMsg)),
     activeSuperblock,
   };
 }
@@ -363,18 +421,35 @@ function assertExactEnumerableRecord(
 ): asserts value is Record<string, unknown> {
   if (!isPlainRecord(value))
     throw new Error('Malformed V5 runtime diagnostics.');
-  for (const key of Reflect.ownKeys(value)) {
+  let ownKeys: Array<string | symbol>;
+  try {
+    ownKeys = Reflect.ownKeys(value);
+  } catch {
+    throw new Error('Malformed V5 runtime diagnostics.');
+  }
+  for (const key of ownKeys) {
+    let isEnum = false;
+    try {
+      isEnum = Object.prototype.propertyIsEnumerable.call(value, key);
+    } catch {
+      throw new Error('Malformed V5 runtime diagnostics.');
+    }
     if (
       typeof key !== 'string' ||
-      !Object.prototype.propertyIsEnumerable.call(value, key) ||
+      !isEnum ||
       (!requiredKeys.has(key) && !optionalKeys.has(key))
     ) {
       throw new Error('Malformed V5 runtime diagnostics.');
     }
   }
   for (const key of requiredKeys) {
-    if (!hasOwn(value, key))
+    let present = false;
+    try {
+      present = hasOwn(value, key);
+    } catch {
       throw new Error('Malformed V5 runtime diagnostics.');
+    }
+    if (!present) throw new Error('Malformed V5 runtime diagnostics.');
   }
 }
 
@@ -397,10 +472,53 @@ function assertDiagnosticsCount(value: unknown): number {
   return value;
 }
 
+function readDenseArrayLength(
+  arr: unknown[],
+  errorMessage: string,
+  maxLength: number
+): number {
+  let len: unknown;
+  try {
+    len = arr.length;
+  } catch {
+    throw new Error(errorMessage);
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    len > MAX_ARRAY_LENGTH ||
+    len > maxLength ||
+    Object.is(len, -0)
+  ) {
+    throw new Error(errorMessage);
+  }
+  if (len === 0) return 0;
+  try {
+    if (!hasOwn(arr, 0) || !hasOwn(arr, len - 1)) {
+      throw new Error(errorMessage);
+    }
+    if (
+      len > DENSE_SCAN_THRESHOLD &&
+      Object.getOwnPropertyNames(arr).length < len + 1
+    ) {
+      throw new Error(errorMessage);
+    }
+  } catch {
+    throw new Error(errorMessage);
+  }
+  return len;
+}
+
 function snapshotArtifactValue(
   value: unknown,
-  seen = new Set<object>()
+  seen = new Set<object>(),
+  budget = { remaining: MAX_ARTIFACT_NODES }
 ): unknown {
+  budget.remaining -= 1;
+  if (budget.remaining < 0) {
+    throw new Error('Malformed V5 runtime diagnostics input.');
+  }
   if (
     value === null ||
     value === undefined ||
@@ -423,22 +541,56 @@ function snapshotArtifactValue(
   }
   seen.add(value);
   try {
-    if (Array.isArray(value)) {
-      const out = new Array<unknown>(value.length);
-      for (let i = 0; i < value.length; i += 1) {
-        if (!hasOwn(value, i))
+    if (safeIsArray(value)) {
+      const length = readDenseArrayLength(
+        value,
+        'Malformed V5 runtime diagnostics input.',
+        budget.remaining
+      );
+      const out: unknown[] = [];
+      for (let i = 0; i < length; i += 1) {
+        let item: unknown;
+        try {
+          if (!Object.is(value.length, length) || !hasOwn(value, i)) {
+            throw new Error('Malformed V5 runtime diagnostics input.');
+          }
+          item = value[i];
+          if (!Object.is(value.length, length)) {
+            throw new Error('Malformed V5 runtime diagnostics input.');
+          }
+        } catch {
           throw new Error('Malformed V5 runtime diagnostics input.');
-        out[i] = snapshotArtifactValue(value[i], seen);
+        }
+        out.push(snapshotArtifactValue(item, seen, budget));
+      }
+      try {
+        if (!Object.is(value.length, length)) {
+          throw new Error('Malformed V5 runtime diagnostics input.');
+        }
+      } catch {
+        throw new Error('Malformed V5 runtime diagnostics input.');
       }
       return out;
     }
     if (!isPlainRecord(value))
       throw new Error('Malformed V5 runtime diagnostics input.');
-    const out: Record<string, unknown> =
-      Object.getPrototypeOf(value) === null ? Object.create(null) : {};
-    for (const key of Object.keys(value)) {
+    let out: Record<string, unknown>;
+    let keys: string[];
+    try {
+      out = Object.getPrototypeOf(value) === null ? Object.create(null) : {};
+      keys = Object.keys(value);
+    } catch {
+      throw new Error('Malformed V5 runtime diagnostics input.');
+    }
+    for (const key of keys) {
+      let propValue: unknown;
+      try {
+        propValue = value[key];
+      } catch {
+        throw new Error('Malformed V5 runtime diagnostics input.');
+      }
       Object.defineProperty(out, key, {
-        value: snapshotArtifactValue(value[key], seen),
+        value: snapshotArtifactValue(propValue, seen, budget),
         enumerable: true,
         writable: true,
         configurable: true,
@@ -455,35 +607,81 @@ function resolveVerifiedImage(
 ): KnowledgeImageV5 {
   const binary = trySnapshotBinaryImage(input);
   if (binary !== null) return mountKnowledgeImageV5(binary);
-  if (ArrayBuffer.isView(input) || !isPlainRecord(input)) {
+  if (safeIsArrayBufferView(input) || !isPlainRecord(input)) {
     throw new Error('Malformed V5 runtime diagnostics image.');
   }
-  if (
-    !hasOwn(input, 'bytes') ||
-    !hasOwn(input, 'stateRoot') ||
-    !hasOwn(input, 'commitDigest') ||
-    !hasOwn(input, 'commit') ||
-    !hasOwn(input, 'objects') ||
-    !hasOwn(input, 'events') ||
-    !hasOwn(input, 'segments')
-  ) {
+  let hasRequiredImageFields = false;
+  let hasActiveSuperblock = false;
+  try {
+    hasRequiredImageFields =
+      hasOwn(input, 'bytes') &&
+      hasOwn(input, 'stateRoot') &&
+      hasOwn(input, 'commitDigest') &&
+      hasOwn(input, 'commit') &&
+      hasOwn(input, 'objects') &&
+      hasOwn(input, 'events') &&
+      hasOwn(input, 'segments');
+    hasActiveSuperblock = hasOwn(input, 'activeSuperblock');
+  } catch {
     throw new Error('Malformed V5 runtime diagnostics image.');
   }
-  const rawBytes = input.bytes;
-  const stateRoot = input.stateRoot;
-  const commitDigest = input.commitDigest;
-  const rawCommit = input.commit;
-  const objects = input.objects;
-  const events = input.events;
-  const segments = input.segments;
-  const hasActiveSuperblock = hasOwn(input, 'activeSuperblock');
+  if (!hasRequiredImageFields) {
+    throw new Error('Malformed V5 runtime diagnostics image.');
+  }
+  const rawBytes = ownProp(
+    input,
+    'bytes',
+    'Malformed V5 runtime diagnostics image.'
+  );
+  const stateRoot = ownProp(
+    input,
+    'stateRoot',
+    'Malformed V5 runtime diagnostics image.'
+  );
+  const commitDigest = ownProp(
+    input,
+    'commitDigest',
+    'Malformed V5 runtime diagnostics image.'
+  );
+  const rawCommit = ownProp(
+    input,
+    'commit',
+    'Malformed V5 runtime diagnostics image.'
+  );
+  const objects = ownProp(
+    input,
+    'objects',
+    'Malformed V5 runtime diagnostics image.'
+  );
+  const events = ownProp(
+    input,
+    'events',
+    'Malformed V5 runtime diagnostics image.'
+  );
+  const segments = ownProp(
+    input,
+    'segments',
+    'Malformed V5 runtime diagnostics image.'
+  );
   const activeSuperblock = hasActiveSuperblock
-    ? input.activeSuperblock
+    ? ownProp(
+        input,
+        'activeSuperblock',
+        'Malformed V5 runtime diagnostics image.'
+      )
     : undefined;
+  let commitHasSequence = false;
+  if (isPlainRecord(rawCommit)) {
+    try {
+      commitHasSequence = hasOwn(rawCommit, 'sequence');
+    } catch {
+      throw new Error('Malformed V5 runtime diagnostics image.');
+    }
+  }
   if (
     !isUint8ArrayLike(rawBytes) ||
     !isPlainRecord(rawCommit) ||
-    !hasOwn(rawCommit, 'sequence')
+    !commitHasSequence
   ) {
     throw new Error('Malformed V5 runtime diagnostics image.');
   }
@@ -494,18 +692,25 @@ function resolveVerifiedImage(
       false
     )
   );
+  let arraysMatch = false;
+  try {
+    arraysMatch =
+      safeIsArray(objects) &&
+      Object.is(objects.length, verified.objects.length) &&
+      safeIsArray(events) &&
+      Object.is(events.length, verified.events.length) &&
+      safeIsArray(segments) &&
+      Object.is(segments.length, verified.segments.length);
+  } catch {
+    throw new Error('Malformed V5 runtime diagnostics image.');
+  }
   if (
-    stateRoot !== verified.stateRoot ||
-    commitDigest !== verified.commitDigest ||
+    !Object.is(stateRoot, verified.stateRoot) ||
+    !Object.is(commitDigest, verified.commitDigest) ||
     (hasActiveSuperblock &&
       activeSuperblock !== undefined &&
-      activeSuperblock !== verified.activeSuperblock) ||
-    !Array.isArray(objects) ||
-    objects.length !== verified.objects.length ||
-    !Array.isArray(events) ||
-    events.length !== verified.events.length ||
-    !Array.isArray(segments) ||
-    segments.length !== verified.segments.length
+      !Object.is(activeSuperblock, verified.activeSuperblock)) ||
+    !arraysMatch
   ) {
     throw new Error('V5 runtime diagnostics image mismatch.');
   }
@@ -596,23 +801,40 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
   if (!buffer || typeof buffer !== 'object') return false;
   if (AB_DETACHED) {
     try {
-      return AB_DETACHED.call(buffer) === true;
+      return Reflect.apply(AB_DETACHED, buffer, []) === true;
     } catch {
-      return false;
+      // Non-ArrayBuffer (e.g. SharedArrayBuffer); fall through to view probe.
     }
   }
   try {
-    new DataView(buffer as ArrayBufferLike);
+    new Uint8Array(buffer as ArrayBufferLike, 0, 0);
     return false;
   } catch {
     return true;
   }
 }
 
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function safeIsArrayBufferView(value: unknown): boolean {
+  try {
+    return ArrayBuffer.isView(value);
+  } catch {
+    return false;
+  }
+}
+
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG) return false;
+  if (!TYPED_ARRAY_TAG) return false;
   try {
+    if (!ArrayBuffer.isView(value)) return false;
     return TYPED_ARRAY_TAG.call(value) === 'Uint8Array';
   } catch {
     return false;
@@ -641,16 +863,31 @@ function snapshotUint8Array(
 ): Uint8Array {
   if (!isUint8ArrayLike(value)) throw new Error(errorMessage);
   try {
+    if (TYPED_ARRAY_COPY_WITHIN) {
+      Reflect.apply(TYPED_ARRAY_COPY_WITHIN, value, [0, 0, 0]);
+    }
     const backing = TYPED_ARRAY_BUFFER
       ? TYPED_ARRAY_BUFFER.call(value)
       : value.buffer;
     if (isDetachedArrayBuffer(backing)) throw new Error(errorMessage);
     const byteOffset = TYPED_ARRAY_BYTE_OFFSET
-      ? Number(TYPED_ARRAY_BYTE_OFFSET.call(value))
+      ? TYPED_ARRAY_BYTE_OFFSET.call(value)
       : value.byteOffset;
     const byteLength = TYPED_ARRAY_BYTE_LENGTH
-      ? Number(TYPED_ARRAY_BYTE_LENGTH.call(value))
+      ? TYPED_ARRAY_BYTE_LENGTH.call(value)
       : value.byteLength;
+    if (
+      typeof byteOffset !== 'number' ||
+      typeof byteLength !== 'number' ||
+      !Number.isSafeInteger(byteOffset) ||
+      !Number.isSafeInteger(byteLength) ||
+      byteOffset < 0 ||
+      byteLength < 0 ||
+      Object.is(byteOffset, -0) ||
+      Object.is(byteLength, -0)
+    ) {
+      throw new Error(errorMessage);
+    }
     if (!allowEmpty && byteLength === 0) throw new Error(errorMessage);
     const copy = new Uint8Array(byteLength);
     copy.set(
@@ -662,87 +899,292 @@ function snapshotUint8Array(
   }
 }
 
+type HostTypeCheck = (v: unknown) => boolean;
+type BrandProbe = [Function | undefined, unknown[]];
 
 const NOOP = (): void => {};
+const WEAK_PROBE_KEY: object = {};
 const OBJECT_TO_STRING = Object.prototype.toString;
-const DATE_VALUE_OF = Date.prototype.valueOf;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const REGEXP_EXEC = RegExp.prototype.exec;
 const PROMISE_THEN = Promise.prototype.then;
-const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+const WEAK_SET_HAS_CACHE = WeakSet.prototype.has;
+const WEAK_SET_ADD_CACHE = WeakSet.prototype.add;
+const CLEARED_PLAIN_OBJECTS = new WeakSet<object>();
+
+const NODE_UTIL_TYPES: Record<string, HostTypeCheck> | undefined = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: {
+          getBuiltinModule?: (
+            id: string
+          ) =>
+            | Record<string, HostTypeCheck>
+            | { types?: Record<string, HostTypeCheck> }
+            | undefined;
+        };
+      }
+    ).process;
+    const direct = proc?.getBuiltinModule?.('node:util/types') as
+      Record<string, HostTypeCheck> | undefined;
+    if (direct && typeof direct.isDate === 'function') return direct;
+    const utilMod = proc?.getBuiltinModule?.('node:util') as
+      { types?: Record<string, HostTypeCheck> } | undefined;
+    if (utilMod?.types && typeof utilMod.types.isDate === 'function') {
+      return utilMod.types;
+    }
+  } catch {
+    // Non-Node host
+  }
+  return undefined;
+})();
+
+const HOST_BRAND_CHECK_NAMES = [
+  'isNativeError',
+  'isDate',
+  'isRegExp',
+  'isMap',
+  'isSet',
+  'isWeakMap',
+  'isWeakSet',
+  'isPromise',
+  'isBoxedPrimitive',
+  'isAnyArrayBuffer',
+  'isArrayBufferView',
+  'isArgumentsObject',
+  'isGeneratorObject',
+  'isMapIterator',
+  'isSetIterator',
+  'isModuleNamespaceObject',
+  'isExternal',
+  'isAsyncFunction',
+  'isDataView',
+  'isTypedArray',
+  'isKeyObject',
+  'isCryptoKey',
+] as const;
+
+const HOST_BRAND_CHECKS: HostTypeCheck[] = NODE_UTIL_TYPES
+  ? HOST_BRAND_CHECK_NAMES.map((name) => NODE_UTIL_TYPES[name]).filter(
+      (fn): fn is HostTypeCheck => typeof fn === 'function'
+    )
+  : [];
+const HOST_IS_PROMISE =
+  typeof NODE_UTIL_TYPES?.isPromise === 'function'
+    ? NODE_UTIL_TYPES.isPromise
     : undefined;
-const DATA_VIEW_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'byteLength'
-)?.get;
-const TYPED_ARRAY_TAG_PROBE = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag
-)?.get;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const ERROR_IS_ERROR = (
-  Error as unknown as { isError?: (value: unknown) => boolean }
-).isError;
+const HOST_IS_PROXY =
+  typeof NODE_UTIL_TYPES?.isProxy === 'function'
+    ? NODE_UTIL_TYPES.isProxy
+    : undefined;
+
+function getterOf(
+  proto: object | undefined,
+  key: string
+): Function | undefined {
+  if (!proto) return undefined;
+  return Object.getOwnPropertyDescriptor(proto, key)?.get;
+}
+
+const ARR_ITER_NEXT = [][Symbol.iterator]().next as Function | undefined;
+const STR_ITER_NEXT = ''[Symbol.iterator]().next as Function | undefined;
+const RE_STR_ITER_NEXT = ''.matchAll(/a/g).next as Function | undefined;
+const MAP_ITER_NEXT = new Map()[Symbol.iterator]().next as Function | undefined;
+const SET_ITER_NEXT = new Set()[Symbol.iterator]().next as Function | undefined;
+const GEN_RETURN = (function* () {})().return as Function | undefined;
+
+const EVENT_TARGET_BRAND_SYMBOL: symbol | undefined = (() => {
+  try {
+    if (typeof EventTarget === 'function') {
+      return Object.getOwnPropertySymbols(new EventTarget())[0];
+    }
+  } catch {
+    // Host without EventTarget
+  }
+  return undefined;
+})();
+
+const ALWAYS_PROBES: BrandProbe[] = [
+  [typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined, []],
+  [
+    typeof FinalizationRegistry === 'function'
+      ? FinalizationRegistry.prototype.unregister
+      : undefined,
+    [WEAK_PROBE_KEY],
+  ],
+  [typeof URL === 'function' ? getterOf(URL.prototype, 'href') : undefined, []],
+  [
+    typeof URLSearchParams === 'function'
+      ? URLSearchParams.prototype.has
+      : undefined,
+    [''],
+  ],
+  [
+    typeof AbortController === 'function'
+      ? getterOf(AbortController.prototype, 'signal')
+      : undefined,
+    [],
+  ],
+  [
+    typeof AbortSignal === 'function'
+      ? getterOf(AbortSignal.prototype, 'aborted')
+      : undefined,
+    [],
+  ],
+  [
+    typeof Blob === 'function' ? getterOf(Blob.prototype, 'size') : undefined,
+    [],
+  ],
+  [
+    typeof EventTarget === 'function'
+      ? EventTarget.prototype.removeEventListener
+      : undefined,
+    ['', null],
+  ],
+  [
+    typeof Event === 'function' ? getterOf(Event.prototype, 'type') : undefined,
+    [],
+  ],
+  [
+    typeof ReadableStream === 'function'
+      ? getterOf(ReadableStream.prototype, 'locked')
+      : undefined,
+    [],
+  ],
+  [
+    typeof Intl === 'object' && typeof Intl.DateTimeFormat === 'function'
+      ? Intl.DateTimeFormat.prototype.resolvedOptions
+      : undefined,
+    [],
+  ],
+  [
+    typeof Intl === 'object' && typeof Intl.NumberFormat === 'function'
+      ? Intl.NumberFormat.prototype.resolvedOptions
+      : undefined,
+    [],
+  ],
+  [
+    typeof Intl === 'object' && typeof Intl.Collator === 'function'
+      ? Intl.Collator.prototype.resolvedOptions
+      : undefined,
+    [],
+  ],
+  [
+    typeof TextEncoder === 'function'
+      ? getterOf(TextEncoder.prototype, 'encoding')
+      : undefined,
+    [],
+  ],
+  [
+    typeof TextDecoder === 'function'
+      ? getterOf(TextDecoder.prototype, 'encoding')
+      : undefined,
+    [],
+  ],
+  [
+    typeof DOMException === 'function'
+      ? getterOf(DOMException.prototype, 'name')
+      : undefined,
+    [],
+  ],
+  [ARR_ITER_NEXT, []],
+  [STR_ITER_NEXT, []],
+  [RE_STR_ITER_NEXT, []],
+];
+
+const FALLBACK_ITER_PROBES: BrandProbe[] = [
+  [MAP_ITER_NEXT, []],
+  [SET_ITER_NEXT, []],
+  [GEN_RETURN, []],
+];
+
+const FALLBACK_PROBES: BrandProbe[] = [
+  [Date.prototype.valueOf, []],
+  [Map.prototype.has, [undefined]],
+  [Set.prototype.has, [undefined]],
+  [WeakMap.prototype.has, [WEAK_PROBE_KEY]],
+  [WeakSet.prototype.has, [WEAK_PROBE_KEY]],
+  [getterOf(RegExp.prototype, 'source'), []],
+  [PROMISE_THEN, [NOOP, NOOP]],
+  [getterOf(ArrayBuffer.prototype, 'byteLength'), []],
+  [
+    typeof SharedArrayBuffer === 'function'
+      ? getterOf(SharedArrayBuffer.prototype, 'byteLength')
+      : undefined,
+    [],
+  ],
+  [getterOf(DataView.prototype, 'byteLength'), []],
+  [Boolean.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [String.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  [typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined, []],
+];
+
+function matchesProbeList(
+  value: object,
+  probes: readonly BrandProbe[]
+): boolean {
+  for (const [fn, args] of probes) {
+    if (!fn) continue;
+    try {
+      Reflect.apply(fn, value, args);
+      return true;
+    } catch {
+      // Not this built-in slot
+    }
+  }
+  return false;
+}
+
+function withSuppressedStackTrace(fn: () => boolean): boolean {
+  const desc = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
+  if (!desc?.writable) return fn();
+  const target = Error as { stackTraceLimit?: unknown };
+  const prev = desc.value;
+  target.stackTraceLimit = 0;
+  try {
+    return fn();
+  } finally {
+    target.stackTraceLimit = prev;
+  }
+}
 
 function hasExoticBrand(value: object): boolean {
-  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) return true;
-  if (typeof ERROR_IS_ERROR === 'function') {
-    if (ERROR_IS_ERROR(value)) return true;
-  } else {
-    try {
-      if (OBJECT_TO_STRING.call(value) === '[object Error]') return true;
-    } catch {
-      return true;
+  const canCache = Boolean(HOST_IS_PROXY && !HOST_IS_PROXY(value));
+  if (canCache && WEAK_SET_HAS_CACHE.call(CLEARED_PLAIN_OBJECTS, value)) {
+    return false;
+  }
+  if (HOST_BRAND_CHECKS.length > 0) {
+    for (const check of HOST_BRAND_CHECKS) {
+      if (check(value)) {
+        if (HOST_IS_PROMISE && HOST_IS_PROMISE(value)) {
+          try {
+            Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+          } catch {
+            // Ignore hostile constructor getter
+          }
+        }
+        return true;
+      }
     }
   }
-  try {
-    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
-  } catch {
+  if (
+    EVENT_TARGET_BRAND_SYMBOL !== undefined &&
+    hasOwn(value, EVENT_TARGET_BRAND_SYMBOL)
+  ) {
     return true;
   }
-  if (TYPED_ARRAY_TAG_PROBE) {
-    try {
-      if (TYPED_ARRAY_TAG_PROBE.call(value) !== undefined) return true;
-    } catch {
-      // Non-TypedArray throws or returns undefined.
+  const matchedProbe = withSuppressedStackTrace(() => {
+    if (HOST_BRAND_CHECKS.length === 0) {
+      if (value instanceof Error) return true;
+      if (matchesProbeList(value, FALLBACK_PROBES)) return true;
+      if (matchesProbeList(value, FALLBACK_ITER_PROBES)) return true;
     }
-  }
-  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
-  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
-  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
-  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
-  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
-  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
-  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
-  if (ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
-    try { ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not ArrayBuffer */ }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
-    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not SharedArrayBuffer */ }
-  }
-  if (DATA_VIEW_BYTE_LENGTH_PROBE) {
-    try { DATA_VIEW_BYTE_LENGTH_PROBE.call(value); return true; } catch { /* not DataView */ }
-  }
-  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
-  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
-  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
-  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
-  if (BIGINT_VALUE_OF) {
-    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+    return matchesProbeList(value, ALWAYS_PROBES);
+  });
+  if (matchedProbe) return true;
+  if (canCache) {
+    WEAK_SET_ADD_CACHE.call(CLEARED_PLAIN_OBJECTS, value);
   }
   return false;
 }
@@ -753,6 +1195,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
     const proto = Object.getPrototypeOf(value);
     if (proto !== Object.prototype && proto !== null) return false;
+    if (Symbol.toStringTag in value) return false;
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return false;
     return !hasExoticBrand(value);
   } catch {
     return false;
@@ -763,6 +1207,14 @@ function hasOwn(record: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
 
-function ownProp(record: Record<string, unknown>, key: string): unknown {
-  return hasOwn(record, key) ? record[key] : undefined;
+function ownProp(
+  record: Record<string, unknown>,
+  key: string,
+  errorMessage = 'Malformed V5 runtime diagnostics input.'
+): unknown {
+  try {
+    return hasOwn(record, key) ? record[key] : undefined;
+  } catch {
+    throw new Error(errorMessage);
+  }
 }
