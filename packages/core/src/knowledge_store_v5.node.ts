@@ -2,13 +2,15 @@ import {
   closeSync,
   constants as fsConstants,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
+  readSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
+import { types } from 'node:util';
 import { writeFileDurablySync } from './durable_write.node.js';
 import {
   KnowledgeImageStoreV5,
@@ -24,6 +26,9 @@ import {
   DurableKnowledgeWriterLeaseV5,
   type DurableKnowledgeWriterLeaseOptionsV1,
 } from './knowledge_lease_v5.node.js';
+
+const MAX_IMAGE_STORE_BYTES = 64 * 1024 * 1024;
+const READ_CHUNK_BYTES = 65536;
 
 export type DurableKnowledgeImageStoreOptionsV5 = {
   lease?: DurableKnowledgeWriterLeaseOptionsV1;
@@ -64,7 +69,11 @@ export class DurableKnowledgeImageStoreV5 {
       filePath.endsWith('/') ||
       filePath.endsWith('\\') ||
       filePath === '.' ||
-      filePath === '..'
+      filePath === '..' ||
+      filePath.endsWith('/.') ||
+      filePath.endsWith('\\.') ||
+      filePath.endsWith('/..') ||
+      filePath.endsWith('\\..')
     ) {
       throw new Error(
         'V5 durable store filePath must name a file rather than a directory path.'
@@ -73,14 +82,21 @@ export class DurableKnowledgeImageStoreV5 {
     if (!isPlainObject(options)) {
       throw new Error('V5 durable store options must be a plain object.');
     }
-    const leaseOption = ownField(options, 'lease') as
-      DurableKnowledgeWriterLeaseOptionsV1 | undefined;
+    let leaseOption: DurableKnowledgeWriterLeaseOptionsV1 | undefined;
+    try {
+      leaseOption = ownField(options, 'lease') as
+        DurableKnowledgeWriterLeaseOptionsV1 | undefined;
+    } catch {
+      throw new Error('V5 durable store options must be a plain object.');
+    }
+    assertNotExistingNonRegularFile(filePath);
     const useLease = leaseOption !== undefined;
     const lockPath = `${filePath}.lock`;
     mkdirSync(dirname(filePath), { recursive: true });
-    const lease = useLease
-      ? DurableKnowledgeWriterLeaseV5.acquire(lockPath, leaseOption)
-      : acquireLegacyLock(lockPath, filePath);
+    const lease =
+      leaseOption !== undefined
+        ? DurableKnowledgeWriterLeaseV5.acquire(lockPath, leaseOption)
+        : acquireLegacyLock(lockPath, filePath);
 
     try {
       const bytes = readRegularFileSync(filePath);
@@ -231,19 +247,86 @@ export class DurableKnowledgeImageStoreV5 {
   }
 }
 
-const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const sharedArrayBufferByteLengthGetter =
-  typeof SharedArrayBuffer !== 'undefined'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
     : undefined;
-const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag
-)?.get;
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const WEAK_PROBE: object = {};
+const WELL_KNOWN_SYMBOLS: ReadonlySet<symbol> = new Set(
+  Object.getOwnPropertyNames(Symbol)
+    .map((key) => (Symbol as unknown as Record<string, unknown>)[key])
+    .filter((value): value is symbol => typeof value === 'symbol')
+);
+const DOM_EXCEPTION_GETTER: (() => unknown) | undefined = (() => {
+  if (typeof DOMException !== 'function' || !DOMException.prototype) {
+    return undefined;
+  }
+  for (const prop of ['name', 'message', 'code'] as const) {
+    const getter = Object.getOwnPropertyDescriptor(
+      DOMException.prototype,
+      prop
+    )?.get;
+    if (typeof getter !== 'function') continue;
+    try {
+      let threwPlain = false;
+      try {
+        REFLECT_APPLY(getter, {}, []);
+      } catch {
+        threwPlain = true;
+      }
+      if (!threwPlain) continue;
+
+      let threwFake = false;
+      try {
+        REFLECT_APPLY(getter, { name: 'x', message: 'y', code: 1 }, []);
+      } catch {
+        threwFake = true;
+      }
+      if (!threwFake) continue;
+
+      REFLECT_APPLY(
+        getter,
+        Object.setPrototypeOf(new DOMException(''), null),
+        []
+      );
+      REFLECT_APPLY(
+        getter,
+        Object.setPrototypeOf(new DOMException(''), Object.prototype),
+        []
+      );
+      return getter;
+    } catch {
+      // Probe failed for this getter; try next.
+    }
+  }
+  return undefined;
+})();
+const DOM_EXCEPTION_BRAND_SYMBOLS: readonly symbol[] = (() => {
+  if (typeof DOMException !== 'function') return [];
+  try {
+    return Object.getOwnPropertySymbols(new DOMException('')).filter(
+      (sym) => !WELL_KNOWN_SYMBOLS.has(sym)
+    );
+  } catch {
+    return [];
+  }
+})();
+
 const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
   'buffer'
@@ -259,46 +342,125 @@ const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 
 function hasOwn(value: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return REFLECT_APPLY(HAS_OWN, value, [key]);
 }
 
 function ownField(value: Record<string, unknown>, key: string): unknown {
   return hasOwn(value, key) ? value[key] : undefined;
 }
 
+function hasExoticBrand(value: object): boolean {
+  try {
+    if (ArrayBuffer.isView(value)) return true;
+    if (
+      types.isNativeError(value) ||
+      types.isPromise(value) ||
+      types.isDate(value) ||
+      types.isRegExp(value) ||
+      types.isMap(value) ||
+      types.isSet(value) ||
+      types.isWeakMap(value) ||
+      types.isWeakSet(value) ||
+      types.isAnyArrayBuffer(value) ||
+      types.isArrayBufferView(value) ||
+      types.isBoxedPrimitive(value) ||
+      types.isArgumentsObject(value) ||
+      types.isGeneratorObject(value) ||
+      types.isAsyncFunction(value) ||
+      types.isMapIterator(value) ||
+      types.isSetIterator(value) ||
+      types.isModuleNamespaceObject(value) ||
+      types.isExternal(value) ||
+      types.isCryptoKey(value) ||
+      types.isKeyObject(value)
+    ) {
+      return true;
+    }
+    if (value instanceof Error) return true;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  if (URL_HREF) {
+    try {
+      REFLECT_APPLY(URL_HREF, value, []);
+      return true;
+    } catch {
+      /* not URL */
+    }
+  }
+  if (URL_SEARCH_PARAMS_HAS) {
+    try {
+      REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['']);
+      return true;
+    } catch {
+      /* not URLSearchParams */
+    }
+  }
+  if (DOM_EXCEPTION_GETTER) {
+    try {
+      REFLECT_APPLY(DOM_EXCEPTION_GETTER, value, []);
+      return true;
+    } catch {
+      /* not DOMException */
+    }
+  }
+  if (DOM_EXCEPTION_BRAND_SYMBOLS.length > 0) {
+    try {
+      for (const sym of DOM_EXCEPTION_BRAND_SYMBOLS) {
+        if (REFLECT_APPLY(HAS_OWN, value, [sym])) return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (ArrayBuffer.isView(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
   try {
-    return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
+    return types.isArrayBuffer(value);
   } catch {
     return false;
   }
 }
 
 function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
-  if (
-    !sharedArrayBufferByteLengthGetter ||
-    !value ||
-    typeof value !== 'object'
-  ) {
-    return false;
-  }
-  if (
-    typeof SharedArrayBuffer !== 'undefined' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return true;
-  }
+  if (!value || typeof value !== 'object') return false;
   try {
-    return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
+    return types.isSharedArrayBuffer(value);
   } catch {
     return false;
   }
@@ -306,25 +468,41 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 
 function isUint8Array(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   try {
-    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+    return types.isUint8Array(value);
   } catch {
     return false;
   }
 }
 
+const typedArrayCopyWithin = Object.getPrototypeOf(
+  Uint8Array.prototype
+).copyWithin;
+
 function copyBinaryBytes(value: unknown): Uint8Array | null {
   if (isUint8Array(value)) {
     try {
-      const buffer = typedArrayBufferGetter?.call(value);
+      if (typeof typedArrayCopyWithin === 'function') {
+        REFLECT_APPLY(typedArrayCopyWithin, value, [0, 0, 0]);
+      }
+      const buffer = typedArrayBufferGetter
+        ? (REFLECT_APPLY(typedArrayBufferGetter, value, []) as ArrayBufferLike)
+        : value.buffer;
       if (isArrayBuffer(buffer)) {
-        arrayBufferSlice.call(buffer, 0, 0);
+        REFLECT_APPLY(arrayBufferSlice, buffer, [0, 0]);
       } else if (!isSharedArrayBuffer(buffer)) {
         return null;
       }
-      const byteOffset = Number(typedArrayByteOffsetGetter?.call(value));
-      const byteLength = Number(typedArrayByteLengthGetter?.call(value));
+      const byteOffset = Number(
+        typedArrayByteOffsetGetter
+          ? REFLECT_APPLY(typedArrayByteOffsetGetter, value, [])
+          : value.byteOffset
+      );
+      const byteLength = Number(
+        typedArrayByteLengthGetter
+          ? REFLECT_APPLY(typedArrayByteLengthGetter, value, [])
+          : value.byteLength
+      );
       const view = new Uint8Array(buffer, byteOffset, byteLength);
       const copy = new Uint8Array(byteLength);
       copy.set(view);
@@ -335,7 +513,7 @@ function copyBinaryBytes(value: unknown): Uint8Array | null {
   }
   if (isArrayBuffer(value)) {
     try {
-      arrayBufferSlice.call(value, 0, 0);
+      REFLECT_APPLY(arrayBufferSlice, value, [0, 0]);
       const view = new Uint8Array(value);
       const copy = new Uint8Array(view.byteLength);
       copy.set(view);
@@ -353,13 +531,38 @@ function copyBinaryBytes(value: unknown): Uint8Array | null {
   return null;
 }
 
+function assertNotExistingNonRegularFile(filePath: string): void {
+  let stat: ReturnType<typeof lstatSync>;
+  try {
+    stat = lstatSync(filePath, { bigint: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  if (stat.isSymbolicLink() || stat.isDirectory() || !stat.isFile()) {
+    throw new Error(
+      `V5 durable store path is not a regular file: ${filePath}.`
+    );
+  }
+}
+
 function readRegularFileSync(filePath: string): Uint8Array {
-  const flags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+  const lstat = lstatSync(filePath, { bigint: true });
+  if (lstat.isSymbolicLink() || !lstat.isFile()) {
+    throw new Error(
+      `V5 durable store path is not a regular file: ${filePath}.`
+    );
+  }
+  const flags =
+    fsConstants.O_RDONLY |
+    (fsConstants.O_NONBLOCK ?? 0) |
+    (fsConstants.O_NOFOLLOW ?? 0);
   let fd: number;
   try {
     fd = openSync(filePath, flags);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EISDIR') {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP' || code === 'EISDIR') {
       throw new Error(
         `V5 durable store path is not a regular file: ${filePath}.`
       );
@@ -367,13 +570,52 @@ function readRegularFileSync(filePath: string): Uint8Array {
     throw error;
   }
   try {
-    const stat = fstatSync(fd);
+    const stat = fstatSync(fd, { bigint: true });
     if (!stat.isFile()) {
       throw new Error(
         `V5 durable store path is not a regular file: ${filePath}.`
       );
     }
-    return new Uint8Array(readFileSync(fd));
+    const sameDev =
+      lstat.dev === 0n || stat.dev === 0n || lstat.dev === stat.dev;
+    if (
+      !sameDev ||
+      (lstat.ino !== 0n && stat.ino !== 0n && lstat.ino !== stat.ino)
+    ) {
+      throw new Error(
+        `V5 durable store path changed during open: ${filePath}.`
+      );
+    }
+    if (stat.size > BigInt(MAX_IMAGE_STORE_BYTES)) {
+      throw new Error(
+        `V5 durable store exceeds ${MAX_IMAGE_STORE_BYTES} bytes.`
+      );
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const scratch = new Uint8Array(READ_CHUNK_BYTES);
+    while (true) {
+      const remaining = MAX_IMAGE_STORE_BYTES + 1 - total;
+      const toRead = Math.min(remaining, scratch.byteLength);
+      const bytesRead = readSync(fd, scratch, 0, toRead, null);
+      if (bytesRead <= 0) break;
+      total += bytesRead;
+      if (total > MAX_IMAGE_STORE_BYTES) {
+        throw new Error(
+          `V5 durable store exceeds ${MAX_IMAGE_STORE_BYTES} bytes.`
+        );
+      }
+      const owned = new Uint8Array(bytesRead);
+      owned.set(scratch.subarray(0, bytesRead));
+      chunks.push(owned);
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
   } finally {
     closeSync(fd);
   }
@@ -423,8 +665,14 @@ function imageBytes(
 ): Uint8Array {
   const direct = copyBinaryBytes(initial);
   if (direct) return direct;
-  if (isPlainObject(initial) && hasOwn(initial, 'bytes')) {
-    const nested = copyBinaryBytes(initial.bytes);
+  if (isPlainObject(initial)) {
+    let rawBytes: unknown;
+    try {
+      rawBytes = hasOwn(initial, 'bytes') ? initial.bytes : undefined;
+    } catch {
+      rawBytes = undefined;
+    }
+    const nested = copyBinaryBytes(rawBytes);
     if (nested) return nested;
   }
   throw new Error(
