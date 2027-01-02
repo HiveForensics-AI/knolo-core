@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { KAR_CLI_MAX_IMAGE_BYTES, readBounded, readBoundedJson, readBoundedText } from './kar-limits.mjs';
+import { KAR_CLI_MAX_IMAGE_BYTES, parseJsonText, readBounded, readBoundedJson, readBoundedText } from './kar-limits.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -353,7 +353,7 @@ function parseGraphBytes(bytes, file) {
       cause: error,
     });
   }
-  return JSON.parse(text);
+  return parseJsonText(text, file);
 }
 
 function verifyPackage(authoring, positionals, flags) {

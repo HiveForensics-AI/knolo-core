@@ -427,3 +427,38 @@ test('compose and attest reject unknown, cross-subcommand, duplicate, and stray 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('attest verify, legacy verify-attestation and compose create name the file', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-json-'));
+  try {
+    const file = path.join(dir, 'input.json');
+    writeFileSync(file, '{"a": 1,');
+
+    const attest = run(['attest', 'verify', file], dir);
+    assert.equal(attest.status, 1);
+    assert.equal(
+      attest.stderr.trim(),
+      `knolo: KAR_INPUT_NOT_JSON: ${file} is not JSON.`
+    );
+
+    const legacy = run(['verify-attestation', file], dir);
+    assert.equal(legacy.status, 1);
+    assert.equal(
+      legacy.stderr.trim(),
+      `knolo: KAR_INPUT_NOT_JSON: ${file} is not JSON.`
+    );
+
+    const out = path.join(dir, 'composition');
+    const composed = run(['compose', 'create', '--members', file, '--out', out], dir);
+    assert.equal(composed.status, 1);
+    assert.equal(composed.stdout, '');
+    assert.equal(
+      composed.stderr.trim(),
+      `knolo: KAR_INPUT_NOT_JSON: ${file} is not JSON.`
+    );
+    // Nothing was written for the failed build.
+    assert.equal(existsSync(out), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -328,3 +328,51 @@ test('rebuild writes nothing when --previous is missing or unreadable', (t) => {
     build
   );
 });
+
+test('kar package names a graph file that is not JSON', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kar-graph-json-'));
+  try {
+    cpSync(manual, dir, { recursive: true });
+    const out = path.join(dir, 'package');
+    const clean = run(
+      ['kar', 'package', '--image', 'knowledge.knolo', '--graph', 'knowledge.kar.json', '--out', out],
+      dir
+    );
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.match(clean.stdout, /KAR PACKAGED/);
+
+    for (const [text, name] of [
+      ['{"nodes": [', 'cut.json'],
+      ['graph', 'word.json'],
+    ]) {
+      writeFileSync(path.join(dir, name), text);
+      const broken = run(
+        ['kar', 'package', '--image', 'knowledge.knolo', '--graph', name, '--out', out],
+        dir
+      );
+      assert.equal(broken.status, 1, name);
+      assert.equal(broken.stdout, '', name);
+      assert.equal(
+        broken.stderr.trim(),
+        `knolo: KAR_INPUT_NOT_JSON: ${name} is not JSON.`,
+        name
+      );
+    }
+    // A graph with an invalid byte is still an encoding error, not a JSON one.
+    writeFileSync(
+      path.join(dir, 'bad-utf8.json'),
+      Buffer.concat([Buffer.from('{"a":"'), Buffer.from([0xff]), Buffer.from('"}')])
+    );
+    const utf8 = run(
+      ['kar', 'package', '--image', 'knowledge.knolo', '--graph', 'bad-utf8.json', '--out', out],
+      dir
+    );
+    assert.equal(utf8.status, 1);
+    assert.equal(
+      utf8.stderr.trim(),
+      'knolo: KAR_INPUT_NOT_UTF8: bad-utf8.json is not valid UTF-8.'
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

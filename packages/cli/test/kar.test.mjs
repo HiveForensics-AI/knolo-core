@@ -1,13 +1,22 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { parseJsonText, readBoundedJson } from '../bin/kar-limits.mjs';
 
 const repo = path.resolve(process.cwd(), '../..');
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
 const exampleDir = path.resolve(repo, 'examples/kar');
+const manual = path.resolve(repo, 'examples/kar-ceg/manual');
 
 function run(args, cwd = repo) {
   const result = spawnSync(process.execPath, [cliPath, ...args], {
@@ -588,6 +597,162 @@ test('kar benchmark enforces forbidden falsy flags, word-bound authority, adjudi
     ]);
     assert.notEqual(adjBad.status, 0);
     assert.match(adjBad.stderr, /Unknown annotation action/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Each is a different V8 message: cut off, a bare word, a single-quoted key,
+// a trailing comma, text after the value, a lone quote, and a comment.
+const BROKEN_JSON = [
+  ['cut.json', '{"a": 1'],
+  ['word.json', 'graph'],
+  ['quote.json', "{'a': 1}"],
+  ['comma.json', '{"a": 1,}'],
+  ['extra.json', '{"a": 1} oops'],
+  ['lone.json', '"'],
+  ['comment.json', '// leading comment\n{"a": 1}'],
+];
+
+test('readBoundedJson names the file when its text is not JSON', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kar-json-'));
+  try {
+    for (const [name, text] of BROKEN_JSON) {
+      const file = path.join(dir, name);
+      writeFileSync(file, text);
+      assert.throws(
+        () => readBoundedJson(file),
+        (error) =>
+          error.message === `KAR_INPUT_NOT_JSON: ${file} is not JSON.` &&
+          error.cause instanceof SyntaxError,
+        name
+      );
+    }
+    // An empty file is the shortest broken input.
+    const empty = path.join(dir, 'empty.json');
+    writeFileSync(empty, '');
+    assert.throws(
+      () => readBoundedJson(empty),
+      (error) => error.message === `KAR_INPUT_NOT_JSON: ${empty} is not JSON.`
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseJsonText keeps the caller path and only wraps syntax errors', () => {
+  for (const [text, value] of [
+    ['{"a":1}', { a: 1 }],
+    ['[1,2]', [1, 2]],
+    ['42', 42],
+    ['null', null],
+    ['"x"', 'x'],
+    ['true', true],
+    [' \n{"a":[{}]} ', { a: [{}] }],
+  ]) {
+    assert.deepEqual(parseJsonText(text, 'plan.json'), value, text);
+  }
+  // The wrapper is a plain Error, not a SyntaxError, and keeps V8's on cause.
+  assert.throws(
+    () => parseJsonText('{', 'graph.json'),
+    (caught) =>
+      caught.message === 'KAR_INPUT_NOT_JSON: graph.json is not JSON.' &&
+      caught.name === 'Error' &&
+      caught.cause instanceof SyntaxError
+  );
+});
+
+test('valid files, a byte-order mark, a missing file and a directory are unchanged', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kar-json-'));
+  try {
+    const good = path.join(dir, 'good.json');
+    writeFileSync(good, '\ufeff{"name":"caf\u00e9 \u20ac \u{1F600}"}');
+    assert.deepEqual(readBoundedJson(good), { name: 'caf\u00e9 \u20ac \u{1F600}' });
+    // Not a JSON problem: these keep their own errors.
+    assert.throws(
+      () => readBoundedJson(path.join(dir, 'missing.json')),
+      (error) => error.code === 'ENOENT' && !error.message.includes('KAR_INPUT')
+    );
+    assert.throws(
+      () => readBoundedJson(dir),
+      (error) => error.message === `KAR_INPUT_NOT_A_FILE: ${dir}`
+    );
+    // The encoding error is still reported first: the text is never parsed.
+    const badUtf8 = path.join(dir, 'bad-utf8.json');
+    writeFileSync(badUtf8, Buffer.from('{"name":"a\xffb"}', 'latin1'));
+    assert.throws(
+      () => readBoundedJson(badUtf8),
+      (error) => error.message.startsWith('KAR_INPUT_NOT_UTF8: ')
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('kar verify names the result file it cannot parse', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kar-json-'));
+  try {
+    cpSync(manual, dir, { recursive: true });
+    const query = readFileSync(path.join(dir, 'query.txt'), 'utf8').trim();
+    const args = [
+      'kar',
+      'verify',
+      '--image',
+      'knowledge.knolo',
+      '--graph',
+      'knowledge.kar.json',
+      '--plan',
+      'plan.json',
+      '--query',
+      query,
+      '--result',
+      'result.json',
+    ];
+    const clean = run(args, dir);
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.equal(clean.stdout.trim(), 'VERIFIED');
+
+    writeFileSync(path.join(dir, 'result.json'), '{"ok": true,');
+    const broken = run(args, dir);
+    assert.equal(broken.status, 1);
+    assert.equal(broken.stdout, '');
+    assert.equal(
+      broken.stderr.trim(),
+      'knolo: KAR_INPUT_NOT_JSON: result.json is not JSON.'
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('kar verify names the one broken file out of four JSON inputs', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kar-json-'));
+  try {
+    cpSync(manual, dir, { recursive: true });
+    const query = readFileSync(path.join(dir, 'query.txt'), 'utf8').trim();
+    writeFileSync(path.join(dir, 'plan.json'), 'not a plan');
+    const broken = run(
+      [
+        'kar',
+        'verify',
+        '--image',
+        'knowledge.knolo',
+        '--graph',
+        'knowledge.kar.json',
+        '--plan',
+        'plan.json',
+        '--query',
+        query,
+        '--result',
+        'result.json',
+      ],
+      dir
+    );
+    assert.equal(broken.status, 1);
+    assert.equal(
+      broken.stderr.trim(),
+      'knolo: KAR_INPUT_NOT_JSON: plan.json is not JSON.'
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
