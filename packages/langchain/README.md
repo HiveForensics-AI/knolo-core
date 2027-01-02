@@ -21,6 +21,33 @@ const documents = await retriever.getRelevantDocuments('billing policy');
 relative paths, Windows paths, file URLs, and loading errors. For browser or React
 Native applications, pass an already mounted `pack` instead.
 
+## Use it in a LangChain chain
+
+`KnoLoRetriever` has no LangChain dependency. For chains, retriever tools and
+callbacks, install `@langchain/core` (0.3 or 1.x) and import the runnable
+retriever:
+
+```bash
+npm install @knolo/langchain @knolo/core @langchain/core
+```
+
+```js
+import { KnoLoLangChainRetriever } from '@knolo/langchain/retriever';
+
+const retriever = new KnoLoLangChainRetriever({
+  packPath: './dist/knowledge.knolo',
+  topK: 5,
+});
+const documents = await retriever.invoke('billing policy');
+const texts = await retriever
+  .pipe((found) => found.map((document) => document.pageContent))
+  .invoke('billing policy');
+```
+
+It takes the same options, plus LangChain's `callbacks`, `tags`, `metadata` and
+`verbose`. The document metadata is the same, and a document from a V5 image has
+its object ID as `id`.
+
 This package is `6.2.1` and depends on `@knolo/core` `^6.0.0`. It does not
 implement composition or Cortex. The adapter preserves Knolo’s deterministic V4 retrieval
 API. V5 Knowledge Image inspection, verification, migration, and runtime
