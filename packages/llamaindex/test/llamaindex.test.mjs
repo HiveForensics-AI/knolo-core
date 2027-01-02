@@ -112,6 +112,36 @@ test('KnoLoRetriever propagates missing and invalid pack file errors', async (t)
   await assert.rejects(invalid.retrieve('refund'), /Invalid or truncated pack/);
 });
 
+test('KnoLoRetriever reports the source and namespace recorded in a V5 image', async () => {
+  const cases = [
+    ['refund a', { docId: 'a.md', namespace: 'support' }, 'a.md', 'support'],
+    ['refund b', { source: 'b.md', namespace: '지원' }, 'b.md', '지원'],
+    ['refund c', { path: 'docs/c.md' }, 'docs/c.md', null],
+    ['refund d', { docId: null, namespace: null }, null, null],
+    ['refund e', {}, null, null],
+  ];
+  const image = createKnowledgeImageV5({
+    objects: cases.map(([text, meta]) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta,
+    })),
+  });
+  const retriever = new KnoLoRetriever({ image, topK: cases.length });
+  const results = await retriever.retrieve('refund');
+
+  assert.deepEqual(
+    results
+      .map(({ node }) => [
+        node.text,
+        node.metadata.source,
+        node.metadata.namespace,
+      ])
+      .sort(),
+    cases.map(([text, , source, namespace]) => [text, source, namespace])
+  );
+});
+
 test('KnoLoRetriever exposes V5 query roots in adapted node metadata', async () => {
   const image = createKnowledgeImageV5({
     objects: [

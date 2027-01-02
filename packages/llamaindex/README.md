@@ -34,6 +34,10 @@ The adapter uses bounded V5 EQL search and includes the image state root, query
 plan root, query result root, object ID, and compatibility marker in node
 metadata. Use `pack`/`packPath` for V4 retrieval.
 
+For V5 results, `namespace` comes from the object's metadata, and `source` is
+its `docId`, `source`, or `path`, in that order. Each is `null` when the image
+does not record it.
+
 ## License
 
 Apache-2.0
