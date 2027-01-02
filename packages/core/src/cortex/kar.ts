@@ -11,189 +11,333 @@ const OBJ_TO_STRING = Object.prototype.toString;
 const ARRAY_IS_ARRAY = Array.isArray;
 const REFLECT_APPLY = Reflect.apply;
 
-const DATE_GET_TIME = Date.prototype.getTime;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
-const STRING_VALUE_OF = String.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF =
-  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
-  RegExp.prototype,
-  'source'
-)?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        ?.get
-    : undefined;
-const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
-  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
-  Symbol.toStringTag
-)?.get;
-const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'buffer'
-)?.get;
-const WEAK_REF_DEREF =
-  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
-const FINALIZATION_REGISTRY_UNREGISTER =
-  typeof FinalizationRegistry === 'function'
-    ? FinalizationRegistry.prototype.unregister
-    : undefined;
-const ERROR_IS_ERROR =
-  typeof (Error as { isError?: unknown }).isError === 'function'
-    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
-    : undefined;
-const WEAK_PROBE: object = {};
+const WEAK_PROBE: object = Object.create(null);
 const NOOP = (): void => {};
 
+type UtilTypesCheck = (value: unknown) => boolean;
+type NodeUtilTypes = Partial<Record<string, UtilTypesCheck>>;
+
+const NODE_UTIL_CHECK_NAMES = [
+  'isNativeError',
+  'isDate',
+  'isMap',
+  'isSet',
+  'isRegExp',
+  'isPromise',
+  'isWeakMap',
+  'isWeakSet',
+  'isBoxedPrimitive',
+  'isAnyArrayBuffer',
+  'isArrayBufferView',
+  'isArgumentsObject',
+  'isGeneratorObject',
+  'isMapIterator',
+  'isSetIterator',
+  'isModuleNamespaceObject',
+  'isCryptoKey',
+  'isKeyObject',
+  'isExternal',
+] as const;
+
+function loadNodeUtilTypes(): NodeUtilTypes | undefined {
+  try {
+    const host = globalThis as {
+      process?: {
+        getBuiltinModule?: (
+          id: string
+        ) => { types?: NodeUtilTypes } | NodeUtilTypes | undefined;
+      };
+    };
+    const mod = host.process?.getBuiltinModule?.('node:util') as
+      { types?: NodeUtilTypes } | undefined;
+    if (mod && typeof mod === 'object' && mod.types) {
+      return mod.types;
+    }
+    const direct = host.process?.getBuiltinModule?.('node:util/types');
+    return direct as NodeUtilTypes | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const NODE_UTIL_TYPES = loadNodeUtilTypes();
+const NODE_UTIL_CHECKS: UtilTypesCheck[] | undefined = (() => {
+  if (!NODE_UTIL_TYPES) return undefined;
+  const checks: UtilTypesCheck[] = [];
+  for (const name of NODE_UTIL_CHECK_NAMES) {
+    const fn = NODE_UTIL_TYPES[name];
+    if (typeof fn === 'function') checks.push(fn);
+  }
+  return checks.length > 0 ? checks : undefined;
+})();
+
+function getGetter(
+  proto: object | undefined,
+  key: PropertyKey
+): Function | undefined {
+  if (!proto) return undefined;
+  return Object.getOwnPropertyDescriptor(proto, key)?.get;
+}
+
+const ARRAY_ITER_NEXT = OBJ_GET_PROTOTYPE_OF([][Symbol.iterator]())?.next as
+  Function | undefined;
+const STRING_ITER_NEXT = OBJ_GET_PROTOTYPE_OF(''[Symbol.iterator]())?.next as
+  Function | undefined;
+const REGEXP_STR_ITER_NEXT = OBJ_GET_PROTOTYPE_OF(''.matchAll(/a/g))?.next as
+  Function | undefined;
+const MAP_ITER_NEXT = OBJ_GET_PROTOTYPE_OF(new Map().entries())?.next as
+  Function | undefined;
+const SET_ITER_NEXT = OBJ_GET_PROTOTYPE_OF(new Set().values())?.next as
+  Function | undefined;
+const GEN_RETURN = OBJ_GET_PROTOTYPE_OF((function* () {})())?.return as
+  Function | undefined;
+
+type BrandProbe = readonly [Function | undefined, readonly unknown[]];
+
+const INTL_OBJ =
+  typeof Intl === 'object' && Intl !== null
+    ? (Intl as unknown as Record<string, { prototype?: object } | undefined>)
+    : undefined;
+
+function getIntlMethod(name: string, prop: string): Function | undefined {
+  const ctor = INTL_OBJ?.[name];
+  const proto = ctor?.prototype as Record<string, unknown> | undefined;
+  return typeof proto?.[prop] === 'function'
+    ? (proto[prop] as Function)
+    : undefined;
+}
+
+function getIntlGetter(name: string, prop: string): Function | undefined {
+  const ctor = INTL_OBJ?.[name];
+  return ctor?.prototype ? getGetter(ctor.prototype, prop) : undefined;
+}
+
+const HEADERS_SYM_GETTERS: Function[] = [];
+if (typeof Headers === 'function') {
+  for (const sym of Object.getOwnPropertySymbols(Headers.prototype)) {
+    const getter = Object.getOwnPropertyDescriptor(Headers.prototype, sym)?.get;
+    if (typeof getter === 'function') {
+      HEADERS_SYM_GETTERS.push(getter);
+    }
+  }
+}
+
+const ALWAYS_BRAND_PROBES: readonly BrandProbe[] = [
+  [typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined, []],
+  [
+    typeof FinalizationRegistry === 'function'
+      ? FinalizationRegistry.prototype.unregister
+      : undefined,
+    [WEAK_PROBE],
+  ],
+  [
+    typeof URL === 'function' ? getGetter(URL.prototype, 'href') : undefined,
+    [],
+  ],
+  [
+    typeof URLSearchParams === 'function'
+      ? URLSearchParams.prototype.has
+      : undefined,
+    [''],
+  ],
+  [ARRAY_ITER_NEXT, []],
+  [STRING_ITER_NEXT, []],
+  [REGEXP_STR_ITER_NEXT, []],
+  [
+    typeof DOMException === 'function'
+      ? getGetter(DOMException.prototype, 'name')
+      : undefined,
+    [],
+  ],
+  [
+    typeof AbortController === 'function'
+      ? getGetter(AbortController.prototype, 'signal')
+      : undefined,
+    [],
+  ],
+  [
+    typeof AbortSignal === 'function'
+      ? getGetter(AbortSignal.prototype, 'aborted')
+      : undefined,
+    [],
+  ],
+  [
+    typeof EventTarget === 'function'
+      ? EventTarget.prototype.removeEventListener
+      : undefined,
+    ['', null],
+  ],
+  [
+    typeof Blob === 'function' ? getGetter(Blob.prototype, 'size') : undefined,
+    [],
+  ],
+  [
+    typeof TextEncoder === 'function'
+      ? getGetter(TextEncoder.prototype, 'encoding')
+      : undefined,
+    [],
+  ],
+  [
+    typeof TextDecoder === 'function'
+      ? getGetter(TextDecoder.prototype, 'encoding')
+      : undefined,
+    [],
+  ],
+  ...HEADERS_SYM_GETTERS.map((fn): BrandProbe => [fn, []]),
+  [
+    typeof Event === 'function'
+      ? getGetter(Event.prototype, 'type')
+      : undefined,
+    [],
+  ],
+  [
+    typeof ReadableStream === 'function'
+      ? getGetter(ReadableStream.prototype, 'locked')
+      : undefined,
+    [],
+  ],
+  [
+    typeof WritableStream === 'function'
+      ? getGetter(WritableStream.prototype, 'locked')
+      : undefined,
+    [],
+  ],
+  [
+    typeof TransformStream === 'function'
+      ? getGetter(TransformStream.prototype, 'readable')
+      : undefined,
+    [],
+  ],
+  [typeof Headers === 'function' ? Headers.prototype.has : undefined, ['x']],
+  [typeof FormData === 'function' ? FormData.prototype.has : undefined, ['x']],
+  [
+    typeof Response === 'function'
+      ? getGetter(Response.prototype, 'status')
+      : undefined,
+    [],
+  ],
+  [
+    typeof Request === 'function'
+      ? getGetter(Request.prototype, 'url')
+      : undefined,
+    [],
+  ],
+  [getIntlMethod('DateTimeFormat', 'resolvedOptions'), []],
+  [getIntlMethod('NumberFormat', 'resolvedOptions'), []],
+  [getIntlMethod('Collator', 'resolvedOptions'), []],
+  [getIntlMethod('PluralRules', 'resolvedOptions'), []],
+  [getIntlMethod('RelativeTimeFormat', 'resolvedOptions'), []],
+  [getIntlMethod('ListFormat', 'resolvedOptions'), []],
+  [getIntlMethod('Segmenter', 'resolvedOptions'), []],
+  [getIntlMethod('DisplayNames', 'resolvedOptions'), []],
+  [getIntlGetter('Locale', 'baseName'), []],
+];
+
+const FALLBACK_BRAND_PROBES: readonly BrandProbe[] = [
+  [Date.prototype.getTime, []],
+  [Map.prototype.has, [undefined]],
+  [Set.prototype.has, [undefined]],
+  [WeakMap.prototype.has, [WEAK_PROBE]],
+  [WeakSet.prototype.has, [WEAK_PROBE]],
+  [Promise.prototype.then, [NOOP, NOOP]],
+  [getGetter(RegExp.prototype, 'source'), []],
+  [getGetter(ArrayBuffer.prototype, 'byteLength'), []],
+  [
+    typeof SharedArrayBuffer === 'function'
+      ? getGetter(SharedArrayBuffer.prototype, 'byteLength')
+      : undefined,
+    [],
+  ],
+  [getGetter(DataView.prototype, 'byteLength'), []],
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  [typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined, []],
+  [MAP_ITER_NEXT, []],
+  [SET_ITER_NEXT, []],
+  [GEN_RETURN, []],
+];
+
+function runBrandProbes(value: object, probes: readonly BrandProbe[]): boolean {
+  for (const [fn, args] of probes) {
+    if (!fn) continue;
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // Does not carry this built-in slot.
+    }
+  }
+  return false;
+}
+
 function hasIntrinsicSlotBrand(value: object): boolean {
-  try {
-    REFLECT_APPLY(DATE_GET_TIME, value, []);
-    return true;
-  } catch {
-    /* not Date */
+  const limitDesc = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
+  const canZeroLimit = Boolean(limitDesc?.writable);
+  const prevLimit = canZeroLimit
+    ? (Error as { stackTraceLimit?: unknown }).stackTraceLimit
+    : undefined;
+  if (canZeroLimit) {
+    (Error as { stackTraceLimit?: unknown }).stackTraceLimit = 0;
   }
   try {
-    REFLECT_APPLY(MAP_HAS, value, [undefined]);
-    return true;
-  } catch {
-    /* not Map */
-  }
-  try {
-    REFLECT_APPLY(SET_HAS, value, [undefined]);
-    return true;
-  } catch {
-    /* not Set */
-  }
-  try {
-    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    /* not WeakMap */
-  }
-  try {
-    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    /* not WeakSet */
-  }
-  try {
-    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
-    return true;
-  } catch {
-    /* not Promise */
-  }
-  if (REGEXP_SOURCE) {
-    try {
-      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+    if (!NODE_UTIL_CHECKS && runBrandProbes(value, FALLBACK_BRAND_PROBES)) {
       return true;
-    } catch {
-      /* not RegExp */
     }
-  }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
-      return true;
-    } catch {
-      /* not ArrayBuffer */
-    }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
-      return true;
-    } catch {
-      /* not SharedArrayBuffer */
-    }
-  }
-  if (TYPED_ARRAY_TO_STRING_TAG) {
-    try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
-        return true;
-    } catch {
-      /* not TypedArray */
-    }
-  }
-  if (DATA_VIEW_BUFFER) {
-    try {
-      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
-      return true;
-    } catch {
-      /* not DataView */
-    }
-  }
-  if (WEAK_REF_DEREF) {
-    try {
-      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
-      return true;
-    } catch {
-      /* not WeakRef */
-    }
-  }
-  if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try {
-      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
-      return true;
-    } catch {
-      /* not FinalizationRegistry */
-    }
-  }
-  for (const fn of [
-    STRING_VALUE_OF,
-    NUMBER_VALUE_OF,
-    BOOLEAN_VALUE_OF,
-    SYMBOL_VALUE_OF,
-    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
-  ]) {
-    try {
-      REFLECT_APPLY(fn, value, []);
-      return true;
-    } catch {
-      /* not boxed primitive */
+    if (runBrandProbes(value, ALWAYS_BRAND_PROBES)) return true;
+  } finally {
+    if (canZeroLimit) {
+      (Error as { stackTraceLimit?: unknown }).stackTraceLimit = prevLimit;
     }
   }
   return false;
 }
 
 function hasBuiltinBrand(value: object, slotSafe?: WeakSet<object>): boolean {
-  if (ERROR_IS_ERROR) {
-    try {
-      if (ERROR_IS_ERROR(value)) return true;
-    } catch {
+  try {
+    if (
+      ARRAY_IS_ARRAY(value) ||
+      ArrayBuffer.isView(value) ||
+      value === RegExp.prototype
+    ) {
       return true;
     }
-  }
-  if (value instanceof Error) return true;
-  try {
+    if (value instanceof Error) return true;
     if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (Object.getOwnPropertySymbols(value).length > 0) return true;
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
       return true;
+    }
+    if (NODE_UTIL_CHECKS) {
+      for (const check of NODE_UTIL_CHECKS) {
+        if (check(value)) return true;
+      }
     }
   } catch {
     return true;
   }
-  if (slotSafe && slotSafe.has(value)) return false;
+  const canCache = Boolean(
+    slotSafe &&
+    typeof NODE_UTIL_TYPES?.isProxy === 'function' &&
+    !NODE_UTIL_TYPES.isProxy(value)
+  );
+  if (canCache && slotSafe!.has(value)) return false;
   if (hasIntrinsicSlotBrand(value)) return true;
-  if (slotSafe) slotSafe.add(value);
+  if (canCache) slotSafe!.add(value);
   return false;
 }
 
 function ownField(record: object, key: string): unknown {
-  return REFLECT_APPLY(HAS_OWN, record, [key])
-    ? (record as Record<string, unknown>)[key]
-    : undefined;
+  const desc = Object.getOwnPropertyDescriptor(record, key);
+  if (!desc) return undefined;
+  if (REFLECT_APPLY(HAS_OWN, desc, ['value'])) {
+    return desc.value;
+  }
+  if (typeof desc.get === 'function') {
+    return REFLECT_APPLY(desc.get, record, []);
+  }
+  return undefined;
 }
 
 function isPlainObject(
@@ -212,10 +356,32 @@ function isPlainObject(
   }
 }
 
+function isCortexErrorValue(error: unknown): error is CortexError {
+  try {
+    return error instanceof CortexError;
+  } catch {
+    return false;
+  }
+}
+
+function safeCortexErrorMessage(error: unknown, fallback: string): string {
+  try {
+    if (error instanceof KarError || error instanceof Error) {
+      const msg = error.message;
+      if (typeof msg === 'string' && msg.trim().length > 0) {
+        return msg;
+      }
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
 const MAX_KAR_PLAN_DEPTH = 128;
 // A valid plan can list every evidence id of a large graph.
 const MAX_KAR_PLAN_NODES = 500_000;
-// Each object needs the slow built-in slot checks, so objects keep a lower cap.
+// Each object needs built-in slot checks, so objects keep a lower cap.
 const MAX_KAR_PLAN_OBJECTS = 25_000;
 
 interface CloneBudget {
@@ -299,6 +465,13 @@ function cloneJsonValue(
     let len: number;
     let ownKeyCount: number;
     try {
+      if (OBJ_GET_PROTOTYPE_OF(arr) !== Array.prototype) {
+        throw new CortexError(
+          'CORTEX_KAR_UNBOUND',
+          'KAR plan arrays must be plain arrays.',
+          'plan'
+        );
+      }
       len = arr.length;
       if (
         typeof len !== 'number' ||
@@ -321,7 +494,7 @@ function cloneJsonValue(
       }
       ownKeyCount = Object.keys(arr).length;
     } catch (error) {
-      if (error instanceof CortexError) throw error;
+      if (isCortexErrorValue(error)) throw error;
       throw new CortexError(
         'CORTEX_KAR_UNBOUND',
         'KAR plan array could not be inspected.',
@@ -341,7 +514,7 @@ function cloneJsonValue(
       for (let i = 0; i < len; i += 1) {
         let hasIndex: boolean;
         let element: unknown;
-        let postLen: number;
+        let postLen: unknown;
         try {
           hasIndex = REFLECT_APPLY(HAS_OWN, arr, [i]);
           if (!hasIndex) {
@@ -354,14 +527,14 @@ function cloneJsonValue(
           element = arr[i];
           postLen = arr.length;
         } catch (error) {
-          if (error instanceof CortexError) throw error;
+          if (isCortexErrorValue(error)) throw error;
           throw new CortexError(
             'CORTEX_KAR_UNBOUND',
             'KAR plan array element could not be read.',
             'plan'
           );
         }
-        if (postLen !== len) {
+        if (!Object.is(postLen, len)) {
           throw new CortexError(
             'CORTEX_KAR_UNBOUND',
             'KAR plan array length mutated during traversal.',
@@ -369,6 +542,23 @@ function cloneJsonValue(
           );
         }
         out.push(cloneJsonValue(element, seen, depth + 1, budget));
+      }
+      let endLen: unknown;
+      try {
+        endLen = arr.length;
+      } catch {
+        throw new CortexError(
+          'CORTEX_KAR_UNBOUND',
+          'KAR plan array could not be inspected.',
+          'plan'
+        );
+      }
+      if (!Object.is(endLen, len)) {
+        throw new CortexError(
+          'CORTEX_KAR_UNBOUND',
+          'KAR plan array length mutated during traversal.',
+          'plan'
+        );
       }
     } finally {
       seen.delete(arr);
@@ -482,7 +672,7 @@ export function evaluateCortexKar(
     );
   }
   if (
-    !kar ||
+    !isPlainObject(kar) ||
     plan === undefined ||
     typeof planDigest !== 'string' ||
     planDigest.length === 0
@@ -505,10 +695,11 @@ export function evaluateCortexKar(
   try {
     expectedDigest = digest(planSnapshot);
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'KAR plan could not be canonicalized.';
+    if (isCortexErrorValue(error)) throw error;
+    const message = safeCortexErrorMessage(
+      error,
+      'KAR plan could not be canonicalized.'
+    );
     throw new CortexError('CORTEX_KAR_UNBOUND', message, 'plan', error);
   }
   if (planDigest !== expectedDigest) {
@@ -519,7 +710,10 @@ export function evaluateCortexKar(
     );
   }
   try {
-    const evaluation = evaluateKar(kar, { proposition, plan: planSnapshot });
+    const evaluation = evaluateKar(kar as NonNullable<CortexSession['kar']>, {
+      proposition,
+      plan: planSnapshot,
+    });
     if (
       evaluation.certificate?.roots?.planRoot &&
       evaluation.certificate.roots.planRoot !== planDigest
@@ -538,11 +732,8 @@ export function evaluateCortexKar(
       planDigest,
     };
   } catch (error) {
-    if (error instanceof CortexError) throw error;
-    const message =
-      error instanceof KarError || error instanceof Error
-        ? error.message
-        : 'KAR evaluation failed.';
+    if (isCortexErrorValue(error)) throw error;
+    const message = safeCortexErrorMessage(error, 'KAR evaluation failed.');
     throw new CortexError('CORTEX_KAR_UNBOUND', message, 'kar', error);
   }
 }
@@ -552,10 +743,11 @@ export function planDigestOf(plan: unknown): string {
   try {
     return digest(snapshot);
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'KAR plan could not be canonicalized.';
+    if (isCortexErrorValue(error)) throw error;
+    const message = safeCortexErrorMessage(
+      error,
+      'KAR plan could not be canonicalized.'
+    );
     throw new CortexError('CORTEX_KAR_UNBOUND', message, 'plan', error);
   }
 }
