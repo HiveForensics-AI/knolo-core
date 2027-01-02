@@ -32,6 +32,13 @@ const STRING_VALUE_OF = String.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const BIGINT_VALUE_OF =
   typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_TARGET = {};
 const ERROR_IS_ERROR = (
   Error as unknown as { isError?: (value: unknown) => boolean }
 ).isError;
@@ -101,6 +108,12 @@ function hasExoticBrand(value: object): boolean {
   try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
   if (BIGINT_VALUE_OF) {
     try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+  }
+  if (WEAK_REF_DEREF) {
+    try { WEAK_REF_DEREF.call(value); return true; } catch { /* not WeakRef */ }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try { FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET); return true; } catch { /* not FinalizationRegistry */ }
   }
   return false;
 }
