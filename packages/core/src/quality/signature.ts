@@ -18,8 +18,16 @@ export function knsSignature(s: string): KNSSignature {
   return [s1, s2, s3];
 }
 
+function isThreeElementArray(value: unknown): value is readonly unknown[] {
+  try {
+    return Array.isArray(value) && value.length === PRIMES.length;
+  } catch {
+    return false;
+  }
+}
+
 export function knsDistance(a: KNSSignature, b: KNSSignature): number {
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== PRIMES.length || b.length !== PRIMES.length) {
+  if (!isThreeElementArray(a) || !isThreeElementArray(b)) {
     throw new TypeError('KNS signatures must be 3-element numeric tuples.');
   }
   // circular distance on a mod prime, averaged & normalized to 0..1
