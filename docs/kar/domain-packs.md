@@ -21,7 +21,7 @@ Committed graph  = compiler output that frozen KAR already evaluates
 
 A pack does not contain customer evidence, and it does not own Knowledge Image bytes. Fixtures are tests. They are stored beside the pack and they are excluded from `DomainPackRoot`.
 
-Schema: [`ceg-domain-v1.schema.json`](../../schemas/experimental/kar/ceg-domain-v1.schema.json).
+Schema: [`ceg-domain-v1.schema.json`](../../schemas/experimental/kar/ceg-domain-v1.schema.json). It describes the whole pack, after the files in `rules/` and `plans/` are added to `domain.yaml`. `version` is a short token or a whole number.
 
 ## Directory
 

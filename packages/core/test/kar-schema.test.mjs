@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5 } from '../dist/index.js';
 import { createKarCoverage, createKarDossier, createKarSession, evaluateKar, verifyKarCoverage, verifyKarDossier } from '../dist/kar/index.js';
 import { compileCegSource, interpretDomainPack, validateCegSource } from '../dist/kar/authoring/index.js';
-import { buildDistributionFiles, loadKarBundle } from '../dist/experimental/kar/authoring/index.js';
+import { buildDistributionFiles, loadKarBundle, parseAuthoringDocument } from '../dist/experimental/kar/authoring/index.js';
 import { validateKarPlan, validateKarResult, validateKarSidecar } from '../dist/experimental/kar/index.js';
 
 const schemaDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../schemas/experimental/kar');
+const repoDir = path.resolve(schemaDir, '../../..');
 const packedSchemaDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist/schemas/kar');
 
 function loadSchema(name) {
@@ -231,5 +232,79 @@ test('published schemas accept runtime objects and reject the paired invalid obj
     assert.equal(rejected.ok, false, `${name} accepted an invalid example`);
     assert.equal(runtimeInvalid, false, `${name} runtime accepted an invalid example`);
     assert.equal(JSON.parse(JSON.stringify(validValue)).format ?? JSON.parse(JSON.stringify(validValue)).version, validValue.format ?? validValue.version);
+  }
+});
+
+function readDocument(...parts) {
+  const parsed = parseAuthoringDocument(readFileSync(path.join(repoDir, ...parts), 'utf8'));
+  assert.equal(parsed.ok, true, parts.join('/'));
+  return parsed.value;
+}
+
+test('the domain pack schema accepts the bundled packs', () => {
+  const schema = loadSchema('ceg-domain-v1.schema.json');
+  const packs = readdirSync(path.join(repoDir, 'domains'), { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  assert.ok(packs.length > 0);
+  for (const { name } of packs) {
+    // The same merge as `knolo kar domain`: rules/ and plans/ belong to the pack.
+    const pack = readDocument('domains', name, 'domain.yaml');
+    pack.rules = [];
+    for (const file of readdirSync(path.join(repoDir, 'domains', name, 'rules')).sort()) {
+      pack.rules.push(...[readDocument('domains', name, 'rules', file)].flat());
+    }
+    pack.planTemplates = {};
+    for (const file of readdirSync(path.join(repoDir, 'domains', name, 'plans'))) {
+      pack.planTemplates[file.replace(/\.json$/, '')] = readDocument('domains', name, 'plans', file);
+    }
+    assert.equal(interpretDomainPack(pack).ok, true, name);
+    const accepted = validate(schema, pack);
+    assert.equal(accepted.ok, true, `${name} ${accepted.reason ?? ''}`);
+  }
+});
+
+test('the CEG Source schema accepts the example sources', () => {
+  const schema = loadSchema('ceg-source-v1.schema.json');
+  const files = readdirSync(path.join(repoDir, 'examples'), { recursive: true }).filter((file) => file.endsWith('.ceg.yaml'));
+  assert.ok(files.length > 0);
+  for (const file of files) {
+    const source = readDocument('examples', file);
+    assert.equal(validateCegSource(source).ok, true, file);
+    const accepted = validate(schema, source);
+    assert.equal(accepted.ok, true, `${file} ${accepted.reason ?? ''}`);
+  }
+});
+
+test('the schemas and the validators agree on parts that can be left out', () => {
+  const source = loadSchema('ceg-source-v1.schema.json');
+  const binding = { concept: 'a', evidence: 'e' };
+  const full = { format: 'ceg-source-1', concepts: { a: null }, evidence: { e: { source: 'x' } }, relations: null, bindings: [binding], requirements: null };
+  const samples = [
+    [{ format: 'ceg-source-1' }, true],
+    [full, true],
+    [{ ...full, bindings: [{ ...binding, requirements: null }] }, true],
+    [{ ...full, concepts: [] }, false],
+    [{ ...full, evidence: { e: null } }, false],
+    [{ ...full, relations: {} }, false],
+    [{ ...full, bindings: [{ concept: 'a' }] }, false],
+    [{ concepts: {} }, false],
+  ];
+  for (const [value, ok] of samples) {
+    assert.equal(validateCegSource(value).ok, ok, JSON.stringify(value));
+    assert.equal(validate(source, value).ok, ok, JSON.stringify(value));
+  }
+
+  const domain = loadSchema('ceg-domain-v1.schema.json');
+  const rule = { id: 'r', kind: 'heading', pattern: 'Terms', concept: 'a' };
+  const pack = { format: 'ceg-domain-1', id: 'p', version: 4, conceptKinds: [], concepts: [{ name: 'a' }], relations: [], rules: [rule], planTemplates: {} };
+  for (const [value, ok] of [
+    [pack, true],
+    [{ ...pack, version: '4' }, true],
+    [{ ...pack, version: -1 }, false],
+    [{ ...pack, version: 1.5 }, false],
+    [{ ...pack, version: null }, false],
+    [{ ...pack, rules: [{ ...rule, autoAccept: 'no' }] }, false],
+  ]) {
+    assert.equal(interpretDomainPack(value).ok, ok, JSON.stringify(value));
+    assert.equal(validate(domain, value).ok, ok, JSON.stringify(value));
   }
 });

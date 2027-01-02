@@ -2,7 +2,7 @@
 
 `ceg-source-1` is the parsed authoring object. `knowledge.ceg.yaml` and `knowledge.ceg.json` are two encodings of that object. YAML is a block subset: spaces, comments, quoted strings, integers, and `true` / `false` / `null`. Flow collections, tabs, and anchors are rejected. The same object in JSON compiles to the same sidecar.
 
-The schema is [`ceg-source-v1.schema.json`](../../schemas/experimental/kar/ceg-source-v1.schema.json).
+The schema is [`ceg-source-v1.schema.json`](../../schemas/experimental/kar/ceg-source-v1.schema.json). Only `format` is required. A section that is missing or has no value is empty, and so is a concept without `label` and `note`.
 
 ```yaml
 format: ceg-source-1

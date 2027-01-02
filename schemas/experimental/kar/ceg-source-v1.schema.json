@@ -2,41 +2,66 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://knolo.dev/schema/experimental/kar/ceg-source-v1.schema.json",
   "title": "CEG Source v1",
-  "description": "Human authoring object for ceg-source-1. YAML and JSON are encodings of this object. It is not a KarSidecarV1.",
+  "description": "Human authoring object for ceg-source-1. YAML and JSON are encodings of this object. It is not a KarSidecarV1. A missing or null section is empty.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["format", "concepts", "evidence", "relations", "bindings", "requirements"],
+  "required": ["format"],
   "properties": {
     "format": { "const": "ceg-source-1" },
     "concepts": {
-      "type": "object",
-      "additionalProperties": { "$ref": "#/$defs/concept" }
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/concept" }
+        }
+      ]
     },
     "evidence": {
-      "type": "object",
-      "additionalProperties": { "$ref": "#/$defs/selector" }
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/selector" }
+        }
+      ]
     },
     "relations": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/relation" }
+      "oneOf": [
+        { "type": "null" },
+        { "type": "array", "items": { "$ref": "#/$defs/relation" } }
+      ]
     },
     "bindings": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/binding" }
+      "oneOf": [
+        { "type": "null" },
+        { "type": "array", "items": { "$ref": "#/$defs/binding" } }
+      ]
     },
-    "requirements": {
-      "type": "array",
-      "items": { "type": "string", "minLength": 1 }
-    }
+    "requirements": { "$ref": "#/$defs/requirements" }
   },
   "$defs": {
+    "requirements": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      ]
+    },
     "concept": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "label": { "type": "string" },
-        "note": { "type": "string" }
-      }
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "label": { "type": "string" },
+            "note": { "type": "string" }
+          }
+        }
+      ]
     },
     "selector": {
       "oneOf": [
@@ -87,14 +112,11 @@
     "binding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["concept", "evidence", "requirements"],
+      "required": ["concept", "evidence"],
       "properties": {
         "concept": { "type": "string", "minLength": 1 },
         "evidence": { "type": "string", "minLength": 1 },
-        "requirements": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1 }
-        },
+        "requirements": { "$ref": "#/$defs/requirements" },
         "authority": { "type": "integer" },
         "unauthorized": { "type": "boolean" },
         "validFrom": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
