@@ -9,6 +9,7 @@ import {
   COMPOSITION_MAX_ALIAS_LENGTH,
   COMPOSITION_MAX_PATH_LENGTH,
 } from './constants.js';
+import { hasBuiltInSlot } from '../utils/builtin_slots.js';
 import { CompositionError, type CompositionCode } from './errors.js';
 
 const DIGEST_PATTERN = /^sha256-[0-9a-f]{64}$/;
@@ -17,37 +18,50 @@ const MAX_EXACT_KEYS = 10_000;
 const MAX_BASE64_LENGTH = 64 * 1024 * 1024;
 const BASE64_ENCODE_CHUNK = 8192;
 
+const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
+
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const OBJ_KEYS = Object.keys;
 const OBJ_TO_STRING = Object.prototype.toString;
+const HAS_OWN = Object.prototype.hasOwnProperty;
 const ARRAY_IS_ARRAY = Array.isArray;
 const REFLECT_APPLY = Reflect.apply;
-const DATE_GET_TIME = Date.prototype.getTime;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
-const PROMISE_THEN = Promise.prototype.then;
-const WEAK_REF_DEREF =
-  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
-const FINALIZATION_REGISTRY_UNREGISTER =
-  typeof FinalizationRegistry === 'function'
-    ? FinalizationRegistry.prototype.unregister
+const WEAK_SET_ADD = WeakSet.prototype.add;
+const CLEARED_WEB_SLOTS = new WeakSet<object>();
+
+type NodeUtilTypesSubset = {
+  isNativeError?: (value: unknown) => boolean;
+  isArgumentsObject?: (value: unknown) => boolean;
+  isModuleNamespaceObject?: (value: unknown) => boolean;
+  isGeneratorObject?: (value: unknown) => boolean;
+  isExternal?: (value: unknown) => boolean;
+};
+
+const NODE_UTIL_TYPES: NodeUtilTypesSubset | undefined = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: {
+          getBuiltinModule?: (id: string) => NodeUtilTypesSubset | undefined;
+        };
+      }
+    ).process;
+    return proc?.getBuiltinModule?.('node:util/types');
+  } catch {
+    return undefined;
+  }
+})();
+
+const URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
     : undefined;
-const NOOP = (): void => {};
-const STRING_VALUE_OF = String.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
-  RegExp.prototype,
-  'source'
-)?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
-  ArrayBuffer.prototype,
-  'byteLength'
-)?.get;
+const URL_SEARCH_PARAMS_HAS =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+
 const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'detached'
@@ -74,148 +88,60 @@ const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
 )?.get;
-const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
-  DataView.prototype,
-  'buffer'
-)?.get;
-const WEAK_PROBE: object = {};
-const ERROR_IS_ERROR =
-  typeof (Error as { isError?: unknown }).isError === 'function'
-    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
-    : undefined;
 
-function hasBuiltinBrand(value: object): boolean {
-  try {
-    REFLECT_APPLY(DATE_GET_TIME, value, []);
-    return true;
-  } catch {
-    // not a Date
+function hasWebBuiltinSlot(value: object): boolean {
+  if (!URL_HREF && !URL_SEARCH_PARAMS_HAS) return false;
+  if (WEAK_SET_HAS.call(CLEARED_WEB_SLOTS, value)) return false;
+  const limit = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
+  const target = Error as { stackTraceLimit?: unknown };
+  const restore = Boolean(limit?.writable);
+  if (restore) {
+    target.stackTraceLimit = 0;
   }
   try {
-    REFLECT_APPLY(MAP_HAS, value, [undefined]);
-    return true;
-  } catch {
-    // not a Map
-  }
-  try {
-    REFLECT_APPLY(SET_HAS, value, [undefined]);
-    return true;
-  } catch {
-    // not a Set
-  }
-  try {
-    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    // not a WeakMap
-  }
-  try {
-    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
-    return true;
-  } catch {
-    // not a WeakSet
-  }
-  try {
-    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
-    return true;
-  } catch {
-    // not a Promise
-  }
-  if (WEAK_REF_DEREF) {
-    try {
-      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
-      return true;
-    } catch {
-      // not a WeakRef
-    }
-  }
-  if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try {
-      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
-      return true;
-    } catch {
-      // not a FinalizationRegistry
-    }
-  }
-  if (REGEXP_SOURCE) {
-    try {
-      REFLECT_APPLY(REGEXP_SOURCE, value, []);
-      return true;
-    } catch {
-      // not a RegExp
-    }
-  }
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
-      return true;
-    } catch {
-      // not an ArrayBuffer
-    }
-  }
-  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
-      return true;
-    } catch {
-      // not a SharedArrayBuffer
-    }
-  }
-  if (TYPED_ARRAY_TO_STRING_TAG) {
-    try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) {
+    if (URL_HREF) {
+      try {
+        REFLECT_APPLY(URL_HREF, value, []);
         return true;
+      } catch {
+        // not a URL
       }
-    } catch {
-      // not a TypedArray
+    }
+    if (URL_SEARCH_PARAMS_HAS) {
+      try {
+        REFLECT_APPLY(URL_SEARCH_PARAMS_HAS, value, ['']);
+        return true;
+      } catch {
+        // not a URLSearchParams
+      }
+    }
+  } finally {
+    if (restore) {
+      target.stackTraceLimit = limit?.value;
     }
   }
-  if (DATA_VIEW_BUFFER) {
-    try {
-      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
-      return true;
-    } catch {
-      // not a DataView
-    }
-  }
-  for (const fn of [
-    STRING_VALUE_OF,
-    NUMBER_VALUE_OF,
-    BOOLEAN_VALUE_OF,
-    SYMBOL_VALUE_OF,
-    BIGINT_VALUE_OF,
-  ]) {
-    try {
-      REFLECT_APPLY(fn, value, []);
-      return true;
-    } catch {
-      // not this boxed primitive
-    }
-  }
-  if (ERROR_IS_ERROR) {
-    try {
-      if (ERROR_IS_ERROR(value)) return true;
-    } catch {
-      // not an Error
-    }
-  }
-  if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
-  try {
-    if (Object.prototype.toString.call(value) === '[object Error]') return true;
-  } catch {
+  WEAK_SET_ADD.call(CLEARED_WEB_SLOTS, value);
+  return false;
+}
+
+function hasBuiltinBrand(value: object, proto: object | null): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (NODE_UTIL_TYPES?.isNativeError?.(value)) return true;
+  if (NODE_UTIL_TYPES?.isArgumentsObject?.(value)) return true;
+  if (NODE_UTIL_TYPES?.isModuleNamespaceObject?.(value)) return true;
+  if (NODE_UTIL_TYPES?.isGeneratorObject?.(value)) return true;
+  if (NODE_UTIL_TYPES?.isExternal?.(value)) return true;
+  if (value instanceof Error) return true;
+  if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+  if (proto !== null && REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) {
     return true;
   }
-  if (
-    !ERROR_IS_ERROR &&
-    typeof structuredClone === 'function' &&
-    Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)
-  ) {
-    try {
-      return structuredClone(value) instanceof Error;
-    } catch {
-      return false;
-    }
+  if (Symbol.toStringTag in value) return true;
+  if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+    return true;
   }
+  if (hasBuiltInSlot(value)) return true;
+  if (hasWebBuiltinSlot(value)) return true;
   return false;
 }
 
@@ -298,10 +224,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
       const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
       if (grandProto !== null) return false;
     }
-    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
-      return false;
-    }
-    if (hasBuiltinBrand(value)) return false;
+    if (hasBuiltinBrand(value, proto)) return false;
     return true;
   } catch {
     return false;
@@ -422,7 +345,12 @@ export function validRelativePath(value: unknown): value is string {
   ) {
     return false;
   }
-  if (value.startsWith('/') || value.includes('\\') || value.includes('\0')) {
+  if (
+    value.startsWith('/') ||
+    value.includes('\\') ||
+    value.includes('\0') ||
+    WINDOWS_DRIVE_PREFIX.test(value)
+  ) {
     return false;
   }
   for (let index = 0; index < value.length; index += 1) {
