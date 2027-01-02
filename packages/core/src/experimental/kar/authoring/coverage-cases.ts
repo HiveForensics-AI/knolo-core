@@ -1,5 +1,5 @@
 import type { Plan } from '../types.js';
-import { diagnostic, isReservedObjectKey, type CegDiagnostic } from './diagnostics.js';
+import { diagnostic, isReservedObjectKey, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
 import {
   compareText,
   domainPackRoot,
@@ -183,7 +183,7 @@ export function coverageCasesFromDomainPack(input: {
     ownProp(input, 'queries') as Record<string, string> | undefined,
     diagnostics,
   );
-  if (diagnostics.length > 0 || !selected || !propositions) return { ok: false, diagnostics };
+  if (diagnostics.length > 0 || !selected || !propositions) return { ok: false, diagnostics: sortDiagnostics(diagnostics) };
   const cases: KarCoveragePackCase[] = [];
   for (const name of selected) {
     const instantiated = instantiatePlanTemplate(pack, name);
@@ -193,7 +193,7 @@ export function coverageCasesFromDomainPack(input: {
     }
     cases.push({ id: name, proposition: propositions[name], plan: instantiated.plan });
   }
-  if (diagnostics.length > 0) return { ok: false, diagnostics };
+  if (diagnostics.length > 0) return { ok: false, diagnostics: sortDiagnostics(diagnostics) };
   return {
     ok: true,
     cases,
@@ -282,7 +282,7 @@ function propositionsFor(
 }
 
 function validToken(value: string): boolean {
-  return value.length > 0 && value.length <= 128 && !hasControl(value) && !/\s/u.test(value);
+  return value.length > 0 && value.length <= 200 && !hasControl(value) && !/\s/u.test(value);
 }
 
 function hasControl(value: string): boolean {
