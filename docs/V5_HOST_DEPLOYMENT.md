@@ -30,6 +30,8 @@ transport without adding any of those dependencies to `@knolo/core`.
    adapter with the signed request bytes and checkpoint offset.
 4. The existing V5 exchange verifies the request, response, expiry, signatures,
    response binding, image bytes, and image state root before replay admission.
+   When `now` is a function, it is read before each request and again when the
+   transport returns, so the response is checked at the time it arrives.
 5. A bounded transfer interruption may return a
    `KnowledgeSyncTransferErrorV1` checkpoint. The coordinator saves it and
    retries from that offset.

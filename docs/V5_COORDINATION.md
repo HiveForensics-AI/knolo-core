@@ -14,11 +14,15 @@ const store = DurableKnowledgeImageStoreV5.open('./knowledge.v5', image, {
     now: () => Date.now(),
   },
 });
+
+// Renew before expiry, on a schedule owned by the host.
+store.renewLease();
 ```
 
 The lease is recorded beside the image in the existing `.lock` path. A second
 writer is rejected while the lease is live. Store operations check the lease
-before reading or mutating state, and `renew()` must be called before expiry.
+before reading or mutating state, and `renewLease()` must be called before
+expiry. It extends the lease by the same `ttlMs`, or by the one passed to it.
 Renewal is fenced to the private record created by the owning process, so a
 stale owner cannot overwrite a successor after explicit recovery replaces the
 published lease record.
@@ -42,6 +46,18 @@ has confirmed that the recorded lease has expired. Malformed records and live
 leases remain errors. The lease is a local coordination primitive, not a
 distributed consensus protocol or an authority credential.
 
+## After a commit that failed
+
+When `commit()` throws, the store keeps its last image and the transaction stays
+open, so that the host can try again. Call `rollback()` to give it up: until then
+`beginTransaction()` refuses a new one. `close()` rolls back a transaction whose
+last call threw, so a `finally` block keeps the error and releases the lock. It
+refuses any other open transaction, because its objects would be lost.
+
+An app that catches an error of `addObject()` and goes on must call `commit()`
+for the objects that it added before. If it calls `close()` instead, they are
+rolled back too.
+
 ## Authorized mutation boundary
 
 `executeKnowledgeAuthorizedOperationV5` provides one host-owned authorization
@@ -51,6 +67,12 @@ and invokes the supplied mutation only after approval. Policy and authority
 administration handlers remain host-owned; the core does not invent a service,
 credential store, or implicit Studio write route. The existing Studio service
 therefore remains read-only.
+
+`authorize` and `audit` are synchronous. `audit` must have recorded the event
+when it returns. An `async` function returns before its work is done, so the
+gate refuses it and does not run the mutation. The same holds for the `persist`
+function of `commitWith`, `fastForward` and `merge` and for `onChange` of
+`KnowledgeSyncReplayCacheV1`: the store and the cache keep their old state.
 
 Commit and merge callers should pass the pre-operation state root and, for a
 planned merge or sync, the verified plan root. Diverged images must continue

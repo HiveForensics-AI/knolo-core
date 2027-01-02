@@ -14,15 +14,24 @@ writer process id for diagnostics. A second open fails closed while the lock
 exists. `close()` releases the lock. Stale-lock recovery and lease expiry are
 intentionally outside this foundation release.
 
+`open()` resolves a relative `path` once, against the current directory at that
+moment. A later `process.chdir()` does not move the open store or its lock. The
+other V5 file stores and the writer lease do the same.
+
 An existing file is mounted and fully verified before `open()` returns. A
 missing file requires `initial`; that initial image is verified by the normal
 V5 mount path before its first durable write.
+
+A process that ends without `close()` leaves the lock file behind. The adapter does
+not remove it. The error of the next `open()` names the file: check that the process
+with the recorded id has ended, then delete it.
 
 ## Atomic commit persistence
 
 For a committed transaction, the adapter:
 
-1. serializes the next immutable Knowledge Image to a sibling temporary file;
+1. serializes the next immutable Knowledge Image to a sibling temporary file,
+   which takes over the permission bits of an existing target (not on Windows);
 2. flushes the temporary file with `fsync`;
 3. atomically replaces the target with `rename`;
 4. flushes the containing directory where supported; and

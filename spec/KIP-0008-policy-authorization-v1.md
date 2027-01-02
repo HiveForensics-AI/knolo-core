@@ -21,6 +21,9 @@ identity provider.
 }
 ```
 
+A policy or a rule with any other field is invalid. A misspelled `principal` or
+`kind` would otherwise apply the rule to every principal or to every object.
+
 Rules are normalized and sorted before hashing. An empty rule list retains the
 original V5 `{ "default": "deny" }` policy-root form for compatibility.
 Otherwise the policy root is:
