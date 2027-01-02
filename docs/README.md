@@ -199,6 +199,9 @@ The docs site is [https://www.knolo.dev/docs](https://www.knolo.dev/docs).
 - [Kiro](integrations/kiro.md) — a local stdio server for Kiro. The server does
   not listen on a port. `@knolo/mcp@0.2.7` is the published command. A missing
   config fails closed.
+- [LangBot](integrations/langbot.md) — LangBot runs a native stdio MCP server
+  in Box Runtime. A Python smoke calls published `@knolo/mcp@0.2.6` over
+  stdio without a model call. `SATISFIED` means evidence requirements were met.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command. A missing config fails closed.
