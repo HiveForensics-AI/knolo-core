@@ -2980,6 +2980,45 @@ test('icp init copies the bundled scaffold', () => {
   );
 });
 
+test('build and icp build-pack read .mdx and .markdown files', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-mdx-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs', 'hello.md'));
+  mkdirSync(path.join(cwd, 'docs', 'guides'));
+  writeFileSync(
+    path.join(cwd, 'docs', 'guides', 'caching.mdx'),
+    "import { Note } from '../note'\n\n# Caching\n\n<Note>Call revalidatePath to refresh a page.</Note>\n",
+    'utf8'
+  );
+  writeFileSync(
+    path.join(cwd, 'docs', 'Routing.MARKDOWN'),
+    '# Routing\n\nA folder becomes a route segment.\n',
+    'utf8'
+  );
+
+  assert.match(runCli(['build'], cwd), /indexed 2 files/);
+  const mdx = JSON.parse(runCli(['query', 'revalidatePath', '--json'], cwd));
+  assert.equal(mdx.hits[0].source, 'docs/guides/caching.mdx');
+  assert.match(mdx.hits[0].snippet, /Call revalidatePath to refresh a page/);
+  const markdown = JSON.parse(
+    runCli(['query', 'route segment', '--json'], cwd)
+  );
+  assert.equal(markdown.hits[0].source, 'docs/Routing.MARKDOWN');
+
+  assert.match(
+    runCli(['icp', 'build-pack', './docs', '--out', './dist/icp.knolo'], cwd),
+    /indexed 2 files/
+  );
+  assert.match(
+    runCli(
+      ['icp', 'build-pack', './docs/guides/caching.mdx', '--out', './one.knolo'],
+      cwd
+    ),
+    /indexed 1 files/
+  );
+});
+
 test('icp build-pack produces a pack from a docs directory', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-build-pack-'));
   const docsDir = path.join(cwd, 'knowledge');
