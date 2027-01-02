@@ -10,10 +10,20 @@ or newer. Knolo does not call a model. The host owns the model and passes the
 tools to it.
 
 ```js
+import { Agent } from '@openai/agents';
 import { knoloTools } from '@knolo/openai-agents';
 
 const tools = await knoloTools(config);
+const agent = new Agent({
+  name: 'Knowledge reader',
+  instructions: 'Answer from knolo_search hits only.',
+  tools: Object.values(tools),
+});
 ```
+
+`knoloTools` returns an object with one entry per tool name. `Agent` takes an
+array, so pass `Object.values(tools)`. A run with the object itself fails with
+`this.tools is not iterable`.
 
 `knoloTools` accepts the same object as `knolo-mcp.json`. Paths are absolute.
 A bad image pin, graph pin, or policy root throws before any tool is
