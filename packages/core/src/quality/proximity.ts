@@ -6,6 +6,14 @@ const MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(
 )?.get;
 const MAP_VALUES = Map.prototype.values;
 
+function safeIsArray(value: unknown): value is readonly unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function isRealMap(value: unknown): value is Map<unknown, unknown> {
   if (!value || typeof value !== 'object' || !MAP_SIZE_GETTER) return false;
   try {
@@ -27,7 +35,7 @@ export function minCoverSpan(posMap?: Map<number, number[]>): number | null {
     return null;
   }
   for (const arr of iter) {
-    if (!Array.isArray(arr)) return null;
+    if (!safeIsArray(arr)) return null;
     const cleaned: number[] = [];
     for (let i = 0; i < arr.length; i += 1) {
       if (!Object.prototype.hasOwnProperty.call(arr, i)) continue;
