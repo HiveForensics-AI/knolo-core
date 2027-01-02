@@ -1,0 +1,17 @@
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "knoloConfigPath",
+      "description": "Absolute path of knolo-mcp.json. A missing file fails closed.",
+      "default": "${workspaceFolder}/knolo-mcp.json"
+    }
+  ],
+  "servers": {
+    "knolo": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@knolo/mcp@0.2.7", "--config", "${input:knoloConfigPath}"]
+    }
+  }
+}

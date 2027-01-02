@@ -428,6 +428,10 @@ VS Code (`.vscode/mcp.json`):
 }
 ```
 
+The workspace example, which declares the config path as a `promptString`
+input, is [`examples/vscode/mcp.json`](../../examples/vscode/mcp.json). The
+integration note is [VS Code](../../docs/integrations/vscode.md).
+
 Cline uses the same stdio server. The file hash, `knolo verify`, and the
 Cline settings block are in [llms-install.md](llms-install.md). The published
 server pin is `@knolo/mcp@0.2.7`. The CLI pin for `stateRoot` is

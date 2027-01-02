@@ -172,6 +172,11 @@ operational guides for Knolo.
   `ai-features.mcp.mcpServers.knolo` settings entry for Theia AI. The server
   does not listen on a port. `@knolo/mcp@0.2.7` is the published command. A
   missing config fails closed.
+- [VS Code and GitHub Copilot](integrations/vscode.md) — a `servers.knolo`
+  entry in `.vscode/mcp.json` for VS Code and Copilot Chat agent mode. The
+  server does not listen on a port. `@knolo/mcp@0.2.7` is the published
+  command. A declared `inputs` prompt supplies the config path. A missing
+  config fails closed.
 - [Goose](integrations/goose.md) — a stdio extension draft for Goose. The
   server does not listen on a port. `@knolo/mcp@0.2.7` is the published
   command Goose launches. The directory pull request is separate.
