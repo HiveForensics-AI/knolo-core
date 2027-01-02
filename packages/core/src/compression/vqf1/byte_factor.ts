@@ -11,21 +11,31 @@ export type VqfByteFactoringOptions = VqfTableLimits & {
   candidateHash?: (bytes: Uint8Array) => string;
 };
 
-/** Returns the lowest exact byte offset, including zero for an empty target. */
+/**
+ * Returns the lowest exact byte offset, including zero for an empty target.
+ * Knuth-Morris-Pratt keeps this linear in both lengths; a naive scan is
+ * quadratic on repetitive bytes such as padding or run-length data.
+ */
 export function findLowestByteOffset(
   source: Uint8Array,
   target: Uint8Array
 ): number | undefined {
   if (target.length > source.length) return undefined;
-  outer: for (
-    let offset = 0;
-    offset <= source.length - target.length;
-    offset++
-  ) {
-    for (let i = 0; i < target.length; i++) {
-      if (source[offset + i] !== target[i]) continue outer;
+  if (target.length === 0) return 0;
+  const border = new Uint32Array(target.length);
+  for (let i = 1, matched = 0; i < target.length; i++) {
+    while (matched > 0 && target[i] !== target[matched]) {
+      matched = border[matched - 1];
     }
-    return offset;
+    if (target[i] === target[matched]) matched++;
+    border[i] = matched;
+  }
+  for (let i = 0, matched = 0; i < source.length; i++) {
+    while (matched > 0 && source[i] !== target[matched]) {
+      matched = border[matched - 1];
+    }
+    if (source[i] === target[matched]) matched++;
+    if (matched === target.length) return i - target.length + 1;
   }
   return undefined;
 }
