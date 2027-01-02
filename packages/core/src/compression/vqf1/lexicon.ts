@@ -1,3 +1,11 @@
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 import { VqfByteReader, checkBufferLimit } from './byte_reader.js';
 import { VqfByteWriter } from './byte_writer.js';
 import { compareBytes, decodeString, encodeString } from './table_utils.js';
@@ -44,7 +52,7 @@ export function encodeFrontCodedPage(
   terms: string[],
   maxBytes: number
 ): Uint8Array {
-  if (!Array.isArray(terms) || terms.length === 0) {
+  if (!safeIsArray(terms) || terms.length === 0) {
     throw new Error('VQF lexicon page requires at least one term.');
   }
   checkBufferLimit(maxBytes);
