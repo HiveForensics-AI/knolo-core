@@ -1,5 +1,5 @@
 import { canonicalCbor, decodeCanonicalCbor, digestBytes, digestDomain, type CborValue, type Digest } from './knowledge_image_v5.js';
-import type { KnowledgeQueryPlanV1, KnowledgeQueryResultV1, KnowledgeTextQueryV1 } from './knowledge_query_v5.js';
+import { omitUndefinedPlanFields, type KnowledgeQueryPlanV1, type KnowledgeQueryResultV1, type KnowledgeTextQueryV1 } from './knowledge_query_v5.js';
 
 export type KnowledgeQueryHistoryEntryV1 = {
   version: 1;
@@ -35,8 +35,9 @@ export function appendKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1, 
   ) {
     throw new Error('Malformed V5 query result for history.');
   }
-  const plan = own(result, 'plan') as KnowledgeQueryPlanV1;
-  validatePlan(plan);
+  const givenPlan = own(result, 'plan') as KnowledgeQueryPlanV1;
+  validatePlan(givenPlan);
+  const plan = omitUndefinedPlanFields(givenPlan);
   const expectedPlanRoot = digestDomain('query-plan', canonicalCbor(plan as unknown as CborValue));
   if (result.planRoot !== expectedPlanRoot) throw new Error('V5 query history plan root mismatch.');
   const previous = history.entries[history.entries.length - 1];
@@ -76,8 +77,9 @@ export function verifyKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1):
       throw new Error('Malformed V5 query history entry.');
     }
     validatePlan(entry.plan);
-    if (digestDomain('query-plan', canonicalCbor(entry.plan as unknown as CborValue)) !== entry.planRoot) throw new Error('V5 query history plan root mismatch.');
-    const body = { at: entry.at, plan: entry.plan, planRoot: entry.planRoot, resultRoot: entry.resultRoot, sequence: entry.sequence, stateRoot: entry.stateRoot, version: 1 as const };
+    const plan = omitUndefinedPlanFields(entry.plan);
+    if (digestDomain('query-plan', canonicalCbor(plan as unknown as CborValue)) !== entry.planRoot) throw new Error('V5 query history plan root mismatch.');
+    const body = { at: entry.at, plan, planRoot: entry.planRoot, resultRoot: entry.resultRoot, sequence: entry.sequence, stateRoot: entry.stateRoot, version: 1 as const };
     if (digestDomain('query-history-entry', canonicalCbor(body as unknown as CborValue)) !== entry.entryRoot) throw new Error('V5 query history entry root mismatch.');
     previousAt = entry.at;
   }
@@ -104,7 +106,7 @@ export function deserializeKnowledgeQueryHistoryV1(bytes: Uint8Array): Knowledge
 function rebuild(history: Omit<KnowledgeQueryHistoryV1, 'historyRoot'>): KnowledgeQueryHistoryV1 { const next = { version: 1 as const, entries: history.entries.map((entry) => ({ ...entry })) }; return { ...next, historyRoot: computeHistoryRoot(next) }; }
 function computeHistoryRoot(history: Pick<KnowledgeQueryHistoryV1, 'version' | 'entries'>): Digest { return digestDomain('query-history', canonicalCbor({ entries: history.entries.map(entryToCbor), version: history.version } as unknown as CborValue)); }
 function historyToCbor(history: KnowledgeQueryHistoryV1): CborValue { return { entries: history.entries.map(entryToCbor), historyRoot: history.historyRoot, version: history.version }; }
-function entryToCbor(entry: KnowledgeQueryHistoryEntryV1): CborValue { return { at: entry.at, entryRoot: entry.entryRoot, plan: entry.plan as unknown as CborValue, planRoot: entry.planRoot, resultRoot: entry.resultRoot, sequence: entry.sequence, stateRoot: entry.stateRoot, version: entry.version }; }
+function entryToCbor(entry: KnowledgeQueryHistoryEntryV1): CborValue { return { at: entry.at, entryRoot: entry.entryRoot, plan: omitUndefinedPlanFields(entry.plan) as unknown as CborValue, planRoot: entry.planRoot, resultRoot: entry.resultRoot, sequence: entry.sequence, stateRoot: entry.stateRoot, version: entry.version }; }
 function asEntry(value: unknown): KnowledgeQueryHistoryEntryV1 { const entry = asRecord(value); return { version: asNumber(own(entry, 'version')) as 1, sequence: asNumber(own(entry, 'sequence')), at: asNumber(own(entry, 'at')), stateRoot: asDigest(own(entry, 'stateRoot')), plan: asPlan(own(entry, 'plan') as CborValue | undefined), planRoot: asDigest(own(entry, 'planRoot')), resultRoot: asDigest(own(entry, 'resultRoot')), entryRoot: asDigest(own(entry, 'entryRoot')) }; }
 function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
   const plan = asRecord(value as CborValue);
