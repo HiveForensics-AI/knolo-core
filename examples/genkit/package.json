@@ -1,0 +1,26 @@
+{
+  "name": "knolo-genkit-example",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Firebase Genkit verified-receipt host integration for @knolo/mcp over stdio.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "npm run typecheck",
+    "smoke": "npm run build && node dist/smoke.js",
+    "test": "npm run typecheck && npm run build && node --test dist/test/genkit-host.test.js"
+  },
+  "dependencies": {
+    "@genkit-ai/mcp": "1.45.0",
+    "@modelcontextprotocol/sdk": "1.29.0",
+    "genkit": "1.45.0"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.1",
+    "typescript": "5.9.3"
+  }
+}
