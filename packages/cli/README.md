@@ -438,6 +438,12 @@ locale. Case and Unicode spelling are preserved. Existing packs remain
 readable. A rebuild can change the byte digest if the old locale sorted
 those files differently.
 
+When you unpack a macOS archive, you may see a binary file such as
+`._guide.md` alongside `guide.md` or under `__MACOSX/`. Both builds and
+the `--agents` directory reader skip files whose names start with `._`
+and whose first eight bytes match the AppleDouble v2 signature. Real
+text files such as `._notes.txt` in the source folder remain searchable.
+
 ---
 
 ## 🧠 Agent Features

@@ -871,6 +871,21 @@ async function collectNamedFiles(sourceName, inputPath) {
   }));
 }
 
+const APPLEDOUBLE_V2 = Buffer.from('0005160700020000', 'hex');
+
+// Archives made on macOS can carry a binary ._ companion with the same
+// extension as the document. A ._ prefix alone is also valid in user files.
+function readSourceText(filePath) {
+  if (!path.basename(filePath).startsWith('._')) {
+    return readFileSync(filePath, 'utf8');
+  }
+  const bytes = readFileSync(filePath);
+  if (bytes.subarray(0, APPLEDOUBLE_V2.length).equals(APPLEDOUBLE_V2)) {
+    return undefined;
+  }
+  return bytes.toString('utf8');
+}
+
 // buildPack rejects a doc whose text is empty or only whitespace, so an empty
 // placeholder file must not reach it. Skip those files and name them.
 function buildDocsFromFiles(files, rootDir) {
@@ -884,7 +899,8 @@ function buildDocsFromFiles(files, rootDir) {
   });
   ordered.sort((a, b) => Buffer.compare(a.key, b.key));
   for (const { file, rel } of ordered) {
-    const text = readFileSync(file.absolutePath, 'utf8');
+    const text = readSourceText(file.absolutePath);
+    if (text === undefined) continue;
     if (!text.trim()) {
       skipped.push(rel);
       continue;
@@ -897,6 +913,9 @@ function buildDocsFromFiles(files, rootDir) {
     });
   }
   if (docs.length === 0) {
+    if (!skipped.length) {
+      throw createError('No supported files found (.md, .txt, .json).');
+    }
     throw createError(
       `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .txt, or .json file.`
     );
@@ -2027,15 +2046,18 @@ function loadAgentsFromDir(agentsDir, core) {
     )
     .sort((a, b) => a.localeCompare(b));
 
-  const loaded = entries.map((file) => {
+  const loaded = [];
+  for (const file of entries) {
     const full = path.join(path.resolve(agentsDir), file);
-    const parsed = parseAgentFileContent(readFileSync(full, 'utf8'), full);
+    const text = readSourceText(full);
+    if (text === undefined) continue;
+    const parsed = parseAgentFileContent(text, full);
     const agent =
       parsed?.agent && typeof parsed.agent === 'object' ? parsed.agent : parsed;
     if (typeof core.validateAgentDefinition === 'function')
       core.validateAgentDefinition(agent);
-    return { file, agent };
-  });
+    loaded.push({ file, agent });
+  }
 
   const dupes = new Map();
   for (const item of loaded) {
