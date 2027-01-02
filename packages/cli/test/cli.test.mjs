@@ -2857,6 +2857,70 @@ test('v5 compress and decompress are explicit and report byte statistics', async
   );
 });
 
+test('build --check tells whether the pack belongs to the files', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-check-'));
+  const doc = (name) => path.join(cwd, 'docs', name);
+  const packPath = path.join(cwd, 'dist/knowledge.knolo');
+  const check = (...args) =>
+    spawnSync(process.execPath, [cliPath, 'build', '--check', ...args], {
+      cwd,
+      encoding: 'utf8',
+    });
+  runCli(['init'], cwd);
+  rmSync(path.join(cwd, 'docs'), { recursive: true, force: true });
+  mkdirSync(path.join(cwd, 'docs'));
+  for (const name of ['billing.md', 'old.md', 'same.md'])
+    writeFileSync(doc(name), `# ${name}`);
+
+  const missing = check();
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /dist\/knowledge\.knolo does not exist/);
+  assert.equal(existsSync(packPath), false);
+
+  runCli(['build'], cwd);
+  const fresh = check();
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.match(fresh.stdout, /dist\/knowledge\.knolo is up to date/);
+
+  const before = readFileSync(packPath);
+  writeFileSync(doc('billing.md'), '# Billing');
+  writeFileSync(doc('refunds.md'), '# Refunds');
+  rmSync(doc('old.md'));
+  const stale = check();
+  assert.equal(stale.status, 1);
+  assert.deepEqual(stale.stdout.trimEnd().split('\n'), [
+    'changed  docs/billing.md',
+    'removed  docs/old.md',
+    'added    docs/refunds.md',
+  ]);
+  assert.match(stale.stderr, /does not match its files\. Run "knolo build"/);
+  assert.deepEqual(readFileSync(packPath), before);
+
+  // The files are the same, but this build would write other bytes.
+  runCli(['build'], cwd);
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const text = (name) => readFileSync(doc(name), 'utf8');
+  const docs = ['billing.md', 'refunds.md', 'same.md'].map((name) => ({
+    id: `docs/${name}`,
+    heading: name,
+    namespace: 'docs',
+    text: text(name),
+  }));
+  const options = { graph: { enabled: false } };
+  writeFileSync(packPath, await core.buildPack(docs, options));
+  const other = check();
+  assert.equal(other.status, 1);
+  assert.equal(other.stdout, '');
+  assert.match(other.stderr, /has the same files, but .* other bytes/);
+
+  writeFileSync(packPath, 'not a pack');
+  assert.match(check().stderr, /is not a pack that can be read/);
+  assert.match(check('--fast').stderr, /Unknown flag for build: --fast/);
+  assert.match(check('docs').stderr, /knolo build takes no file/);
+});
+
 test('migrate converts an ICP-compatible legacy pack to v4', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v4-migrate-'));
   const docsDir = path.join(cwd, 'docs');
